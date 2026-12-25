@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"omniforge/internal/core/sysinfo"
 )
 
 func TestServiceSelfHealsCorruptSettingsSchemeAndRecipeOnBoot(t *testing.T) {
@@ -75,7 +77,7 @@ func TestServiceMigrationPackExportImportRoundtrip(t *testing.T) {
 		t.Fatalf("ExportSettingsMigrationPack failed: %+v", exp)
 	}
 
-	rootB := filepath.Join(t.TempDir(), "PC_B", "OmniForge_Data")
+	rootB := sysinfo.ExpandLongPath(filepath.Join(t.TempDir(), "PC_B", "OmniForge_Data"))
 	svcB, err := NewService(rootB)
 	if err != nil {
 		t.Fatal(err)

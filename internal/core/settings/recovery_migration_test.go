@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"omniforge/internal/core/sysinfo"
 )
 
 func TestLoadOrRecoverHealsCorruptSettingsYAML(t *testing.T) {
@@ -36,8 +38,8 @@ func TestLoadOrRecoverHealsCorruptSettingsYAML(t *testing.T) {
 }
 
 func TestRelocateMovedDataPathsOnlyMovesOldDataDirPaths(t *testing.T) {
-	newRoot := filepath.Join(t.TempDir(), "NewLocation", "OmniForge_Data")
-	externalDir := filepath.Join(t.TempDir(), "UserCustomExternalProjects")
+	newRoot := sysinfo.ExpandLongPath(filepath.Join(t.TempDir(), "NewLocation", "OmniForge_Data"))
+	externalDir := sysinfo.ExpandLongPath(filepath.Join(t.TempDir(), "UserCustomExternalProjects"))
 	if err := os.MkdirAll(externalDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +124,7 @@ func TestExportAndImportMigrationPackRelocatesAndBacksUp(t *testing.T) {
 	}
 
 	// Import onto MachineB with existing settings + colliding scheme
-	dstRoot := filepath.Join(t.TempDir(), "MachineB", "OmniForge_Data")
+	dstRoot := sysinfo.ExpandLongPath(filepath.Join(t.TempDir(), "MachineB", "OmniForge_Data"))
 	dstSettingsPath := filepath.Join(dstRoot, "config", "settings.yaml")
 	dstSchemesUser := filepath.Join(dstRoot, "schemes", "user")
 	dstRecipes := filepath.Join(dstRoot, "recipes")
