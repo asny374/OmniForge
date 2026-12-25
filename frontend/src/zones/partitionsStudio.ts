@@ -111,11 +111,15 @@ function collectRecentExtractedImages(tasks: TaskSnapshot[]): RecentExtractedIma
 }
 
 export function renderActiveStudioTasksBanner(tasks: TaskSnapshot[]): string {
-  const active = tasks.filter(t => STUDIO_TASK_KINDS.has(t.kind) && (t.status === 'running' || t.status === 'queued'));
+  const active = tasks.filter(
+    (t) => STUDIO_TASK_KINDS.has(t.kind) && (t.status === 'running' || t.status === 'queued'),
+  );
   if (!active.length) return '';
   return `
     <div class="of-studio-progress" role="status" aria-live="polite">
-      ${active.map(t => `
+      ${active
+        .map(
+          (t) => `
         <div style="display:flex; flex-direction:column; gap:6px;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13.5px;">
@@ -132,13 +136,15 @@ export function renderActiveStudioTasksBanner(tasks: TaskSnapshot[]): string {
             <div class="md3-progress-fill" style="width:${Math.min(100, Math.max(0, t.percent)).toFixed(1)}%;"></div>
           </div>
         </div>
-      `).join('')}
+      `,
+        )
+        .join('')}
     </div>`;
 }
 
 function resolveSelectedWorkTree(app: OmniForgeApp): PartitionWorkTreeSummary | undefined {
   if (app.studioWorkTree) {
-    return app.partitionWorkTrees.find(w => w.workTree === app.studioWorkTree);
+    return app.partitionWorkTrees.find((w) => w.workTree === app.studioWorkTree);
   }
   return app.partitionWorkTrees[0];
 }
@@ -149,27 +155,55 @@ export function renderPartitionStudioCard(
   outRoot: string,
   mode: 'all' | 'unpack' | 'repack' = 'all',
 ): string {
-  const lastUnpack = tasks.find(t => t.kind === 'partition_unpack' && t.status === 'succeeded' && t.resultData)?.resultData as
-    { partitionName: string; filesystem: string; fileCount: number; projectDir?: string; workTreeDir: string; contextDir: string } | undefined;
-  const lastSmartUnpack = tasks.find(t => t.kind === 'smart_unpack' && t.status === 'succeeded' && t.resultData)?.resultData as SmartUnpackResult | undefined;
-  const lastBatch = tasks.find(t => t.kind === 'partition_unpack_batch' && t.status === 'succeeded' && t.resultData)?.resultData as BatchUnpackResult | undefined;
-  const lastF2FS = tasks.find(t => t.kind === 'f2fs_extract' && t.status === 'succeeded' && t.resultData)?.resultData as F2FSExtractResult | undefined;
-  const lastExt4 = tasks.find(t => t.kind === 'ext4_repack' && t.status === 'succeeded' && t.resultData)?.resultData as Ext4RepackResult | undefined;
-  const lastLayout = tasks.find(t => t.kind === 'ext4_layout' && t.status === 'succeeded' && t.resultData)?.resultData as Ext4LayoutResult | undefined;
-  const lastErofs = tasks.find(t => t.kind === 'erofs_repack' && t.status === 'succeeded' && t.resultData)?.resultData as ErofsRepackResult | undefined;
-  const lastAVBImage = tasks.find(t => t.kind === 'avb_inspect' && t.status === 'succeeded' && t.resultData)?.resultData as AVBImageInspection | undefined;
+  const lastUnpack = tasks.find((t) => t.kind === 'partition_unpack' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as
+    | {
+        partitionName: string;
+        filesystem: string;
+        fileCount: number;
+        projectDir?: string;
+        workTreeDir: string;
+        contextDir: string;
+      }
+    | undefined;
+  const lastSmartUnpack = tasks.find((t) => t.kind === 'smart_unpack' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as SmartUnpackResult | undefined;
+  const lastBatch = tasks.find((t) => t.kind === 'partition_unpack_batch' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as BatchUnpackResult | undefined;
+  const lastF2FS = tasks.find((t) => t.kind === 'f2fs_extract' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as F2FSExtractResult | undefined;
+  const lastExt4 = tasks.find((t) => t.kind === 'ext4_repack' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as Ext4RepackResult | undefined;
+  const lastLayout = tasks.find((t) => t.kind === 'ext4_layout' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as Ext4LayoutResult | undefined;
+  const lastErofs = tasks.find((t) => t.kind === 'erofs_repack' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as ErofsRepackResult | undefined;
+  const lastAVBImage = tasks.find((t) => t.kind === 'avb_inspect' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as AVBImageInspection | undefined;
   const recentExtracted = collectRecentExtractedImages(tasks);
 
   const selected = resolveSelectedWorkTree(app);
   const activeWorkTree = app.studioWorkTree || selected?.workTree || lastUnpack?.workTreeDir || '';
   const matchingUnpack = lastUnpack?.workTreeDir === activeWorkTree ? lastUnpack : undefined;
   const matchingPrecheck = app.partitionPrecheck?.workTreeDir === activeWorkTree ? app.partitionPrecheck : undefined;
-  const activeFs = selected?.filesystem || (app.studioWorkTree ? app.studioManualFilesystem : '') || matchingPrecheck?.filesystem || matchingUnpack?.filesystem || '';
-  const activePart = selected?.partition || (app.studioWorkTree ? app.studioManualPartition : '') || matchingPrecheck?.partition || matchingUnpack?.partitionName || '';
+  const activeFs =
+    selected?.filesystem ||
+    (app.studioWorkTree ? app.studioManualFilesystem : '') ||
+    matchingPrecheck?.filesystem ||
+    matchingUnpack?.filesystem ||
+    '';
+  const activePart =
+    selected?.partition ||
+    (app.studioWorkTree ? app.studioManualPartition : '') ||
+    matchingPrecheck?.partition ||
+    matchingUnpack?.partitionName ||
+    '';
   const targetFSChoice = app.repackTargetFS || 'keep';
   const effectiveTargetFs = targetFSChoice === 'keep' ? activeFs : targetFSChoice;
   const isCrossFS = Boolean(activeFs && effectiveTargetFs && effectiveTargetFs !== activeFs);
-  const pcMatches = Boolean(app.partitionPrecheck && activeWorkTree && app.partitionPrecheck.workTreeDir === activeWorkTree);
+  const pcMatches = Boolean(
+    app.partitionPrecheck && activeWorkTree && app.partitionPrecheck.workTreeDir === activeWorkTree,
+  );
   const pcPassed = pcMatches && app.partitionPrecheck!.blockingCount === 0;
   const hasRepacked = Boolean(
     (lastExt4 && activePart && lastExt4.partition === activePart) ||
@@ -177,9 +211,15 @@ export function renderPartitionStudioCard(
   );
   const q = app.studioQuickInspect;
   const f2fs = app.f2fsInspect;
-  const isBusy = tasks.some(t =>
-    (t.kind === 'smart_unpack' || t.kind === 'partition_unpack' || t.kind === 'partition_unpack_batch' || t.kind === 'f2fs_extract' || t.kind === 'ext4_repack' || t.kind === 'erofs_repack') &&
-    (t.status === 'queued' || t.status === 'running'),
+  const isBusy = tasks.some(
+    (t) =>
+      (t.kind === 'smart_unpack' ||
+        t.kind === 'partition_unpack' ||
+        t.kind === 'partition_unpack_batch' ||
+        t.kind === 'f2fs_extract' ||
+        t.kind === 'ext4_repack' ||
+        t.kind === 'erofs_repack') &&
+      (t.status === 'queued' || t.status === 'running'),
   );
 
   const defaultOutName = activePart ? `${activePart}.img` : 'partition.img';
@@ -207,28 +247,38 @@ export function renderPartitionStudioCard(
         ${app.unpackOutputRoot ? '<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="reset-unpack-output">恢复默认</button>' : ''}
       </div>
 
-      ${recentExtracted.length ? `
+      ${
+        recentExtracted.length
+          ? `
         <div class="md3-card-filled of-recent-imgs-strip">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 8px;">
             <strong style="font-size:13px;">最近提取的镜像（一键直达解包）</strong>
             <span class="of-setting-sub">自动识别 ext4 / EROFS / super / boot / vendor_boot / F2FS</span>
           </div>
           <div class="of-recent-imgs-grid">
-            ${recentExtracted.map(it => `
+            ${recentExtracted
+              .map(
+                (it) => `
               <div class="of-recent-img-chip" title="${esc(it.path)}">
                 <span class="of-badge of-badge-global">${esc(it.origin)}</span>
                 <span class="md3-mono" style="font-weight:600;">${esc(it.name)}</span>
                 <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" style="min-height:24px; height:auto; padding:2px 8px; font-size:11px;" data-studio-smart-unpack="${esc(it.path)}" ${isBusy ? 'disabled' : ''}>智能解包</button>
                 <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" style="min-height:24px; height:auto; padding:2px 8px; font-size:11px;" data-inspect-partition-avb="${esc(it.path)}">检查 AVB</button>
               </div>
-            `).join('')}
+            `,
+              )
+              .join('')}
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
       ${lastSmartUnpack && app.renderSmartUnpackResultCard ? app.renderSmartUnpackResultCard(lastSmartUnpack, '最近智能解包结果') : ''}
 
-      ${f2fs ? `
+      ${
+        f2fs
+          ? `
         <div class="md3-card-filled" style="padding:12px 14px; margin-bottom:10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
             <div>
@@ -251,9 +301,13 @@ export function renderPartitionStudioCard(
             ${f2fs.uuid ? `<span class="md3-mono">UUID：${esc(f2fs.uuid)}</span>` : ''}
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
-      ${lastF2FS ? `
+      ${
+        lastF2FS
+          ? `
         <div class="md3-card-filled" style="padding:10px 14px; margin-bottom:10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div>
@@ -265,9 +319,13 @@ export function renderPartitionStudioCard(
           </div>
           <div class="of-setting-sub of-prop-path" style="margin-top:4px;">源镜像：${esc(lastF2FS.sourcePath)} → ${esc(lastF2FS.outputDir)}</div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
-      ${q ? `
+      ${
+        q
+          ? `
         <div class="md3-card-filled" style="padding:12px 14px; margin-bottom:10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
             <div>
@@ -292,9 +350,13 @@ export function renderPartitionStudioCard(
             ${q.uuid ? `<span class="md3-mono">UUID：${esc(q.uuid)}</span>` : ''}
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
-      ${lastBatch ? `
+      ${
+        lastBatch
+          ? `
         <div class="md3-card-filled" style="padding:10px 14px; margin-bottom:10px;">
           <div style="font-weight:600; font-size:13px; margin-bottom:6px;">
             最近批量解包结果：成功 ${lastBatch.succeeded} / ${lastBatch.total}${lastBatch.failed ? `（失败 ${lastBatch.failed}）` : ''}
@@ -303,42 +365,73 @@ export function renderPartitionStudioCard(
             <table class="of-table">
               <thead><tr><th>源镜像</th><th>分区 / 格式</th><th>文件数</th><th>结果</th><th>操作</th></tr></thead>
               <tbody>
-                ${lastBatch.items.map(it => `
+                ${lastBatch.items
+                  .map(
+                    (it) => `
                   <tr>
                     <td class="of-prop-path">${esc(it.sourcePath.split(/[\\/]/).pop() || it.sourcePath)}</td>
                     <td>${it.partitionName ? `${esc(it.partitionName)} · ${esc(it.filesystem || '')}` : '—'}</td>
                     <td>${it.fileCount ?? '—'}</td>
                     <td style="${it.status === 'failed' ? 'color:var(--md-sys-color-error);' : ''}">${it.status === 'succeeded' ? '成功' : esc(it.errorMessage || '失败')}</td>
                     <td>
-                      ${it.workTreeDir ? `
+                      ${
+                        it.workTreeDir
+                          ? `
                         <div class="of-super-controls">
                           <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-studio-select-wt="${esc(it.workTreeDir)}">选中</button>
                           <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(it.workTreeDir)}">目录</button>
-                        </div>` : '—'}
+                        </div>`
+                          : '—'
+                      }
                     </td>
                   </tr>
-                `).join('')}
+                `,
+                  )
+                  .join('')}
               </tbody>
             </table>
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
-      ${lastAVBImage ? `
+      ${
+        lastAVBImage
+          ? `
         <details class="md3-card-filled" open style="padding:10px 14px; margin-bottom:10px;">
           <summary style="cursor:pointer; font-weight:600;">镜像 AVB 检查结果 · ${esc(lastAVBImage.path.split(/[\\/]/).pop() || lastAVBImage.path)}</summary>
           <div id="partition-avb-result" style="margin-top:8px;">
             <p class="of-setting-sub of-prop-path">${esc(lastAVBImage.path)} · ${lastAVBImage.sparse ? 'Android Sparse' : 'Raw'} · 逻辑 ${formatBytes(lastAVBImage.logicalBytes)}</p>
             ${lastAVBImage.footer ? `<p class="of-setting-sub">检测到 AVB 尾部，原镜像大小 ${formatBytes(lastAVBImage.footer.originalBytes)}，vbmeta 偏移 ${lastAVBImage.footer.vbmetaOffset.toLocaleString()} 字节。</p>` : ''}
-            ${lastAVBImage.metadata
-              ? renderAVBOverview({ vbmeta: [{ member: lastAVBImage.kind === 'footer' ? '尾部指向的 vbmeta' : '独立 vbmeta', metadata: lastAVBImage.metadata }], references: [] })
-              : '<p class="of-setting-sub">该镜像未发现 AVB 尾部或独立 vbmeta 文件头。</p>'}
-            ${lastAVBImage.checks?.length ? `<ul>${lastAVBImage.checks.map(check =>
-              `<li>${esc(check.partition)} · ${check.kind === 'hashtree' ? '哈希树' : '摘要'} · ${{ match: '一致', mismatch: '不一致', unchecked: '未检' }[check.status]}${check.reason ? `（${esc(check.reason)}）` : ''}</li>`
-            ).join('')}</ul>` : ''}
+            ${
+              lastAVBImage.metadata
+                ? renderAVBOverview({
+                    vbmeta: [
+                      {
+                        member: lastAVBImage.kind === 'footer' ? '尾部指向的 vbmeta' : '独立 vbmeta',
+                        metadata: lastAVBImage.metadata,
+                      },
+                    ],
+                    references: [],
+                  })
+                : '<p class="of-setting-sub">该镜像未发现 AVB 尾部或独立 vbmeta 文件头。</p>'
+            }
+            ${
+              lastAVBImage.checks?.length
+                ? `<ul>${lastAVBImage.checks
+                    .map(
+                      (check) =>
+                        `<li>${esc(check.partition)} · ${check.kind === 'hashtree' ? '哈希树' : '摘要'} · ${{ match: '一致', mismatch: '不一致', unchecked: '未检' }[check.status]}${check.reason ? `（${esc(check.reason)}）` : ''}</li>`,
+                    )
+                    .join('')}</ul>`
+                : ''
+            }
           </div>
         </details>
-      ` : ''}
+      `
+          : ''
+      }
 
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px;">
         <h3 style="margin:0; font-size:14.5px; font-weight:600;">已解包分区工程（${app.partitionWorkTrees.length}）</h3>
@@ -348,7 +441,9 @@ export function renderPartitionStudioCard(
         </div>
       </div>
 
-      ${app.partitionWorkTrees.length ? `
+      ${
+        app.partitionWorkTrees.length
+          ? `
         <div class="of-super-partitions" style="max-height:240px;">
           <table class="of-table">
             <thead>
@@ -361,9 +456,10 @@ export function renderPartitionStudioCard(
               </tr>
             </thead>
             <tbody>
-              ${app.partitionWorkTrees.map(w => {
-                const isSel = w.workTree === activeWorkTree;
-                return `
+              ${app.partitionWorkTrees
+                .map((w) => {
+                  const isSel = w.workTree === activeWorkTree;
+                  return `
                   <tr class="of-worktree-row ${isSel ? 'selected' : ''}">
                     <td>
                       <div style="font-weight:600;">${esc(w.partition || '分区')}</div>
@@ -390,15 +486,18 @@ export function renderPartitionStudioCard(
                       </div>
                     </td>
                   </tr>`;
-              }).join('')}
+                })
+                .join('')}
             </tbody>
           </table>
         </div>
-      ` : `
+      `
+          : `
         <div class="md3-card-filled" style="padding:14px; margin-top:10px; text-align:center;">
           <p class="of-setting-sub" style="margin:0;">暂无已解包分区，点击「选择镜像解包」开始。</p>
         </div>
-      `}
+      `
+      }
     </div>`;
 
   const repackCard = `
@@ -408,11 +507,15 @@ export function renderPartitionStudioCard(
           <h2 class="md3-card-title">自定义回打包与 P2/P3 预检</h2>
           <p class="md3-card-desc">锁定上下文 · 支持 EROFS ↔ ext4 互转</p>
         </div>
-        ${activeWorkTree ? `
+        ${
+          activeWorkTree
+            ? `
           <div class="of-super-controls">
             <span class="of-badge of-badge-scheme">${esc(activePart || '分区')}</span>
             <span class="of-badge of-badge-global">${esc((activeFs || '待识别').toUpperCase())}${isCrossFS ? ` → ${esc(effectiveTargetFs.toUpperCase())}` : ''}</span>
-          </div>` : ''}
+          </div>`
+            : ''
+        }
       </div>
 
       <div class="of-stepper" aria-label="解打包四步流水线">
@@ -448,7 +551,9 @@ export function renderPartitionStudioCard(
 
       <div class="of-bento-split of-bento-split-60" style="margin-top:12px;">
         <div>
-          ${activeWorkTree ? `
+          ${
+            activeWorkTree
+              ? `
             <div class="md3-card-filled" style="padding:14px 16px;">
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <div class="of-setting-sub of-prop-path" style="flex:1;">当前工作树：<span class="md3-mono">${esc(activeWorkTree)}</span></div>
@@ -478,7 +583,9 @@ export function renderPartitionStudioCard(
                   </select>
                 </label>
 
-                ${effectiveTargetFs === 'ext4' ? `
+                ${
+                  effectiveTargetFs === 'ext4'
+                    ? `
                   <label class="of-param-field">
                     <strong>ext4 镜像容量策略</strong>
                     <select class="md3-input" data-repack-field="ext4SizeMode">
@@ -487,17 +594,27 @@ export function renderPartitionStudioCard(
                       <option value="custom" ${app.ext4SizeMode === 'custom' ? 'selected' : ''}>自定义固定容量（MiB）</option>
                     </select>
                   </label>
-                  ${app.ext4SizeMode === 'auto' ? `
+                  ${
+                    app.ext4SizeMode === 'auto'
+                      ? `
                     <label class="of-param-field">
                       <strong>自动扩容余量（MiB）</strong>
                       <input type="number" min="4" max="2048" step="4" class="md3-input" data-repack-field="ext4AutoMarginMiB" value="${app.ext4AutoMarginMiB}" />
-                    </label>` : ''}
-                  ${app.ext4SizeMode === 'custom' ? `
+                    </label>`
+                      : ''
+                  }
+                  ${
+                    app.ext4SizeMode === 'custom'
+                      ? `
                     <label class="of-param-field">
                       <strong>自定义目标容量（MiB）</strong>
                       <input type="number" min="8" max="16384" step="4" class="md3-input" data-repack-field="ext4CustomSizeMiB" value="${app.ext4CustomSizeMiB}" />
-                    </label>` : ''}
-                ` : effectiveTargetFs === 'erofs' ? `
+                    </label>`
+                      : ''
+                  }
+                `
+                    : effectiveTargetFs === 'erofs'
+                      ? `
                   <label class="of-param-field">
                     <strong>EROFS 压缩算法</strong>
                     <select class="md3-input" data-repack-field="erofsCompressor">
@@ -521,7 +638,9 @@ export function renderPartitionStudioCard(
                       <option value="65536" ${app.erofsPCluster === 65536 ? 'selected' : ''}>65536 B（big pcluster，需内核 ≥ 5.13）</option>
                     </select>
                   </label>
-                ` : ''}
+                `
+                      : ''
+                }
 
                 <label class="of-param-field">
                   <strong>输出文件名</strong>
@@ -529,7 +648,9 @@ export function renderPartitionStudioCard(
                 </label>
               </div>
 
-              ${isCrossFS ? `
+              ${
+                isCrossFS
+                  ? `
                 <div class="of-warn-banner" style="margin:6px 0 10px;">
                   <div><strong>跨文件系统转换提醒：${esc(activeFs.toUpperCase())} → ${esc(effectiveTargetFs.toUpperCase())}</strong></div>
                   <div>刷入转换后的分区镜像前，必须同步修改 <code>vendor_boot</code> 或 <code>vendor/etc/fstab.*</code> 中对应挂载点的文件系统类型（改为 <code>${esc(effectiveTargetFs)}</code>），否则开机将因挂载失败卡第一屏！</div>
@@ -537,7 +658,9 @@ export function renderPartitionStudioCard(
                     <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="studio-jump-fstab">前往「Boot / Vendor_Boot → fstab 可视化修补」</button>
                   </div>
                 </div>
-              ` : ''}
+              `
+                  : ''
+              }
 
               ${pclusterBig ? `<p class="of-setting-sub" style="color:var(--md-sys-color-error); margin:4px 0 8px;">注意：已设置 big pcluster（${app.erofsPCluster} B），旧版 5.10/5.4 内核可能无法挂载，打包前建议在「预检与签名」中运行 P5 核对目标内核版本。</p>` : ''}
 
@@ -545,14 +668,17 @@ export function renderPartitionStudioCard(
 
               <div class="of-super-controls" style="margin-top:8px;">
                 <button type="button" class="md3-btn md3-btn-filled" data-action="studio-repack-run" ${isBusy ? 'disabled' : ''}>
-                  ${isCrossFS
-                    ? `跨文件系统转换并回打包为 ${effectiveTargetFs.toUpperCase()}`
-                    : `按以上参数回打包 ${effectiveTargetFs === 'erofs' ? 'EROFS' : effectiveTargetFs === 'ext4' ? 'ext4' : '（待识别文件系统）'}`}
+                  ${
+                    isCrossFS
+                      ? `跨文件系统转换并回打包为 ${effectiveTargetFs.toUpperCase()}`
+                      : `按以上参数回打包 ${effectiveTargetFs === 'erofs' ? 'EROFS' : effectiveTargetFs === 'ext4' ? 'ext4' : '（待识别文件系统）'}`
+                  }
                 </button>
                 <button type="button" class="md3-btn md3-btn-outlined" data-precheck-partition="">选择其他目录预检 P2/P3</button>
               </div>
             </div>
-          ` : `
+          `
+              : `
             <div class="md3-card-filled" style="padding:16px;">
               <p class="of-setting-sub" style="margin:0 0 10px;">请先选中已解包工程，或手动选择目录。</p>
               <div class="of-super-controls">
@@ -561,9 +687,12 @@ export function renderPartitionStudioCard(
                 <button type="button" class="md3-btn md3-btn-outlined" data-repack-partition="" data-filesystem="erofs">选择 EROFS 目录直接打包</button>
               </div>
             </div>
-          `}
+          `
+          }
 
-          ${lastLayout ? `
+          ${
+            lastLayout
+              ? `
             <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
               <p style="margin:0 0 4px;"><strong>原布局保留成品</strong> · ${esc(lastLayout.relativePath)} · ${formatBytes(lastLayout.imageBytes)}</p>
               <p class="of-setting-sub" style="margin:0 0 6px;">文件 ${lastLayout.oldFileBytes} → ${lastLayout.newFileBytes} B · 整图变动 ${lastLayout.changedBytes} B</p>
@@ -573,9 +702,13 @@ export function renderPartitionStudioCard(
                 ${lastLayout.reportDir !== lastLayout.outputDir ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(lastLayout.reportDir)}">校验报告</button>` : ''}
               </div>
             </div>
-          ` : ''}
+          `
+              : ''
+          }
 
-          ${lastExt4 ? `
+          ${
+            lastExt4
+              ? `
             <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <strong>ext4 回打包验收通过 · ${esc(lastExt4.partition)}</strong>
@@ -596,9 +729,13 @@ export function renderPartitionStudioCard(
                 <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-inspect-partition-avb="${esc(lastExt4.imagePath)}">检查成品 AVB</button>
               </div>
             </div>
-          ` : ''}
+          `
+              : ''
+          }
 
-          ${lastErofs ? `
+          ${
+            lastErofs
+              ? `
             <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <strong>EROFS 回打包解回验收通过 · ${esc(lastErofs.partition)}</strong>
@@ -619,19 +756,27 @@ export function renderPartitionStudioCard(
                 <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-inspect-partition-avb="${esc(lastErofs.outcome.imagePath)}">检查成品 AVB</button>
               </div>
             </div>
-          ` : ''}
+          `
+              : ''
+          }
         </div>
 
         <div class="of-bento-sticky">
-          ${app.partitionPrecheck ? app.renderPartitionPrecheckHtml() : `
+          ${
+            app.partitionPrecheck
+              ? app.renderPartitionPrecheckHtml()
+              : `
             <div class="md3-card-filled">
               <div style="font-weight:700; font-size:14px; margin-bottom:6px;">P2 / P3 预检与上下文推断</div>
               <p class="of-setting-sub" style="margin:0 0 10px;">核查 SELinux 标签 (P2) 与权限 (P3)，自动推断新增项。</p>
-              ${activeWorkTree
-                ? `<button type="button" class="md3-btn md3-btn-tonal" style="width:100%;" data-precheck-partition="${esc(activeWorkTree)}">立即运行 P2/P3 预检</button>`
-                : `<button type="button" class="md3-btn md3-btn-outlined" style="width:100%;" data-precheck-partition="">选择目录运行 P2/P3 预检</button>`}
+              ${
+                activeWorkTree
+                  ? `<button type="button" class="md3-btn md3-btn-tonal" style="width:100%;" data-precheck-partition="${esc(activeWorkTree)}">立即运行 P2/P3 预检</button>`
+                  : `<button type="button" class="md3-btn md3-btn-outlined" style="width:100%;" data-precheck-partition="">选择目录运行 P2/P3 预检</button>`
+              }
             </div>
-          `}
+          `
+          }
         </div>
       </div>
     </div>`;
@@ -642,17 +787,22 @@ export function renderPartitionStudioCard(
 }
 
 export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], outRoot: string): string {
-  const preview = tasks.find(task => task.id === app.superPreviewId)?.resultData as SuperLayout | undefined;
-  const exported = tasks.find(task => task.kind === 'super_extract' && task.status === 'succeeded' && task.resultData)?.resultData as SuperExport | undefined;
-  const batchExport = tasks.find(task => task.kind === 'super_extract_batch' && task.status === 'succeeded' && task.resultData)?.resultData as SuperBatchExport | undefined;
-  const repacked = tasks.find(task => task.kind === 'super_repack' && task.status === 'succeeded' && task.resultData)?.resultData as SuperRepackResult | undefined;
+  const preview = tasks.find((task) => task.id === app.superPreviewId)?.resultData as SuperLayout | undefined;
+  const exported = tasks.find((task) => task.kind === 'super_extract' && task.status === 'succeeded' && task.resultData)
+    ?.resultData as SuperExport | undefined;
+  const batchExport = tasks.find(
+    (task) => task.kind === 'super_extract_batch' && task.status === 'succeeded' && task.resultData,
+  )?.resultData as SuperBatchExport | undefined;
+  const repacked = tasks.find((task) => task.kind === 'super_repack' && task.status === 'succeeded' && task.resultData)
+    ?.resultData as SuperRepackResult | undefined;
   const request = app.superCheckRequest?.previewId === app.superPreviewId ? app.superCheckRequest : undefined;
-  const task = request && tasks.find(task => task.id === request.taskId && task.kind === 'super_precheck');
-  const checked = task?.status === 'succeeded' ? task.resultData as SuperPrecheckResult : undefined;
+  const task = request && tasks.find((task) => task.id === request.taskId && task.kind === 'super_precheck');
+  const checked = task?.status === 'succeeded' ? (task.resultData as SuperPrecheckResult) : undefined;
   const report = request ? checked : repacked?.previewId === app.superPreviewId ? repacked.precheck : undefined;
-  const superBusy = tasks.some(t =>
-    (t.kind === 'super_extract' || t.kind === 'super_extract_batch' || t.kind === 'super_repack') &&
-    (t.status === 'queued' || t.status === 'running'),
+  const superBusy = tasks.some(
+    (t) =>
+      (t.kind === 'super_extract' || t.kind === 'super_extract_batch' || t.kind === 'super_repack') &&
+      (t.status === 'queued' || t.status === 'running'),
   );
 
   // Collect recently built partition images so users can one-click assign them into super!
@@ -681,10 +831,10 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
   const segColors = ['#4F8CFF', '#38BDF8', '#818CF8', '#34D399', '#F59E0B', '#F472B6', '#A78BFA'];
   const renderSuperCapacityVisual = (layout: SuperLayout): string => {
     const totalCap = layout.devices.reduce((acc, d) => acc + d.sizeBytes, 0) || layout.logicalBytes || 1;
-    const nonEmpty = layout.partitions.filter(p => p.sizeBytes > 0);
+    const nonEmpty = layout.partitions.filter((p) => p.sizeBytes > 0);
     const usedBytes = nonEmpty.reduce((acc, p) => acc + p.sizeBytes, 0);
     const freeBytes = Math.max(0, totalCap - usedBytes);
-    const isAligned = layout.devices.every(d => d.alignment === 1048576 || d.alignment === 0);
+    const isAligned = layout.devices.every((d) => d.alignment === 1048576 || d.alignment === 0);
     return `
       <div class="md3-card-filled" style="margin-top:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
@@ -698,26 +848,33 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
           </div>
         </div>
         <div class="of-super-cap-bar" role="img" aria-label="Super 分区容量占比">
-          ${nonEmpty.map((p, idx) => {
-            const pct = Math.max(1.2, (p.sizeBytes / totalCap) * 100);
-            const color = segColors[idx % segColors.length];
-            return `<div class="of-super-cap-seg" style="width:${pct.toFixed(2)}%; background:${color};" title="${esc(p.name)}: ${formatBytes(p.sizeBytes)}"></div>`;
-          }).join('')}
+          ${nonEmpty
+            .map((p, idx) => {
+              const pct = Math.max(1.2, (p.sizeBytes / totalCap) * 100);
+              const color = segColors[idx % segColors.length];
+              return `<div class="of-super-cap-seg" style="width:${pct.toFixed(2)}%; background:${color};" title="${esc(p.name)}: ${formatBytes(p.sizeBytes)}"></div>`;
+            })
+            .join('')}
           ${freeBytes > 0 ? `<div class="of-super-cap-seg" style="flex:1; background:rgba(var(--md-sys-rgb-on-surface),0.12);" title="可用空间: ${formatBytes(freeBytes)}"></div>` : ''}
         </div>
         <div class="of-super-cap-legend">
-          ${nonEmpty.slice(0, 8).map((p, idx) => `
+          ${nonEmpty
+            .slice(0, 8)
+            .map(
+              (p, idx) => `
             <span class="of-super-cap-legend-item">
               <span class="of-super-cap-swatch" style="background:${segColors[idx % segColors.length]};"></span>
               <span class="md3-mono">${esc(p.name)}</span>
               <span>${formatBytes(p.sizeBytes)}</span>
-            </span>`).join('')}
+            </span>`,
+            )
+            .join('')}
           ${freeBytes > 0 ? `<span class="of-super-cap-legend-item"><span class="of-super-cap-swatch" style="background:rgba(var(--md-sys-rgb-on-surface),0.2);"></span><span>可用空间 ${formatBytes(freeBytes)}</span></span>` : ''}
         </div>
         <details style="margin-top:8px;">
           <summary>分组容量上限与物理设备信息（${layout.groups.length} 组 · 元数据区 ${layout.geometry.metadataMaxBytes.toLocaleString()} B）</summary>
-          <ul style="margin:6px 0;">${layout.groups.map(group => `<li>${esc(group.name)} · ${group.maximumBytes ? formatBytes(group.maximumBytes) : '未设组容量限制'}</li>`).join('')}</ul>
-          <ul style="margin:6px 0;">${layout.devices.map(device => `<li>${esc(device.name)} · ${formatBytes(device.sizeBytes)} · 对齐 ${device.alignment.toLocaleString()} B · 偏移 ${device.alignmentOffset.toLocaleString()} B</li>`).join('')}</ul>
+          <ul style="margin:6px 0;">${layout.groups.map((group) => `<li>${esc(group.name)} · ${group.maximumBytes ? formatBytes(group.maximumBytes) : '未设组容量限制'}</li>`).join('')}</ul>
+          <ul style="margin:6px 0;">${layout.devices.map((device) => `<li>${esc(device.name)} · ${formatBytes(device.sizeBytes)} · 对齐 ${device.alignment.toLocaleString()} B · 偏移 ${device.alignmentOffset.toLocaleString()} B</li>`).join('')}</ul>
         </details>
       </div>`;
   };
@@ -738,7 +895,9 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
       </div>
       ${app.superSource ? `<p class="md3-mono of-setting-sub" style="overflow-wrap:anywhere; margin:0 0 6px;">当前镜像：${esc(app.superSource)}</p>` : ''}
 
-      ${preview ? `
+      ${
+        preview
+          ? `
         ${renderSuperCapacityVisual(preview)}
 
         <div class="of-bento-split" style="margin-top:14px;">
@@ -754,11 +913,14 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
               <table class="of-table">
                 <thead><tr><th style="width:38px;">选</th><th>逻辑分区</th><th>分组</th><th>当前大小</th><th>操作</th></tr></thead>
                 <tbody>
-                  ${preview.partitions.length ? preview.partitions.map(part => {
-                    const queuedPath = app.superMultiReplacements.get(part.name);
-                    const builtMatch = findBuiltMatch(part.name);
-                    const canExtract = !part.unavailable && part.sizeBytes > 0;
-                    return `
+                  ${
+                    preview.partitions.length
+                      ? preview.partitions
+                          .map((part) => {
+                            const queuedPath = app.superMultiReplacements.get(part.name);
+                            const builtMatch = findBuiltMatch(part.name);
+                            const canExtract = !part.unavailable && part.sizeBytes > 0;
+                            return `
                       <tr ${queuedPath ? 'class="of-worktree-row selected"' : ''}>
                         <td>
                           ${canExtract ? `<input type="checkbox" data-super-mark="${esc(part.name)}" ${app.superSelectedExtract.has(part.name) ? 'checked' : ''} />` : '—'}
@@ -770,16 +932,23 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
                         <td class="of-setting-sub">${esc(part.group)}</td>
                         <td class="md3-mono">${formatBytes(part.sizeBytes)}</td>
                         <td>
-                          ${part.unavailable ? `<span class="of-setting-sub">${esc(part.unavailable)}</span>` : `
+                          ${
+                            part.unavailable
+                              ? `<span class="of-setting-sub">${esc(part.unavailable)}</span>`
+                              : `
                             <div class="of-super-controls">
                               <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-super-extract="${esc(part.name)}" ${superBusy ? 'disabled' : ''}>提取</button>
                               <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-super-queue-pick="${esc(part.name)}">${queuedPath ? '更换' : '排队替换'}</button>
                               ${!queuedPath && builtMatch ? `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-super-queue-built="${esc(part.name)}" data-built-path="${esc(builtMatch)}">用刚打包成品</button>` : ''}
                               ${queuedPath ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-super-queue-remove="${esc(part.name)}">移除</button>` : ''}
-                            </div>`}
+                            </div>`
+                          }
                         </td>
                       </tr>`;
-                  }).join('') : '<tr><td colspan="5">该槽位没有逻辑分区。</td></tr>'}
+                          })
+                          .join('')
+                      : '<tr><td colspan="5">该槽位没有逻辑分区。</td></tr>'
+                  }
                 </tbody>
               </table>
             </div>
@@ -791,18 +960,26 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
                 <strong style="font-size:14px;">重组队列与 P4 实时预检</strong>
                 ${app.superMultiReplacements.size > 0 ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="super-clear-replacements">清空 (${app.superMultiReplacements.size})</button>` : ''}
               </div>
-              ${app.superMultiReplacements.size > 0 ? `
+              ${
+                app.superMultiReplacements.size > 0
+                  ? `
                 <div style="display:flex; flex-direction:column; gap:6px; margin-bottom:12px;">
-                  ${Array.from(app.superMultiReplacements.entries()).map(([pName, pPath]) => `
+                  ${Array.from(app.superMultiReplacements.entries())
+                    .map(
+                      ([pName, pPath]) => `
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:9px; background:var(--md-sys-color-surface-container-low); border:1px solid rgba(var(--md-sys-rgb-on-surface),0.09);">
                       <div style="min-width:0;">
                         <div style="font-weight:600; font-size:12.5px;">${esc(pName)}</div>
                         <div class="of-setting-sub of-prop-path" style="font-size:11px;">${esc(pPath.split(/[\\/]/).pop() || pPath)}</div>
                       </div>
                       <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-super-queue-remove="${esc(pName)}">移出</button>
-                    </div>`).join('')}
+                    </div>`,
+                    )
+                    .join('')}
                 </div>
-              ` : `<p class="of-setting-sub" style="margin:0 0 10px;">未加入替换项，将按原逻辑分区结构重新封装。</p>`}
+              `
+                  : `<p class="of-setting-sub" style="margin:0 0 10px;">未加入替换项，将按原逻辑分区结构重新封装。</p>`
+              }
 
               <label class="of-param-field" style="margin-bottom:10px;">
                 <strong>输出容器格式</strong>
@@ -829,9 +1006,13 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
             ${report ? renderSuperPrecheck(report) : ''}
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
-      ${batchExport ? `
+      ${
+        batchExport
+          ? `
         <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
             <strong>已批量提取 ${batchExport.items.length} 个逻辑分区</strong>
@@ -841,7 +1022,9 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
             <table class="of-table">
               <thead><tr><th>分区</th><th>大小</th><th>SHA-256</th><th>下一步</th></tr></thead>
               <tbody>
-                ${batchExport.items.map(it => `
+                ${batchExport.items
+                  .map(
+                    (it) => `
                   <tr>
                     <td class="md3-mono">${esc(it.partition.name)}</td>
                     <td>${formatBytes(it.partition.sizeBytes)}</td>
@@ -850,14 +1033,20 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
                       <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-studio-unpack-path="${esc(it.imagePath)}">直接解包此分区</button>
                     </td>
                   </tr>
-                `).join('')}
+                `,
+                  )
+                  .join('')}
               </tbody>
             </table>
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
-      ${exported ? `
+      ${
+        exported
+          ? `
         <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
           <p style="margin:0 0 4px;"><strong>已提取 ${esc(exported.partition.name)}</strong> · ${formatBytes(exported.partition.sizeBytes)}</p>
           <p class="of-setting-sub md3-mono" style="overflow-wrap:anywhere; margin:0 0 6px;">SHA-256 ${esc(exported.sha256)}</p>
@@ -866,9 +1055,13 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
             <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(exported.outputDir)}">打开提取目录</button>
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
-      ${repacked ? `
+      ${
+        repacked
+          ? `
         <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
           <p style="margin:0 0 4px;">
             <strong>super 重组与全分区回读通过</strong> · ${repacked.sparse ? 'Android Sparse' : 'Raw'} · ${formatBytes(repacked.sizeBytes)} · 已核对 ${Object.keys(repacked.partitionHashes).length} 个分区
@@ -876,27 +1069,39 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
           </p>
           <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(repacked.outputDir)}">打开重组产物与报告</button>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
     </div>`;
 }
 
 export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], outRoot: string): string {
   const subTab = app.bootStudioSubTab || 'boot';
-  const busy = tasks.some(t =>
-    (t.kind === 'boot_unpack' || t.kind === 'boot_repack' || t.kind === 'vendor_boot_unpack' || t.kind === 'vendor_boot_repack') &&
-    (t.status === 'queued' || t.status === 'running'),
+  const busy = tasks.some(
+    (t) =>
+      (t.kind === 'boot_unpack' ||
+        t.kind === 'boot_repack' ||
+        t.kind === 'vendor_boot_unpack' ||
+        t.kind === 'vendor_boot_repack') &&
+      (t.status === 'queued' || t.status === 'running'),
   );
-  const lastRepack = tasks.find(t => t.kind === 'boot_repack' && t.status === 'succeeded' && t.resultData)?.resultData as BootRepackExport | undefined;
-  const lastVendorRepack = tasks.find(t => t.kind === 'vendor_boot_repack' && t.status === 'succeeded' && t.resultData)?.resultData as VendorBootRepackResult | undefined;
-  const selected = app.bootWorkDirs.find(b => b.workDir === app.selectedBootWorkDir) ?? app.bootWorkDirs[0];
+  const lastRepack = tasks.find((t) => t.kind === 'boot_repack' && t.status === 'succeeded' && t.resultData)
+    ?.resultData as BootRepackExport | undefined;
+  const lastVendorRepack = tasks.find(
+    (t) => t.kind === 'vendor_boot_repack' && t.status === 'succeeded' && t.resultData,
+  )?.resultData as VendorBootRepackResult | undefined;
+  const selected = app.bootWorkDirs.find((b) => b.workDir === app.selectedBootWorkDir) ?? app.bootWorkDirs[0];
   const vendorDirs = app.vendorBootWorkDirs ?? [];
-  const selectedVendor = vendorDirs.find(v => v.workDir === app.selectedVendorBootWorkDir) ?? vendorDirs[0];
+  const selectedVendor = vendorDirs.find((v) => v.workDir === app.selectedVendorBootWorkDir) ?? vendorDirs[0];
 
   const fstabFiles = app.fstabFiles ?? [];
-  const selectedFstab = fstabFiles.find(f => f.relPath === app.selectedFstabRelPath) ?? fstabFiles[0];
+  const selectedFstab = fstabFiles.find((f) => f.relPath === app.selectedFstabRelPath) ?? fstabFiles[0];
   const fstabQuickDirs: { label: string; dir: string }[] = [
-    ...vendorDirs.map(v => ({ label: `Vendor_Boot · ${v.projectName}`, dir: v.workDir })),
-    ...(app.partitionWorkTrees ?? []).map(w => ({ label: `分区 ${w.partition || w.projectName} (${w.filesystem})`, dir: w.workTree })),
+    ...vendorDirs.map((v) => ({ label: `Vendor_Boot · ${v.projectName}`, dir: v.workDir })),
+    ...(app.partitionWorkTrees ?? []).map((w) => ({
+      label: `分区 ${w.partition || w.projectName} (${w.filesystem})`,
+      dir: w.workTree,
+    })),
   ];
 
   const renderBootTab = () => `
@@ -908,14 +1113,17 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
       </div>
     </div>
 
-    ${app.bootWorkDirs.length ? `
+    ${
+      app.bootWorkDirs.length
+        ? `
       <div class="of-super-partitions" style="max-height:180px;">
         <table class="of-table">
           <thead><tr><th>工程目录</th><th>Header / OS</th><th>Ramdisk 格式与条目</th><th>组件</th><th>操作</th></tr></thead>
           <tbody>
-            ${app.bootWorkDirs.map(b => {
-              const isSel = selected?.workDir === b.workDir;
-              return `
+            ${app.bootWorkDirs
+              .map((b) => {
+                const isSel = selected?.workDir === b.workDir;
+                return `
                 <tr class="of-worktree-row ${isSel ? 'selected' : ''}">
                   <td>
                     <div style="font-weight:600;">${esc(b.projectName)}</div>
@@ -931,13 +1139,18 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
                     </div>
                   </td>
                 </tr>`;
-            }).join('')}
+              })
+              .join('')}
           </tbody>
         </table>
       </div>
-    ` : `<p class="of-setting-sub">暂无已解包的 Boot 工程。点击右上角按钮选择 <code>boot.img</code> 或 <code>init_boot.img</code>（输出至 ${esc(outRoot)}）。</p>`}
+    `
+        : `<p class="of-setting-sub">暂无已解包的 Boot 工程。点击右上角按钮选择 <code>boot.img</code> 或 <code>init_boot.img</code>（输出至 ${esc(outRoot)}）。</p>`
+    }
 
-    ${selected ? `
+    ${
+      selected
+        ? `
       <div class="md3-card-filled" style="padding:12px 14px; margin-top:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
           <div>
@@ -981,9 +1194,13 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
           <button type="button" class="md3-btn md3-btn-filled" data-action="boot-studio-repack" ${busy ? 'disabled' : ''}>回打包 Boot 并回读校验</button>
         </div>
       </div>
-    ` : ''}
+    `
+        : ''
+    }
 
-    ${lastRepack ? `
+    ${
+      lastRepack
+        ? `
       <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
         <p style="margin:0 0 4px;">
           <strong>Boot 回打包回读校验通过</strong> · Header v${lastRepack.headerVersion} · ${formatBytes(lastRepack.imageBytes)} · Ramdisk ${esc(lastRepack.ramdiskFormat)}（${lastRepack.ramdiskEntries} 项）
@@ -995,7 +1212,9 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
           <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-inspect-partition-avb="${esc(lastRepack.imagePath)}">检查 AVB</button>
         </div>
       </div>
-    ` : ''}
+    `
+        : ''
+    }
   `;
 
   const renderVendorBootTab = () => `
@@ -1008,7 +1227,9 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
       </div>
     </div>
 
-    ${app.vendorBootInspect ? `
+    ${
+      app.vendorBootInspect
+        ? `
       <div class="md3-card-filled" style="padding:10px 14px; margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
@@ -1031,16 +1252,21 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
           ${app.vendorBootInspect.ramdiskFragments?.length ? `<span>v4 分片表：${app.vendorBootInspect.ramdiskFragments.length} 项</span>` : ''}
         </div>
       </div>
-    ` : ''}
+    `
+        : ''
+    }
 
-    ${vendorDirs.length ? `
+    ${
+      vendorDirs.length
+        ? `
       <div class="of-super-partitions" style="max-height:180px;">
         <table class="of-table">
           <thead><tr><th>Vendor_Boot 工程</th><th>Header / 页</th><th>Ramdisk 分片</th><th>Bootconfig / DTB / fstab</th><th>操作</th></tr></thead>
           <tbody>
-            ${vendorDirs.map(v => {
-              const isSel = selectedVendor?.workDir === v.workDir;
-              return `
+            ${vendorDirs
+              .map((v) => {
+                const isSel = selectedVendor?.workDir === v.workDir;
+                return `
                 <tr class="of-worktree-row ${isSel ? 'selected' : ''}">
                   <td>
                     <div style="font-weight:600;">${esc(v.projectName)}</div>
@@ -1057,13 +1283,18 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
                     </div>
                   </td>
                 </tr>`;
-            }).join('')}
+              })
+              .join('')}
           </tbody>
         </table>
       </div>
-    ` : `<p class="of-setting-sub">暂无已解包的 Vendor_Boot 工程。点击上方「选择 vendor_boot.img 解包」开始。</p>`}
+    `
+        : `<p class="of-setting-sub">暂无已解包的 Vendor_Boot 工程。点击上方「选择 vendor_boot.img 解包」开始。</p>`
+    }
 
-    ${selectedVendor ? `
+    ${
+      selectedVendor
+        ? `
       <div class="md3-card-filled" style="padding:12px 14px; margin-top:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           <div>
@@ -1115,11 +1346,15 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
           <button type="button" class="md3-btn md3-btn-filled" data-action="vboot-repack" ${busy ? 'disabled' : ''}>回打包 Vendor_Boot (v3/v4)</button>
         </div>
       </div>
-    ` : ''}
+    `
+        : ''
+    }
 
-    ${lastVendorRepack ? (() => {
-      const outDir = lastVendorRepack.outputDir || lastVendorRepack.imagePath.replace(/[\\/][^\\/]+$/, '');
-      return `
+    ${
+      lastVendorRepack
+        ? (() => {
+            const outDir = lastVendorRepack.outputDir || lastVendorRepack.imagePath.replace(/[\\/][^\\/]+$/, '');
+            return `
       <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
         <p style="margin:0 0 4px;">
           <strong>Vendor_Boot 回打包校验通过</strong> · Header v${lastVendorRepack.headerVersion} · ${formatBytes(lastVendorRepack.imageBytes)} · 分片 ${lastVendorRepack.fragmentCount}
@@ -1131,7 +1366,9 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
           <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-inspect-partition-avb="${esc(lastVendorRepack.imagePath)}">检查 AVB</button>
         </div>
       </div>`;
-    })() : ''}
+          })()
+        : ''
+    }
   `;
 
   const renderFstabTab = () => `
@@ -1140,34 +1377,48 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
     </div>
 
     <div class="of-super-controls" style="margin-bottom:10px;">
-      ${fstabQuickDirs.length ? `
+      ${
+        fstabQuickDirs.length
+          ? `
         <select class="md3-input" style="min-width:min(100%, 240px); max-width:100%;" data-fstab-dir-select>
           <option value="">快捷选择已解包 vendor_boot / 分区目录…</option>
-          ${fstabQuickDirs.map(d => `<option value="${esc(d.dir)}" ${app.fstabRootDir === d.dir ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}
-        </select>` : ''}
+          ${fstabQuickDirs.map((d) => `<option value="${esc(d.dir)}" ${app.fstabRootDir === d.dir ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}
+        </select>`
+          : ''
+      }
       <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="fstab-pick-dir">手动选目录</button>
       <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="fstab-scan" ${app.fstabRootDir ? '' : 'disabled'}>扫描 fstab.*</button>
     </div>
     ${app.fstabRootDir ? `<p class="of-setting-sub of-prop-path" style="margin:0 0 10px;">扫描根目录：${esc(app.fstabRootDir)}</p>` : ''}
 
-    ${fstabFiles.length ? `
+    ${
+      fstabFiles.length
+        ? `
       <div class="of-super-controls" style="margin-bottom:10px;">
         <span class="of-setting-sub">发现 ${fstabFiles.length} 个 fstab 文件：</span>
-        ${fstabFiles.map(f => `
+        ${fstabFiles
+          .map(
+            (f) => `
           <button type="button" class="md3-btn ${selectedFstab?.relPath === f.relPath ? 'md3-btn-filled' : 'md3-btn-tonal'} md3-btn-sm md3-mono" data-fstab-select="${esc(f.relPath)}">
             ${esc(f.relPath)} (AVB:${f.avbCount} · 加密:${f.encryptionCount})
           </button>
-        `).join('')}
+        `,
+          )
+          .join('')}
       </div>
 
-      ${selectedFstab ? `
+      ${
+        selectedFstab
+          ? `
         <div class="of-bento-split of-bento-split-65">
           <div>
             <div class="of-super-partitions" style="margin:0; max-height:420px;">
               <table class="of-table">
                 <thead><tr><th>行</th><th>挂载点</th><th>文件系统</th><th>标记</th><th>fs_mgr 标志</th></tr></thead>
                 <tbody>
-                  ${selectedFstab.entries.map(e => `
+                  ${selectedFstab.entries
+                    .map(
+                      (e) => `
                     <tr>
                       <td class="md3-mono">${e.line}</td>
                       <td class="md3-mono"><strong>${esc(e.mountPoint)}</strong><div class="of-setting-sub of-prop-path" style="font-size:10.5px;">${esc(e.src)}</div></td>
@@ -1181,7 +1432,9 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
                       </td>
                       <td class="md3-mono of-prop-path" style="font-size:11px;">${esc(e.fsMgrFlags)}</td>
                     </tr>
-                  `).join('')}
+                  `,
+                    )
+                    .join('')}
                 </tbody>
               </table>
             </div>
@@ -1216,22 +1469,40 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
                 ${app.fstabDisableAVB || app.fstabDisableEnc || app.fstabConvertFs !== 'none' ? '' : 'disabled'}>应用修补并生成 Diff</button>
             </div>
 
-            ${app.fstabLastPatch ? `
+            ${
+              app.fstabLastPatch
+                ? `
               <div class="md3-card-filled">
                 <div style="font-weight:700; font-size:13px;">修补完成 · 改动 ${app.fstabLastPatch.changedLines} 行</div>
                 <div class="of-setting-sub of-prop-path" style="margin-top:4px; font-size:11px;">备份文件：${esc(app.fstabLastPatch.backupPath)}</div>
-                ${app.fstabLastPatch.diffPreview?.length ? `
-                  <pre class="of-diff-box">${app.fstabLastPatch.diffPreview.map(line => {
-                    const cls = line.startsWith('+') ? 'of-diff-line-add' : line.startsWith('-') ? 'of-diff-line-del' : '';
-                    return `<span class="${cls}">${esc(line)}</span>`;
-                  }).join('')}</pre>
-                ` : '<p class="of-setting-sub" style="margin-top:6px;">无符合条件的修改行。</p>'}
+                ${
+                  app.fstabLastPatch.diffPreview?.length
+                    ? `
+                  <pre class="of-diff-box">${app.fstabLastPatch.diffPreview
+                    .map((line) => {
+                      const cls = line.startsWith('+')
+                        ? 'of-diff-line-add'
+                        : line.startsWith('-')
+                          ? 'of-diff-line-del'
+                          : '';
+                      return `<span class="${cls}">${esc(line)}</span>`;
+                    })
+                    .join('')}</pre>
+                `
+                    : '<p class="of-setting-sub" style="margin-top:6px;">无符合条件的修改行。</p>'
+                }
               </div>
-            ` : ''}
+            `
+                : ''
+            }
           </div>
         </div>
-      ` : ''}
-    ` : `<div class="md3-card-filled" style="text-align:center; padding:18px;"><p class="of-setting-sub" style="margin:0;">请选择包含 <code>fstab.*</code> 的解包目录（如 <code>vendor_boot</code> 或 <code>vendor</code>）并点击「扫描 fstab.*」。</p></div>`}
+      `
+          : ''
+      }
+    `
+        : `<div class="md3-card-filled" style="text-align:center; padding:18px;"><p class="of-setting-sub" style="margin:0;">请选择包含 <code>fstab.*</code> 的解包目录（如 <code>vendor_boot</code> 或 <code>vendor</code>）并点击「扫描 fstab.*」。</p></div>`
+    }
   `;
 
   return `
@@ -1307,7 +1578,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     else app.showNotice(`已提交智能路由解包任务（${files.length} 个镜像，自动识别分区 / super / boot / vendor_boot）`);
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-studio-smart-unpack]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-studio-smart-unpack]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const src = btn.dataset.studioSmartUnpack!;
       const res = await Backend.smartUnpackImages([src], true, app.unpackOutputRoot);
@@ -1316,7 +1587,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     });
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-studio-unpack-path]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-studio-unpack-path]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const src = btn.dataset.studioUnpackPath!;
       const res = await Backend.unpackPartition(src, app.unpackOutputRoot);
@@ -1330,7 +1601,10 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
   });
 
   root.querySelector('[data-action="studio-pick-wt"]')?.addEventListener('click', async () => {
-    const picked = await Backend.pickDirectoryDialog('选择已解包工程 work 下的分区目录', app.state?.settings.paths.projectsDir ?? '');
+    const picked = await Backend.pickDirectoryDialog(
+      '选择已解包工程 work 下的分区目录',
+      app.state?.settings.paths.projectsDir ?? '',
+    );
     if (picked.error) return app.showError(picked.error);
     if (!picked.data) return;
     const dir = picked.data;
@@ -1355,7 +1629,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     app.render();
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-studio-select-wt]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-studio-select-wt]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const wt = btn.dataset.studioSelectWt!;
       app.studioWorkTree = wt;
@@ -1368,7 +1642,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     });
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-studio-jump-repack]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-studio-jump-repack]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const wt = btn.dataset.studioJumpRepack!;
       app.studioWorkTree = wt;
@@ -1383,7 +1657,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     });
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-studio-jump-edit]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-studio-jump-edit]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.studioJumpEdit!;
       const wt = btn.dataset.wt!;
@@ -1419,7 +1693,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     });
   });
 
-  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-repack-field]').forEach(el => {
+  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-repack-field]').forEach((el) => {
     const handler = () => {
       const f = el.dataset.repackField!;
       if (f === 'targetFS') {
@@ -1458,8 +1732,10 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     const workTree = app.studioWorkTree || sel?.workTree || '';
     if (!workTree) return;
     const matchingPrecheck = app.partitionPrecheck?.workTreeDir === workTree ? app.partitionPrecheck : undefined;
-    const fs = sel?.filesystem || (app.studioWorkTree ? app.studioManualFilesystem : '') || matchingPrecheck?.filesystem || '';
-    const part = sel?.partition || (app.studioWorkTree ? app.studioManualPartition : '') || matchingPrecheck?.partition || '';
+    const fs =
+      sel?.filesystem || (app.studioWorkTree ? app.studioManualFilesystem : '') || matchingPrecheck?.filesystem || '';
+    const part =
+      sel?.partition || (app.studioWorkTree ? app.studioManualPartition : '') || matchingPrecheck?.partition || '';
     const outName = app.repackOutName.trim() || (part ? `${part}.img` : 'partition.img');
     const targetFSChoice = app.repackTargetFS || 'keep';
     const ext4Req = {
@@ -1482,7 +1758,8 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     if (targetFSChoice !== 'keep' && (!fs || targetFSChoice !== fs)) {
       const res = await Backend.convertPartitionFilesystem(workTree, targetFSChoice, ext4Req, erofsReq);
       if (res.error) app.showError(res.error);
-      else app.showNotice(`已提交跨文件系统转换任务（${(fs || 'AUTO').toUpperCase()} → ${targetFSChoice.toUpperCase()}）`);
+      else
+        app.showNotice(`已提交跨文件系统转换任务（${(fs || 'AUTO').toUpperCase()} → ${targetFSChoice.toUpperCase()}）`);
       return;
     }
 
@@ -1496,13 +1773,14 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     } else {
       app.showError({
         code: 'OF-1005',
-        userMessage: '未能识别当前目录的文件系统类型（ext4 / EROFS），请先点击「运行 P2/P3 预检」或确认所选目录包含有效的解包上下文。',
+        userMessage:
+          '未能识别当前目录的文件系统类型（ext4 / EROFS），请先点击「运行 P2/P3 预检」或确认所选目录包含有效的解包上下文。',
       });
     }
   });
 
   // Super Studio events (multi-extract + multi-replace + sparse/resize options)
-  root.querySelectorAll<HTMLInputElement>('[data-super-mark]').forEach(cb => {
+  root.querySelectorAll<HTMLInputElement>('[data-super-mark]').forEach((cb) => {
     cb.addEventListener('change', () => {
       const name = cb.dataset.superMark!;
       if (cb.checked) app.superSelectedExtract.add(name);
@@ -1512,7 +1790,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
   });
 
   root.querySelector('[data-action="super-select-all"]')?.addEventListener('click', () => {
-    const preview = app.state?.tasks.find(t => t.id === app.superPreviewId)?.resultData as SuperLayout | undefined;
+    const preview = app.state?.tasks.find((t) => t.id === app.superPreviewId)?.resultData as SuperLayout | undefined;
     if (!preview) return;
     for (const p of preview.partitions) {
       if (!p.unavailable && p.sizeBytes > 0) app.superSelectedExtract.add(p.name);
@@ -1535,7 +1813,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     if (res.error) app.showError(res.error);
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-super-queue-pick]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-super-queue-pick]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const part = btn.dataset.superQueuePick!;
       const picked = await Backend.pickImageToolFile(false);
@@ -1547,7 +1825,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     });
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-super-queue-built]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-super-queue-built]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const part = btn.dataset.superQueueBuilt!;
       const path = btn.dataset.builtPath!;
@@ -1557,7 +1835,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     });
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-super-queue-remove]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-super-queue-remove]').forEach((btn) => {
     btn.addEventListener('click', () => {
       app.superMultiReplacements.delete(btn.dataset.superQueueRemove!);
       app.superCheckRequest = undefined;
@@ -1571,7 +1849,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     app.render();
   });
 
-  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-super-opt]').forEach(el => {
+  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-super-opt]').forEach((el) => {
     el.addEventListener('change', () => {
       const k = el.dataset.superOpt!;
       if (k === 'sparseMode') app.superSparseMode = el.value as 'keep' | 'raw' | 'sparse';
@@ -1608,11 +1886,11 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     if (res.error) app.showError(res.error);
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-boot-select]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-boot-select]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const dir = btn.dataset.bootSelect!;
       app.selectedBootWorkDir = dir;
-      const item = app.bootWorkDirs.find(b => b.workDir === dir);
+      const item = app.bootWorkDirs.find((b) => b.workDir === dir);
       app.bootRepackCmdline = item?.meta.cmdline ?? '';
       app.bootRepackClearCmdline = false;
       app.bootRepackRamdiskFmt = 'keep';
@@ -1620,7 +1898,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     });
   });
 
-  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-boot-field]').forEach(el => {
+  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-boot-field]').forEach((el) => {
     const handler = () => {
       const f = el.dataset.bootField!;
       if (f === 'cmdline') app.bootRepackCmdline = el.value;
@@ -1630,15 +1908,17 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       } else if (f === 'ramdiskFormat') app.bootRepackRamdiskFmt = el.value;
       else if (f === 'padToOriginal') app.bootRepackPadOriginal = (el as HTMLInputElement).checked;
     };
-    el.addEventListener(el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox' ? 'change' : 'input', handler);
+    el.addEventListener(
+      el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox' ? 'change' : 'input',
+      handler,
+    );
   });
 
   root.querySelector('[data-action="boot-studio-repack"]')?.addEventListener('click', async () => {
-    const sel = app.bootWorkDirs.find(b => b.workDir === app.selectedBootWorkDir) ?? app.bootWorkDirs[0];
+    const sel = app.bootWorkDirs.find((b) => b.workDir === app.selectedBootWorkDir) ?? app.bootWorkDirs[0];
     if (!sel) return;
     const shouldClearCmdline = Boolean(
-      app.bootRepackClearCmdline ||
-      (app.bootRepackCmdline.trim() === '' && Boolean(sel.meta.cmdline?.trim())),
+      app.bootRepackClearCmdline || (app.bootRepackCmdline.trim() === '' && Boolean(sel.meta.cmdline?.trim())),
     );
     const res = await Backend.repackBootImage({
       workDir: sel.workDir,
@@ -1651,7 +1931,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
   });
 
   // Boot Studio Sub-tab switching (Boot / Vendor_Boot / fstab)
-  root.querySelectorAll<HTMLButtonElement>('[data-boot-subtab]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-boot-subtab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const t = btn.dataset.bootSubtab;
       if (t === 'boot' || t === 'vendor_boot' || t === 'fstab') {
@@ -1686,7 +1966,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     if (res.error) app.showError(res.error);
     else app.showNotice('已提交 vendor_boot 解包任务。');
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-vboot-unpack-path]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-vboot-unpack-path]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const path = btn.dataset.vbootUnpackPath!;
       const res = await Backend.unpackVendorBoot(path, app.unpackOutputRoot);
@@ -1694,11 +1974,11 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       else app.showNotice('已提交 vendor_boot 解包任务。');
     });
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-vboot-select]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-vboot-select]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const dir = btn.dataset.vbootSelect!;
       app.selectedVendorBootWorkDir = dir;
-      const item = (app.vendorBootWorkDirs ?? []).find(v => v.workDir === dir);
+      const item = (app.vendorBootWorkDirs ?? []).find((v) => v.workDir === dir);
       app.vendorBootCmdline = item?.cmdline ?? '';
       app.vendorBootClearCmdline = false;
       app.vendorBootConfig = item?.bootconfig ?? '';
@@ -1707,7 +1987,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       app.render();
     });
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-vboot-to-fstab]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-vboot-to-fstab]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const dir = btn.dataset.vbootToFstab!;
       app.fstabRootDir = dir;
@@ -1722,30 +2002,31 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       app.render();
     });
   });
-  root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[data-vboot-field]').forEach(el => {
-    const handler = () => {
-      const f = el.dataset.vbootField!;
-      if (f === 'cmdline') app.vendorBootCmdline = el.value;
-      else if (f === 'clearCmdline') {
-        app.vendorBootClearCmdline = (el as HTMLInputElement).checked;
-        app.render();
-      } else if (f === 'bootconfig') {
-        app.vendorBootConfig = el.value;
-        app.vendorBootUseConfig = true;
-      } else if (f === 'ramdiskFormat') app.vendorBootRamdiskFmt = el.value;
-      else if (f === 'useBootconfig') app.vendorBootUseConfig = (el as HTMLInputElement).checked;
-      else if (f === 'padToOriginal') app.vendorBootPadOriginal = (el as HTMLInputElement).checked;
-    };
-    const isChange = el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox';
-    el.addEventListener(isChange ? 'change' : 'input', handler);
-  });
+  root
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[data-vboot-field]')
+    .forEach((el) => {
+      const handler = () => {
+        const f = el.dataset.vbootField!;
+        if (f === 'cmdline') app.vendorBootCmdline = el.value;
+        else if (f === 'clearCmdline') {
+          app.vendorBootClearCmdline = (el as HTMLInputElement).checked;
+          app.render();
+        } else if (f === 'bootconfig') {
+          app.vendorBootConfig = el.value;
+          app.vendorBootUseConfig = true;
+        } else if (f === 'ramdiskFormat') app.vendorBootRamdiskFmt = el.value;
+        else if (f === 'useBootconfig') app.vendorBootUseConfig = (el as HTMLInputElement).checked;
+        else if (f === 'padToOriginal') app.vendorBootPadOriginal = (el as HTMLInputElement).checked;
+      };
+      const isChange = el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox';
+      el.addEventListener(isChange ? 'change' : 'input', handler);
+    });
   root.querySelector('[data-action="vboot-repack"]')?.addEventListener('click', async () => {
     const vendorDirs = app.vendorBootWorkDirs ?? [];
-    const sel = vendorDirs.find(v => v.workDir === app.selectedVendorBootWorkDir) ?? vendorDirs[0];
+    const sel = vendorDirs.find((v) => v.workDir === app.selectedVendorBootWorkDir) ?? vendorDirs[0];
     if (!sel) return;
     const shouldClearCmdline = Boolean(
-      app.vendorBootClearCmdline ||
-      (app.vendorBootCmdline.trim() === '' && Boolean(sel.cmdline?.trim())),
+      app.vendorBootClearCmdline || (app.vendorBootCmdline.trim() === '' && Boolean(sel.cmdline?.trim())),
     );
     const res = await Backend.repackVendorBoot(
       sel.workDir,
@@ -1764,7 +2045,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
   });
 
   // Visual fstab Patcher events
-  root.querySelector<HTMLSelectElement>('[data-fstab-dir-select]')?.addEventListener('change', ev => {
+  root.querySelector<HTMLSelectElement>('[data-fstab-dir-select]')?.addEventListener('change', (ev) => {
     const dir = (ev.currentTarget as HTMLSelectElement).value;
     if (!dir) return;
     app.fstabRootDir = dir;
@@ -1774,7 +2055,10 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     app.render();
   });
   root.querySelector('[data-action="fstab-pick-dir"]')?.addEventListener('click', async () => {
-    const picked = await Backend.pickDirectoryDialog('选择包含 fstab.* 的解包目录', app.state?.settings.paths.projectsDir ?? '');
+    const picked = await Backend.pickDirectoryDialog(
+      '选择包含 fstab.* 的解包目录',
+      app.state?.settings.paths.projectsDir ?? '',
+    );
     if (picked.error) return app.showError(picked.error);
     if (!picked.data) return;
     app.fstabRootDir = picked.data;
@@ -1793,14 +2077,14 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     if (!app.fstabFiles.length) app.showNotice('该目录下未发现 fstab.* 文件。');
     app.render();
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-fstab-select]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-fstab-select]').forEach((btn) => {
     btn.addEventListener('click', () => {
       app.selectedFstabRelPath = btn.dataset.fstabSelect!;
       app.fstabLastPatch = null;
       app.render();
     });
   });
-  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-fstab-opt]').forEach(el => {
+  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-fstab-opt]').forEach((el) => {
     const handler = () => {
       const k = el.dataset.fstabOpt!;
       if (k === 'disableAvb') {
@@ -1821,13 +2105,15 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
   });
   root.querySelector('[data-action="fstab-apply"]')?.addEventListener('click', async () => {
     const fstabFiles = app.fstabFiles ?? [];
-    const sel = fstabFiles.find(f => f.relPath === app.selectedFstabRelPath) ?? fstabFiles[0];
+    const sel = fstabFiles.find((f) => f.relPath === app.selectedFstabRelPath) ?? fstabFiles[0];
     if (!app.fstabRootDir || !sel) return;
-    const convertFrom = app.fstabConvertFs === 'erofs_to_ext4' ? 'erofs' : app.fstabConvertFs === 'ext4_to_erofs' ? 'ext4' : '';
-    const convertTo = app.fstabConvertFs === 'erofs_to_ext4' ? 'ext4' : app.fstabConvertFs === 'ext4_to_erofs' ? 'erofs' : '';
+    const convertFrom =
+      app.fstabConvertFs === 'erofs_to_ext4' ? 'erofs' : app.fstabConvertFs === 'ext4_to_erofs' ? 'ext4' : '';
+    const convertTo =
+      app.fstabConvertFs === 'erofs_to_ext4' ? 'ext4' : app.fstabConvertFs === 'ext4_to_erofs' ? 'erofs' : '';
     const mounts = app.fstabTargetMounts
       .split(/[,，\s]+/)
-      .map(s => s.trim())
+      .map((s) => s.trim())
       .filter(Boolean);
     const res = await Backend.patchFstabInDir(app.fstabRootDir, sel.relPath, {
       disableAvb: app.fstabDisableAVB,

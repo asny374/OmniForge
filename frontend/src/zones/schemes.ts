@@ -6,8 +6,8 @@ import { esc, outputFormatLabel, renderLiveTaskBanner, sourceBadgeHtml } from '.
 
 export function renderSchemesZone(app: OmniForgeApp): string {
   const eff = app.state!.effective;
-  const selected = app.schemes.find(item => item.id === app.selectedSchemeId) ?? null;
-  const activeScheme = app.schemes.find(item => item.active) ?? null;
+  const selected = app.schemes.find((item) => item.id === app.selectedSchemeId) ?? null;
+  const activeScheme = app.schemes.find((item) => item.active) ?? null;
   const draftDoc = app.schemeDraftDoc;
   const variables = app.schemeCatalog?.variables ?? [
     { name: 'package_path', placeholder: '${package_path}', description: '原包文件路径' },
@@ -16,7 +16,9 @@ export function renderSchemesZone(app: OmniForgeApp): string {
     { name: 'partition', placeholder: '${partition}', description: '当前分区名' },
     { name: 'output_dir', placeholder: '${output_dir}', description: '输出目录' },
   ];
-  const stepDict = app.schemeCatalog?.steps ?? BUILTIN_STEPS_DICT.map(r => ({ name: r.step, params: r.params, description: r.desc }));
+  const stepDict =
+    app.schemeCatalog?.steps ??
+    BUILTIN_STEPS_DICT.map((r) => ({ name: r.step, params: r.params, description: r.desc }));
 
   return `
     ${renderLiveTaskBanner(app.state!.tasks, new Set(['scheme_run']))}
@@ -47,18 +49,25 @@ export function renderSchemesZone(app: OmniForgeApp): string {
             </tr>
           </thead>
           <tbody>
-            ${app.schemes.map(item => {
-              const ovr = item.document.overrides;
-              const ovrParts: string[] = [];
-              if (ovr?.compressionLevel !== undefined) ovrParts.push(`压缩=${ovr.compressionLevel}`);
-              if (ovr?.outputFormat) ovrParts.push(`输出=${outputFormatLabel(ovr.outputFormat)}`);
-              if (ovr?.precheckRules && Object.keys(ovr.precheckRules).length) {
-                ovrParts.push(Object.entries(ovr.precheckRules).map(([k, v]) => `${k}:${v ? '开' : '关'}`).join(' '));
-              }
-              const feats = item.document.appliesTo.packageFeatures?.join(', ') || '不限特征';
-              const models = item.document.appliesTo.models?.length ? item.document.appliesTo.models.join(', ') : '不限机型';
-              const ver = item.document.appliesTo.versionRange || '不限版本';
-              return `<tr>
+            ${app.schemes
+              .map((item) => {
+                const ovr = item.document.overrides;
+                const ovrParts: string[] = [];
+                if (ovr?.compressionLevel !== undefined) ovrParts.push(`压缩=${ovr.compressionLevel}`);
+                if (ovr?.outputFormat) ovrParts.push(`输出=${outputFormatLabel(ovr.outputFormat)}`);
+                if (ovr?.precheckRules && Object.keys(ovr.precheckRules).length) {
+                  ovrParts.push(
+                    Object.entries(ovr.precheckRules)
+                      .map(([k, v]) => `${k}:${v ? '开' : '关'}`)
+                      .join(' '),
+                  );
+                }
+                const feats = item.document.appliesTo.packageFeatures?.join(', ') || '不限特征';
+                const models = item.document.appliesTo.models?.length
+                  ? item.document.appliesTo.models.join(', ')
+                  : '不限机型';
+                const ver = item.document.appliesTo.versionRange || '不限版本';
+                return `<tr>
                 <td>
                   <strong>${esc(item.document.meta.name)}</strong>
                   <div class="of-setting-sub">
@@ -77,26 +86,33 @@ export function renderSchemesZone(app: OmniForgeApp): string {
                   <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-scheme-select="${esc(item.id)}">${item.builtin ? '查看 / 复制编辑' : '编辑'}</button>
                   ${item.builtin ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-scheme-clone="${esc(item.id)}">复制副本</button>` : ''}
                   <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-scheme-export="${esc(item.id)}">导出 YAML</button>
-                  ${!item.builtin ? (app.deletingSchemeId === item.id
-                    ? `<button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-scheme-delete-confirm="${esc(item.id)}">确认删除</button>
+                  ${
+                    !item.builtin
+                      ? app.deletingSchemeId === item.id
+                        ? `<button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-scheme-delete-confirm="${esc(item.id)}">确认删除</button>
                        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-scheme-delete-cancel>取消</button>`
-                    : `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-scheme-delete="${esc(item.id)}">删除</button>`) : ''}
+                        : `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-scheme-delete="${esc(item.id)}">删除</button>`
+                      : ''
+                  }
                 </div></td>
               </tr>`;
-            }).join('')}
+              })
+              .join('')}
           </tbody>
         </table>
       </div>
     </div>
 
-    ${draftDoc ? `
+    ${
+      draftDoc
+        ? `
     <div class="md3-card">
       <div class="md3-card-header">
         <div>
           <h2 class="md3-card-title">方案编辑器 · ${selected ? esc(selected.document.meta.name) : '新建用户方案'}</h2>
-          <p class="md3-card-desc">${selected?.builtin
-            ? '只读内置方案，保存将另存为用户方案'
-            : '表单 / YAML 双模式编辑 · 支持顶层 prop_links'}</p>
+          <p class="md3-card-desc">${
+            selected?.builtin ? '只读内置方案，保存将另存为用户方案' : '表单 / YAML 双模式编辑 · 支持顶层 prop_links'
+          }</p>
         </div>
         <div class="of-super-controls">
           <button type="button" class="md3-btn ${app.schemeEditorMode === 'form' ? 'md3-btn-filled' : 'md3-btn-outlined'} md3-btn-sm" data-scheme-editor-mode="form">表单编辑</button>
@@ -106,7 +122,9 @@ export function renderSchemesZone(app: OmniForgeApp): string {
       ${app.schemeValidationError ? `<p class="of-alert-error" role="alert">${esc(app.schemeValidationError)}</p>` : ''}
       ${app.schemeValidationNotice ? `<p class="of-setting-sub" role="status">${esc(app.schemeValidationNotice)}</p>` : ''}
 
-      ${app.schemeEditorMode === 'form' ? `
+      ${
+        app.schemeEditorMode === 'form'
+          ? `
         <div class="of-grid-2" style="gap:12px;">
           <label>方案名称（必填）
             <input type="text" class="md3-input" data-sf="name" value="${esc(draftDoc.meta.name)}" />
@@ -140,7 +158,7 @@ export function renderSchemesZone(app: OmniForgeApp): string {
           <div style="grid-column:1 / -1;">
             <strong style="display:block; margin-bottom:6px; font-size:13px;">方案层预检规则覆盖（P1–P8）</strong>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:8px;">
-              ${PRECHECK_RULES_META.map(rule => {
+              ${PRECHECK_RULES_META.map((rule) => {
                 const cur = draftDoc.overrides?.precheckRules?.[rule.id];
                 return `
                   <label class="of-param-field">
@@ -159,22 +177,26 @@ export function renderSchemesZone(app: OmniForgeApp): string {
               <strong style="font-size:13px;">可视化管线步骤编排（共 ${draftDoc.pipeline.length} 步）</strong>
               <div class="of-super-controls">
                 <select class="md3-input md3-mono" data-sf-add-step-select>
-                  ${stepDict.map(st => `<option value="${esc(st.name)}">${esc(st.name)} · ${esc(st.description.slice(0, 18))}</option>`).join('')}
+                  ${stepDict.map((st) => `<option value="${esc(st.name)}">${esc(st.name)} · ${esc(st.description.slice(0, 18))}</option>`).join('')}
                 </select>
                 <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="scheme-add-step">添加步骤</button>
               </div>
             </div>
-            ${draftDoc.pipeline.length ? `
+            ${
+              draftDoc.pipeline.length
+                ? `
               <div class="of-super-partitions" style="max-height:240px; margin:0;">
                 <table class="of-table">
                   <thead><tr><th style="width:42px;">#</th><th style="width:170px;">步骤原语</th><th>分区过滤 (filter)</th><th>参数 JSON</th><th style="width:155px;">排序 / 删除</th></tr></thead>
                   <tbody>
-                    ${draftDoc.pipeline.map((st, idx) => `
+                    ${draftDoc.pipeline
+                      .map(
+                        (st, idx) => `
                       <tr>
                         <td class="md3-mono">${idx + 1}</td>
                         <td class="md3-mono"><strong>${esc(st.step)}</strong></td>
                         <td><input type="text" class="md3-input md3-mono" style="width:100%;" data-sf-step-filter="${idx}" placeholder="可选，如 system, product" value="${esc((st.filter ?? []).join(', '))}" /></td>
-                        <td><input type="text" class="md3-input md3-mono" style="width:100%;" data-sf-step-params="${idx}" placeholder='{"key":"val"}' value="${esc(app.schemeStepParamDrafts?.[idx] !== undefined ? app.schemeStepParamDrafts[idx] : (st.params && Object.keys(st.params).length ? JSON.stringify(st.params) : ''))}" /></td>
+                        <td><input type="text" class="md3-input md3-mono" style="width:100%;" data-sf-step-params="${idx}" placeholder='{"key":"val"}' value="${esc(app.schemeStepParamDrafts?.[idx] !== undefined ? app.schemeStepParamDrafts[idx] : st.params && Object.keys(st.params).length ? JSON.stringify(st.params) : '')}" /></td>
                         <td>
                           <div class="of-super-controls">
                             <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-sf-step-up="${idx}" ${idx === 0 ? 'disabled' : ''}>上移</button>
@@ -183,24 +205,30 @@ export function renderSchemesZone(app: OmniForgeApp): string {
                           </div>
                         </td>
                       </tr>
-                    `).join('')}
+                    `,
+                      )
+                      .join('')}
                   </tbody>
                 </table>
               </div>
-            ` : '<p class="of-setting-sub">当前管线尚无步骤，请从右上角下拉选择步骤原语添加。</p>'}
+            `
+                : '<p class="of-setting-sub">当前管线尚无步骤，请从右上角下拉选择步骤原语添加。</p>'
+            }
           </div>
         </div>
         <div class="of-super-controls" style="margin-top:12px;">
           <button type="button" class="md3-btn md3-btn-filled" data-action="scheme-save-form">${selected?.builtin ? '复制并保存为用户方案' : '保存用户方案'}</button>
         </div>
-      ` : `
-        <p class="of-setting-sub">可用管线固定变量：${variables.map(v => `<code>${esc(v.placeholder)}</code>（${esc(v.description)}）`).join(' · ')}</p>
+      `
+          : `
+        <p class="of-setting-sub">可用管线固定变量：${variables.map((v) => `<code>${esc(v.placeholder)}</code>（${esc(v.description)}）`).join(' · ')}</p>
         <textarea class="md3-input md3-mono" data-scheme-yaml rows="16" style="width:100%; font-size:12px; line-height:1.5;">${esc(app.schemeDraftYaml)}</textarea>
         <div class="of-super-controls" style="margin-top:10px;">
           <button type="button" class="md3-btn md3-btn-outlined" data-action="scheme-validate-yaml">校验 YAML 格式</button>
           <button type="button" class="md3-btn md3-btn-filled" data-action="scheme-save-yaml">${selected?.builtin ? '复制并保存为用户方案' : '保存用户方案'}</button>
         </div>
-      `}
+      `
+      }
 
       <details style="margin-top:14px;">
         <summary>可选干跑模拟（验证条件分支、分区过滤与变量替换，不触碰文件也不执行命令）</summary>
@@ -210,24 +238,32 @@ export function renderSchemesZone(app: OmniForgeApp): string {
           <label>模拟分区（逗号分隔）<input type="text" class="md3-input" data-dryrun-field="partitions" value="${esc(app.schemeDryRunPartitions)}" /></label>
           <button type="button" class="md3-btn md3-btn-tonal" data-action="scheme-dryrun">运行干跑</button>
         </div>
-        ${app.schemeDryRunReport ? `
+        ${
+          app.schemeDryRunReport
+            ? `
           <p class="of-setting-sub" style="margin-top:8px;">干跑状态：<strong>${app.schemeDryRunReport.valid ? '通过' : '未通过'}</strong> · 共展开 ${app.schemeDryRunReport.traces.length} 步</p>
-          ${app.schemeDryRunReport.warnings?.length ? `<ul>${app.schemeDryRunReport.warnings.map(w => `<li class="of-setting-sub">${esc(w)}</li>`).join('')}</ul>` : ''}
+          ${app.schemeDryRunReport.warnings?.length ? `<ul>${app.schemeDryRunReport.warnings.map((w) => `<li class="of-setting-sub">${esc(w)}</li>`).join('')}</ul>` : ''}
           <div class="of-table-wrap" style="margin-top:8px;">
           <table class="of-table">
             <thead><tr><th>#</th><th>步骤</th><th>分区</th><th>状态</th><th>解析说明</th></tr></thead>
             <tbody>
-              ${app.schemeDryRunReport.traces.map(t => `<tr>
+              ${app.schemeDryRunReport.traces
+                .map(
+                  (t) => `<tr>
                 <td>${t.index}</td>
                 <td class="md3-mono">${esc(t.step)}</td>
                 <td class="md3-mono">${esc(t.partition ?? '—')}</td>
                 <td>${t.status === 'would_run' ? '将执行' : t.status === 'skipped_condition' ? '条件跳过' : '过滤跳过'}</td>
                 <td class="of-setting-sub">${esc(t.summary)}${t.resolvedParams ? ` · ${esc(JSON.stringify(t.resolvedParams))}` : ''}</td>
-              </tr>`).join('')}
+              </tr>`,
+                )
+                .join('')}
             </tbody>
           </table>
           </div>
-        ` : ''}
+        `
+            : ''
+        }
       </details>
 
       <div class="md3-card-filled" style="margin-top:14px; padding:12px;">
@@ -238,11 +274,12 @@ export function renderSchemesZone(app: OmniForgeApp): string {
           <input type="text" class="md3-input" style="width:min(100%, 140px); max-width:100%;" data-schemerun-field="version" placeholder="版本号(可选)" value="${esc(app.schemeRunVersion)}" />
           <input type="text" class="md3-input" style="width:min(100%, 180px); max-width:100%;" data-schemerun-field="partitions" placeholder="分区过滤(逗号分隔,可选)" value="${esc(app.schemeRunPartitions)}" />
           <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="scheme-run-pipeline"
-            ${app.state!.tasks.some(t => t.kind === 'scheme_run' && (t.status === 'queued' || t.status === 'running')) ? 'disabled' : ''}>执行当前方案管线</button>
+            ${app.state!.tasks.some((t) => t.kind === 'scheme_run' && (t.status === 'queued' || t.status === 'running')) ? 'disabled' : ''}>执行当前方案管线</button>
         </div>
         <p class="of-setting-sub of-prop-path" style="margin-top:6px;">输入文件　${esc(app.schemeRunInputPath || '未选择（纯外部命令方案可留空）')}</p>
         ${(() => {
-          const lastSchemeRun = app.state!.tasks.find(t => t.kind === 'scheme_run' && t.status === 'succeeded')?.resultData as SchemeRunExport | undefined;
+          const lastSchemeRun = app.state!.tasks.find((t) => t.kind === 'scheme_run' && t.status === 'succeeded')
+            ?.resultData as SchemeRunExport | undefined;
           if (!lastSchemeRun) return '';
           return `
             <div style="margin-top:10px;">
@@ -251,14 +288,18 @@ export function renderSchemesZone(app: OmniForgeApp): string {
               <table class="of-table">
                 <thead><tr><th>#</th><th>步骤</th><th>分区</th><th>状态</th><th>耗时</th><th>执行摘要</th></tr></thead>
                 <tbody>
-                  ${lastSchemeRun.steps.map(st => `<tr>
+                  ${lastSchemeRun.steps
+                    .map(
+                      (st) => `<tr>
                     <td>${st.index}</td>
                     <td class="md3-mono">${esc(st.step)}</td>
                     <td class="md3-mono">${esc(st.partition || '—')}</td>
                     <td>${st.status === 'succeeded' ? '成功' : st.status === 'failed' ? '失败' : '跳过'}</td>
                     <td>${st.elapsedMs} ms</td>
                     <td class="of-setting-sub">${esc(st.summary || st.errorMessage || '')}</td>
-                  </tr>`).join('')}
+                  </tr>`,
+                    )
+                    .join('')}
                 </tbody>
               </table>
               </div>
@@ -269,7 +310,9 @@ export function renderSchemesZone(app: OmniForgeApp): string {
             </div>`;
         })()}
       </div>
-    </div>` : ''}
+    </div>`
+        : ''
+    }
 
     <div class="md3-card">
       <div class="md3-card-header">
@@ -284,17 +327,31 @@ export function renderSchemesZone(app: OmniForgeApp): string {
         <label>版本号 <input type="text" class="md3-input" data-match-field="version" value="${esc(app.schemeMatchVersion)}" /></label>
         <button type="button" class="md3-btn md3-btn-tonal" data-action="scheme-match-test">测试方案命中</button>
       </div>
-      ${app.schemeMatchResult ? `
+      ${
+        app.schemeMatchResult
+          ? `
         <div style="margin-top:10px; padding-bottom:12px; border-bottom:1px solid var(--md-sys-color-outline-variant);">
-          ${app.schemeMatchResult.conflict
-            ? `<p class="of-alert-error">检测到多个同优先级方案冲突（${app.schemeMatchResult.candidates.length} 个候选），程序不会自动猜测，导入时将由用户手动选择。</p>`
-            : app.schemeMatchResult.selected
-              ? `<p>推荐命中：<strong>${esc(app.schemeMatchResult.selected.name)}</strong>（${app.schemeMatchResult.selected.builtin ? '内置' : '用户'} · 特异度 ${app.schemeMatchResult.selected.specificity} · ${esc(app.schemeMatchResult.selected.reason)}）</p>`
-              : `<p class="of-setting-sub">当前输入未命中任何方案。</p>`}
-          ${app.schemeMatchResult.candidates.length ? `<ul>${app.schemeMatchResult.candidates.map(c =>
-            `<li class="of-setting-sub">${esc(c.name)}（${c.builtin ? '内置' : '用户'} · 特异度 ${c.specificity} · ${esc(c.scopeSummary)}）</li>`).join('')}</ul>` : ''}
+          ${
+            app.schemeMatchResult.conflict
+              ? `<p class="of-alert-error">检测到多个同优先级方案冲突（${app.schemeMatchResult.candidates.length} 个候选），程序不会自动猜测，导入时将由用户手动选择。</p>`
+              : app.schemeMatchResult.selected
+                ? `<p>推荐命中：<strong>${esc(app.schemeMatchResult.selected.name)}</strong>（${app.schemeMatchResult.selected.builtin ? '内置' : '用户'} · 特异度 ${app.schemeMatchResult.selected.specificity} · ${esc(app.schemeMatchResult.selected.reason)}）</p>`
+                : `<p class="of-setting-sub">当前输入未命中任何方案。</p>`
+          }
+          ${
+            app.schemeMatchResult.candidates.length
+              ? `<ul>${app.schemeMatchResult.candidates
+                  .map(
+                    (c) =>
+                      `<li class="of-setting-sub">${esc(c.name)}（${c.builtin ? '内置' : '用户'} · 特异度 ${c.specificity} · ${esc(c.scopeSummary)}）</li>`,
+                  )
+                  .join('')}</ul>`
+              : ''
+          }
         </div>
-      ` : ''}
+      `
+          : ''
+      }
 
       <div class="of-grid-3" style="margin-top:14px;">
         <div class="md3-card-filled" style="padding:14px;">
@@ -335,14 +392,16 @@ export function renderSchemesZone(app: OmniForgeApp): string {
           </tr>
         </thead>
         <tbody>
-          ${stepDict.map(
-            (row) => `
+          ${stepDict
+            .map(
+              (row) => `
             <tr>
               <td class="md3-mono"><strong>${esc(row.name)}</strong></td>
               <td class="md3-mono" style="color:var(--md-sys-color-on-surface-variant);">${esc(row.params)}</td>
               <td>${esc(row.description)}</td>
             </tr>`,
-          ).join('')}
+            )
+            .join('')}
         </tbody>
       </table>
       </div>
@@ -384,13 +443,13 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     app.schemeDryRunReport = null;
     app.render();
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-scheme-select]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-scheme-select]').forEach((btn) => {
     btn.addEventListener('click', () => {
       app.selectSchemeForEditor(btn.dataset.schemeSelect!);
       app.render();
     });
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-scheme-clone]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-scheme-clone]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const res = await Backend.cloneBuiltinScheme(btn.dataset.schemeClone!, '');
       if (res.error) return app.showError(res.error);
@@ -400,14 +459,14 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       }
     });
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-scheme-export]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-scheme-export]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const res = await Backend.exportSchemeDialog(btn.dataset.schemeExport!);
       if (res.error) return app.showError(res.error);
       if (res.data) app.showNotice(`方案已导出至：${res.data}`);
     });
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-scheme-activate]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-scheme-activate]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.schemeActivate ?? '';
       const res = await Backend.activateScheme(id);
@@ -419,7 +478,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       }
     });
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-scheme-delete]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-scheme-delete]').forEach((btn) => {
     btn.addEventListener('click', () => {
       app.deletingSchemeId = btn.dataset.schemeDelete!;
       app.render();
@@ -429,7 +488,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     app.deletingSchemeId = '';
     app.render();
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-scheme-delete-confirm]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-scheme-delete-confirm]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.schemeDeleteConfirm!;
       const res = await Backend.deleteUserScheme(id);
@@ -442,7 +501,11 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       await app.reloadSchemes();
     });
   });
-  const splitCSV = (s: string) => s.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+  const splitCSV = (s: string) =>
+    s
+      .split(/[,，]/)
+      .map((x) => x.trim())
+      .filter(Boolean);
 
   // Live-sync form inputs into app.schemeDraftDoc so background re-renders or theme toggles never wipe unsaved edits
   if (app.schemeEditorMode === 'form' && app.schemeDraftDoc) {
@@ -454,7 +517,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       const compRaw = (compEl?.value ?? '').trim();
       const outFmt = (outEl?.value ?? '').trim();
       const rules: Record<string, boolean> = {};
-      root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach(sel => {
+      root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach((sel) => {
         const rid = sel.dataset?.sfRule;
         if (!rid) return;
         if (sel.value === 'true') rules[rid] = true;
@@ -467,7 +530,13 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
         ovr.verifyAfterRepack = doc.overrides.verifyAfterRepack;
       }
       if (Object.keys(rules).length) ovr.precheckRules = rules;
-      doc.overrides = (ovr.compressionLevel !== undefined || ovr.outputFormat || ovr.verifyAfterRepack !== undefined || ovr.precheckRules) ? ovr : undefined;
+      doc.overrides =
+        ovr.compressionLevel !== undefined ||
+        ovr.outputFormat ||
+        ovr.verifyAfterRepack !== undefined ||
+        ovr.precheckRules
+          ? ovr
+          : undefined;
     };
 
     const bindField = (name: string, apply: (v: string, doc: SchemeDocument) => void) => {
@@ -484,18 +553,28 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       doc.meta.name = v;
       if (doc.overrides) doc.overrides.layerName = v.trim() || doc.overrides.layerName;
     });
-    bindField('author', (v, doc) => { doc.meta.author = v; });
-    bindField('description', (v, doc) => { doc.meta.description = v; });
-    bindField('features', (v, doc) => { doc.appliesTo.packageFeatures = splitCSV(v); });
-    bindField('models', (v, doc) => { doc.appliesTo.models = splitCSV(v); });
-    bindField('versionRange', (v, doc) => { doc.appliesTo.versionRange = v; });
+    bindField('author', (v, doc) => {
+      doc.meta.author = v;
+    });
+    bindField('description', (v, doc) => {
+      doc.meta.description = v;
+    });
+    bindField('features', (v, doc) => {
+      doc.appliesTo.packageFeatures = splitCSV(v);
+    });
+    bindField('models', (v, doc) => {
+      doc.appliesTo.models = splitCSV(v);
+    });
+    bindField('versionRange', (v, doc) => {
+      doc.appliesTo.versionRange = v;
+    });
     bindField('outputFormat', () => syncOverridesInPlace());
     bindField('compressionLevel', () => syncOverridesInPlace());
 
-    root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach(sel => {
+    root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach((sel) => {
       sel?.addEventListener?.('change', () => syncOverridesInPlace());
     });
-    root.querySelectorAll<HTMLInputElement>('[data-sf-step-filter]').forEach(inp => {
+    root.querySelectorAll<HTMLInputElement>('[data-sf-step-filter]').forEach((inp) => {
       inp?.addEventListener?.('input', () => {
         const idx = Number(inp.dataset.sfStepFilter);
         const step = app.schemeDraftDoc?.pipeline[idx];
@@ -504,7 +583,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
         step.filter = list.length ? list : undefined;
       });
     });
-    root.querySelectorAll<HTMLInputElement>('[data-sf-step-params]').forEach(inp => {
+    root.querySelectorAll<HTMLInputElement>('[data-sf-step-params]').forEach((inp) => {
       inp?.addEventListener?.('input', () => {
         const idx = Number(inp.dataset.sfStepParams);
         if (!app.schemeStepParamDrafts) app.schemeStepParamDrafts = {};
@@ -533,7 +612,8 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     const doc: SchemeDocument = JSON.parse(JSON.stringify(app.schemeDraftDoc)) as SchemeDocument;
     let error = '';
     if (app.schemeEditorMode === 'form') {
-      const val = (name: string) => root.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-sf="${name}"]`)?.value ?? '';
+      const val = (name: string) =>
+        root.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-sf="${name}"]`)?.value ?? '';
       const nameEl = root.querySelector<HTMLInputElement>('[data-sf="name"]');
       const nameVal = (nameEl ? nameEl.value : doc.meta.name).trim();
       doc.meta.name = nameVal;
@@ -548,7 +628,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       const compRaw = val('compressionLevel').trim();
       const outFmt = val('outputFormat').trim();
       const rules: Record<string, boolean> = {};
-      root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach(sel => {
+      root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach((sel) => {
         const rid = sel.dataset.sfRule!;
         if (sel.value === 'true') rules[rid] = true;
         else if (sel.value === 'false') rules[rid] = false;
@@ -560,15 +640,21 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
         ovr.verifyAfterRepack = doc.overrides.verifyAfterRepack;
       }
       if (Object.keys(rules).length) ovr.precheckRules = rules;
-      doc.overrides = (ovr.compressionLevel !== undefined || ovr.outputFormat || ovr.verifyAfterRepack !== undefined || ovr.precheckRules) ? ovr : undefined;
-      root.querySelectorAll<HTMLInputElement>('[data-sf-step-filter]').forEach(inp => {
+      doc.overrides =
+        ovr.compressionLevel !== undefined ||
+        ovr.outputFormat ||
+        ovr.verifyAfterRepack !== undefined ||
+        ovr.precheckRules
+          ? ovr
+          : undefined;
+      root.querySelectorAll<HTMLInputElement>('[data-sf-step-filter]').forEach((inp) => {
         const idx = Number(inp.dataset.sfStepFilter);
         if (doc.pipeline[idx]) {
           const list = splitCSV(inp.value);
           doc.pipeline[idx].filter = list.length ? list : undefined;
         }
       });
-      root.querySelectorAll<HTMLInputElement>('[data-sf-step-params]').forEach(inp => {
+      root.querySelectorAll<HTMLInputElement>('[data-sf-step-params]').forEach((inp) => {
         const idx = Number(inp.dataset.sfStepParams);
         if (!doc.pipeline[idx]) return;
         const raw = inp.value.trim();
@@ -608,7 +694,9 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.schemeStepParamDrafts = {};
       const fmtRes = await Backend.formatSchemeDocumentYAML(doc);
       if (!fmtRes.ok || !fmtRes.data) {
-        app.schemeValidationError = fmtRes.error ? `[${fmtRes.error.code}] ${fmtRes.error.userMessage}` : '格式化方案 YAML 失败。';
+        app.schemeValidationError = fmtRes.error
+          ? `[${fmtRes.error.code}] ${fmtRes.error.userMessage}`
+          : '格式化方案 YAML 失败。';
         app.schemeValidationNotice = '';
         app.render();
         return null;
@@ -635,7 +723,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     app.schemeValidationError = '';
     app.render();
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-sf-step-up]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-sf-step-up]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const { doc, error } = collectFormDoc();
       if (error) {
@@ -653,7 +741,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.render();
     });
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-sf-step-down]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-sf-step-down]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const { doc, error } = collectFormDoc();
       if (error) {
@@ -671,7 +759,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.render();
     });
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-sf-step-del]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-sf-step-del]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const { doc, error } = collectFormDoc();
       if (error) {
@@ -690,7 +778,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     });
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-scheme-editor-mode]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-scheme-editor-mode]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const nextMode = btn.dataset.schemeEditorMode as 'form' | 'yaml';
       if (nextMode === app.schemeEditorMode) return;
@@ -700,7 +788,9 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       } else if (app.schemeEditorMode === 'yaml' && nextMode === 'form') {
         const valRes = await Backend.validateSchemeYAML(app.schemeDraftYaml);
         if (!valRes.ok || !valRes.data) {
-          app.schemeValidationError = valRes.error ? `[${valRes.error.code}] ${valRes.error.userMessage}` : 'YAML 校验未通过，请修正后再切换至表单模式。';
+          app.schemeValidationError = valRes.error
+            ? `[${valRes.error.code}] ${valRes.error.userMessage}`
+            : 'YAML 校验未通过，请修正后再切换至表单模式。';
           app.schemeValidationNotice = '';
           app.render();
           return;
@@ -714,7 +804,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.render();
     });
   });
-  root.querySelector<HTMLTextAreaElement>('[data-scheme-yaml]')?.addEventListener('input', ev => {
+  root.querySelector<HTMLTextAreaElement>('[data-scheme-yaml]')?.addEventListener('input', (ev) => {
     app.schemeDraftYaml = (ev.currentTarget as HTMLTextAreaElement).value;
   });
   root.querySelector('[data-action="scheme-validate-yaml"]')?.addEventListener('click', async () => {
@@ -770,7 +860,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     app.schemeValidationNotice = savedMsg;
     app.showNotice(savedMsg);
   });
-  root.querySelectorAll<HTMLInputElement>('[data-dryrun-field]').forEach(inp => {
+  root.querySelectorAll<HTMLInputElement>('[data-dryrun-field]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const k = inp.dataset.dryrunField;
       if (k === 'model') app.schemeDryRunModel = inp.value;
@@ -781,7 +871,10 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
   root.querySelector('[data-action="scheme-dryrun"]')?.addEventListener('click', async () => {
     const rawYaml = await syncActiveSchemeYaml();
     if (rawYaml === null) return;
-    const parts = app.schemeDryRunPartitions.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    const parts = app.schemeDryRunPartitions
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     const res = await Backend.dryRunScheme(rawYaml, {
       packagePath: 'C:/ROM/sample_fastboot.tgz',
       model: app.schemeDryRunModel.trim(),
@@ -798,7 +891,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     }
     app.render();
   });
-  root.querySelectorAll<HTMLInputElement>('[data-match-field]').forEach(inp => {
+  root.querySelectorAll<HTMLInputElement>('[data-match-field]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const k = inp.dataset.matchField;
       if (k === 'features') app.schemeMatchFeatures = inp.value;
@@ -807,7 +900,10 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     });
   });
   root.querySelector('[data-action="scheme-match-test"]')?.addEventListener('click', async () => {
-    const feats = app.schemeMatchFeatures.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    const feats = app.schemeMatchFeatures
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     const res = await Backend.matchSchemes({
       packageFeatures: feats,
       model: app.schemeMatchModel.trim(),
@@ -827,7 +923,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.render();
     }
   });
-  root.querySelectorAll<HTMLInputElement>('[data-schemerun-field]').forEach(inp => {
+  root.querySelectorAll<HTMLInputElement>('[data-schemerun-field]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const k = inp.dataset.schemerunField;
       if (k === 'model') app.schemeRunModel = inp.value;
@@ -838,7 +934,10 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
   root.querySelector('[data-action="scheme-run-pipeline"]')?.addEventListener('click', async () => {
     const rawYaml = await syncActiveSchemeYaml();
     if (rawYaml === null) return;
-    const parts = app.schemeRunPartitions.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    const parts = app.schemeRunPartitions
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     const res = await Backend.runSchemePipeline({
       schemeId: app.selectedSchemeId || undefined,
       rawYaml: rawYaml.trim() || undefined,
@@ -853,8 +952,9 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
 
   // Schemes 3-tier priority project temporary override toggle
   const updateDemoOverrides = async () => {
-    const activeScheme = app.schemes.find(item => item.active)?.document.overrides ?? null;
-    const scheme: LayerOverrides | null = activeScheme ?? (app.demoSchemeEnabled ? app.state?.builtinScheme ?? null : null);
+    const activeScheme = app.schemes.find((item) => item.active)?.document.overrides ?? null;
+    const scheme: LayerOverrides | null =
+      activeScheme ?? (app.demoSchemeEnabled ? (app.state?.builtinScheme ?? null) : null);
     const project: LayerOverrides | null = app.demoProjectEnabled
       ? {
           layerName: '当前工程临时覆盖',
@@ -879,5 +979,4 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     app.demoProjectEnabled = (ev.target as HTMLInputElement).checked;
     void updateDemoOverrides();
   });
-
 }

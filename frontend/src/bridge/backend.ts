@@ -111,8 +111,11 @@ interface WailsServiceBinding {
   InspectPartitionImageQuick(source: string): Promise<ApiResponse<QuickImageSummary>>;
   UnpackPartitionsBatch(sources: string[], outputRoot: string): Promise<ApiResponse<string>>;
   PickFastbootArchive(): Promise<ApiResponse<string>>;
-  FirmwareHashes(action:string,payload:string):Promise<ApiResponse<{name:string;sha256:string;source:string;model?:string;version?:string}[]>>;
-  ExportFirmwareHashes(dir:string):Promise<ApiResponse<string>>;
+  FirmwareHashes(
+    action: string,
+    payload: string,
+  ): Promise<ApiResponse<{ name: string; sha256: string; source: string; model?: string; version?: string }[]>>;
+  ExportFirmwareHashes(dir: string): Promise<ApiResponse<string>>;
   BrowsePartition(source: string, dir: string, leaf: string, page: number): Promise<ApiResponse<string>>;
   CompareFirmware(mode: string, left: string, right: string): Promise<ApiResponse<string>>;
   PreviewFastboot(source: string): Promise<ApiResponse<string>>;
@@ -123,14 +126,56 @@ interface WailsServiceBinding {
   ListAVBKeys(): Promise<ApiResponse<AVBSigningKey[]>>;
   SaveAVBKey(path: string, sha256: string): Promise<ApiResponse<AVBSigningKey>>;
   RemoveAVBKey(sha256: string): Promise<ApiResponse<boolean>>;
-  SignStandaloneVBMeta(source: string, keyPath: string, keySHA256: string, outputRoot: string): Promise<ApiResponse<string>>;
-  SignStandaloneVBMetaWithFlags(source: string, keyPath: string, keySHA256: string, flags: number, outputRoot: string): Promise<ApiResponse<string>>;
-  SignPartitionAVBSparseFooter(source: string, payload: string, keyPath: string, keySHA256: string, outputRoot: string): Promise<ApiResponse<string>>;
-  SignPartitionAVBHashFooter(source: string, payload: string, keyPath: string, keySHA256: string, outputRoot: string): Promise<ApiResponse<string>>;
-  UpdateVBMetaChainKey(source: string, partition: string, child: string, childSHA: string, keyPath: string, keySHA256: string, outputRoot: string): Promise<ApiResponse<string>>;
-  UpdateVBMetaPartitionHash(source: string, partition: string, replacement: string, keyPath: string, keySHA256: string, outputRoot: string): Promise<ApiResponse<string>>;
+  SignStandaloneVBMeta(
+    source: string,
+    keyPath: string,
+    keySHA256: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
+  SignStandaloneVBMetaWithFlags(
+    source: string,
+    keyPath: string,
+    keySHA256: string,
+    flags: number,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
+  SignPartitionAVBSparseFooter(
+    source: string,
+    payload: string,
+    keyPath: string,
+    keySHA256: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
+  SignPartitionAVBHashFooter(
+    source: string,
+    payload: string,
+    keyPath: string,
+    keySHA256: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
+  UpdateVBMetaChainKey(
+    source: string,
+    partition: string,
+    child: string,
+    childSHA: string,
+    keyPath: string,
+    keySHA256: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
+  UpdateVBMetaPartitionHash(
+    source: string,
+    partition: string,
+    replacement: string,
+    keyPath: string,
+    keySHA256: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
   CheckFastbootTrust(previewId: string, selected: AVBTrustAnchor): Promise<ApiResponse<AVBTrustAudit>>;
-  AuditFastbootHashesWithTrust(previewId: string, scratch: string, selected: AVBTrustAnchor | null): Promise<ApiResponse<string>>;
+  AuditFastbootHashesWithTrust(
+    previewId: string,
+    scratch: string,
+    selected: AVBTrustAnchor | null,
+  ): Promise<ApiResponse<string>>;
   AuditFastbootFactoryChecksums(previewId: string): Promise<ApiResponse<string>>;
   ExtractFastbootImage(previewId: string, member: string, outputRoot: string): Promise<ApiResponse<string>>;
   ImportFastbootProject(previewId: string, members: string[], outputRoot: string): Promise<ApiResponse<string>>;
@@ -139,22 +184,80 @@ interface WailsServiceBinding {
   PreviewFastbootProject(id: string): Promise<ApiResponse<string>>;
   RunFastbootProjectAudit(id: string, selected: AVBTrustAnchor | null): Promise<ApiResponse<string>>;
   GetFastbootProjectBaseline(id: string): Promise<ApiResponse<FastbootProjectBaseline | null>>;
-  PrecheckFastbootReplacements(previewId: string, replacements: FastbootReplacement[], outputRoot: string, selected: AVBTrustAnchor): Promise<ApiResponse<string>>;
-  PrecheckFastbootFilesystems(previewId: string, replacements: FastbootReplacement[], outputRoot: string): Promise<ApiResponse<string>>;
-  SignFastbootChainRepair(precheckId: string, index: number, keyPath: string, keySHA256: string, outputRoot: string, anchorPath: string): Promise<ApiResponse<string>>;
-  SignFastbootHashRepair(precheckId: string, index: number, keyPath: string, keySHA256: string, outputRoot: string): Promise<ApiResponse<string>>;
-  SignFastbootFlagsRepair(precheckId: string, index: number, flags: number, keyPath: string, keySHA256: string, outputRoot: string): Promise<ApiResponse<string>>;
-  RepackFastbootWithTrust(previewID: string, replacements: FastbootReplacement[], outputRoot: string, confirmed: boolean, selected: AVBTrustAnchor | null): Promise<ApiResponse<string>>;
-  RepackFastbootForceP1(previewID: string, replacements: FastbootReplacement[], outputRoot: string, confirmed: boolean, selected: AVBTrustAnchor | null): Promise<ApiResponse<string>>;
-  ExportFastbootScriptPackage(previewID: string, replacements: FastbootReplacement[], outputRoot: string, confirmed: boolean, selected: AVBTrustAnchor | null, forceP1: boolean): Promise<ApiResponse<string>>;
+  PrecheckFastbootReplacements(
+    previewId: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+    selected: AVBTrustAnchor,
+  ): Promise<ApiResponse<string>>;
+  PrecheckFastbootFilesystems(
+    previewId: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
+  SignFastbootChainRepair(
+    precheckId: string,
+    index: number,
+    keyPath: string,
+    keySHA256: string,
+    outputRoot: string,
+    anchorPath: string,
+  ): Promise<ApiResponse<string>>;
+  SignFastbootHashRepair(
+    precheckId: string,
+    index: number,
+    keyPath: string,
+    keySHA256: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
+  SignFastbootFlagsRepair(
+    precheckId: string,
+    index: number,
+    flags: number,
+    keyPath: string,
+    keySHA256: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
+  RepackFastbootWithTrust(
+    previewID: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+    confirmed: boolean,
+    selected: AVBTrustAnchor | null,
+  ): Promise<ApiResponse<string>>;
+  RepackFastbootForceP1(
+    previewID: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+    confirmed: boolean,
+    selected: AVBTrustAnchor | null,
+  ): Promise<ApiResponse<string>>;
+  ExportFastbootScriptPackage(
+    previewID: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+    confirmed: boolean,
+    selected: AVBTrustAnchor | null,
+    forceP1: boolean,
+  ): Promise<ApiResponse<string>>;
   RunErofsExperiment(source: string, tarTool: string, sample: boolean): Promise<ApiResponse<string>>;
   UnpackPartitionTo(source: string, outputRoot: string): Promise<ApiResponse<string>>;
   ScanCompositeImage(source: string): Promise<ApiResponse<string>>;
   ExtractCompositeSegment(scanId: string, index: number, outputRoot: string): Promise<ApiResponse<string>>;
   ExtractCompositeSegments(scanId: string, indices: number[], outputRoot: string): Promise<ApiResponse<string>>;
-  ReplaceCompositeSegment(scanId: string, index: number, replacement: string, outputRoot: string): Promise<ApiResponse<string>>;
+  ReplaceCompositeSegment(
+    scanId: string,
+    index: number,
+    replacement: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
   PrecheckPartition(workTree: string): Promise<ApiResponse<PartitionPrecheckReport>>;
-  ApplyPartitionPrecheckFixes(workTree: string, applyP2: boolean, applyP3: boolean, includeBaselineWarnings: boolean): Promise<ApiResponse<PartitionPrecheckApplyResult>>;
+  ApplyPartitionPrecheckFixes(
+    workTree: string,
+    applyP2: boolean,
+    applyP3: boolean,
+    includeBaselineWarnings: boolean,
+  ): Promise<ApiResponse<PartitionPrecheckApplyResult>>;
   RepackExt4(workTree: string): Promise<ApiResponse<string>>;
   RepackExt4WithPrecheck(workTree: string, forceExport: boolean): Promise<ApiResponse<string>>;
   RepackExt4WithOptions(req: Ext4RepackOptions): Promise<ApiResponse<string>>;
@@ -164,9 +267,19 @@ interface WailsServiceBinding {
   ExtractSuperPartition(previewId: string, name: string): Promise<ApiResponse<string>>;
   ExtractSuperPartitionsBatch(previewId: string, names: string[], outputRoot: string): Promise<ApiResponse<string>>;
   PrecheckSuper(previewId: string, name: string, replacement: string): Promise<ApiResponse<string>>;
-  PrecheckSuperMulti(previewId: string, replacements: SuperReplacementItem[], allowResize: boolean): Promise<ApiResponse<string>>;
+  PrecheckSuperMulti(
+    previewId: string,
+    replacements: SuperReplacementItem[],
+    allowResize: boolean,
+  ): Promise<ApiResponse<string>>;
   RepackSuper(previewId: string, name: string, replacement: string): Promise<ApiResponse<string>>;
-  RepackSuperWithOptions(previewId: string, replacements: SuperReplacementItem[], sparseMode: string, allowResize: boolean, outputRoot: string): Promise<ApiResponse<string>>;
+  RepackSuperWithOptions(
+    previewId: string,
+    replacements: SuperReplacementItem[],
+    sparseMode: string,
+    allowResize: boolean,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
   UnpackBootImage(imagePath: string, outputRoot: string): Promise<ApiResponse<string>>;
   RepackBootImage(req: BootRepackDirRequest): Promise<ApiResponse<string>>;
   ListBootWorkDirs(): Promise<ApiResponse<BootWorkDirSummary[]>>;
@@ -197,7 +310,11 @@ interface WailsServiceBinding {
   ListWorkspaceStorage(): Promise<ApiResponse<WorkspaceStorageSummary>>;
   DeleteWorkspaceItem(targetPath: string): Promise<ApiResponse<WorkspaceStorageSummary>>;
   ScanDebloatApps(workTree: string): Promise<ApiResponse<string>>;
-  ExportDebloatChecklist(workTree: string, mode: string, relPaths: string[]): Promise<ApiResponse<DebloatChecklistExport>>;
+  ExportDebloatChecklist(
+    workTree: string,
+    mode: string,
+    relPaths: string[],
+  ): Promise<ApiResponse<DebloatChecklistExport>>;
   BuildDebloatModule(workTree: string, relPaths: string[], outputRoot: string): Promise<ApiResponse<string>>;
   ApplyDebloatRemove(workTree: string, relPaths: string[], confirmed: boolean): Promise<ApiResponse<string>>;
   ListDebloatPresets(): Promise<ApiResponse<DebloatPreset[]>>;
@@ -212,9 +329,19 @@ interface WailsServiceBinding {
   ImportRecipeDialog(): Promise<ApiResponse<RecipeEntry | null>>;
   ExportRecipeDialog(id: string): Promise<ApiResponse<string>>;
   CheckRecipeCompatibility(id: string, targetWorkTree: string): Promise<ApiResponse<RecipeCompatibilityReport>>;
-  ReplayRecipe(id: string, targetWorkTree: string, outputRoot: string, confirmRemove: boolean): Promise<ApiResponse<string>>;
+  ReplayRecipe(
+    id: string,
+    targetWorkTree: string,
+    outputRoot: string,
+    confirmRemove: boolean,
+  ): Promise<ApiResponse<string>>;
   ListPartitionWorkTrees(): Promise<ApiResponse<PartitionWorkTreeSummary[]>>;
-  ReplayRecipeBatch(id: string, targetWorkTrees: string[], outputRoot: string, confirmRemove: boolean): Promise<ApiResponse<string>>;
+  ReplayRecipeBatch(
+    id: string,
+    targetWorkTrees: string[],
+    outputRoot: string,
+    confirmRemove: boolean,
+  ): Promise<ApiResponse<string>>;
   PickExtendedPrecheckFile(kind: string): Promise<ApiResponse<string>>;
   RunExtendedPrecheck(req: ExtendedPrecheckRequest): Promise<ApiResponse<ExtendedPrecheckExport>>;
   ListPlugins(): Promise<ApiResponse<PluginWorkspaceInfo>>;
@@ -227,9 +354,22 @@ interface WailsServiceBinding {
   RunRootInjection(req: RootInjectAppRequest): Promise<ApiResponse<string>>;
   PickSemanticFile(kind: string): Promise<ApiResponse<string>>;
   ScanWorkTreeResources(workTree: string): Promise<ApiResponse<WorkTreeResourceScan>>;
-  ReplaceWorkTreeBootAnimation(workTree: string, targetRelPath: string, zipPath: string, enforceStore: boolean): Promise<ApiResponse<SemanticReplaceResult>>;
-  ReplaceWorkTreeFont(workTree: string, targetRelPath: string, fontPath: string): Promise<ApiResponse<SemanticReplaceResult>>;
-  ReplaceWorkTreeImage(workTree: string, targetRelPath: string, imgPath: string): Promise<ApiResponse<SemanticReplaceResult>>;
+  ReplaceWorkTreeBootAnimation(
+    workTree: string,
+    targetRelPath: string,
+    zipPath: string,
+    enforceStore: boolean,
+  ): Promise<ApiResponse<SemanticReplaceResult>>;
+  ReplaceWorkTreeFont(
+    workTree: string,
+    targetRelPath: string,
+    fontPath: string,
+  ): Promise<ApiResponse<SemanticReplaceResult>>;
+  ReplaceWorkTreeImage(
+    workTree: string,
+    targetRelPath: string,
+    imgPath: string,
+  ): Promise<ApiResponse<SemanticReplaceResult>>;
   InspectGAppsPackage(zipPath: string): Promise<ApiResponse<GAppsInspectResult>>;
   ApplyGAppsPackage(workTree: string, zipPath: string, mode: string, outputRoot: string): Promise<ApiResponse<string>>;
   StripRedundantOdex(workTree: string, relPaths: string[]): Promise<ApiResponse<OdexStripResult>>;
@@ -237,14 +377,36 @@ interface WailsServiceBinding {
   PickXZBinary(): Promise<ApiResponse<string>>;
   PickPayloadPartitionImages(): Promise<ApiResponse<string[]>>;
   InspectPayload(path: string): Promise<ApiResponse<PayloadInspection>>;
-  ExtractPayloadPartitions(inputPath: string, partitions: string[], outputRoot: string, xzToolPath: string): Promise<ApiResponse<string>>;
+  ExtractPayloadPartitions(
+    inputPath: string,
+    partitions: string[],
+    outputRoot: string,
+    xzToolPath: string,
+  ): Promise<ApiResponse<string>>;
   GeneratePayloadStructure(partitionPaths: string[], outputRoot: string): Promise<ApiResponse<string>>;
   ListADBDevices(backend: string, adbPath: string, serverAddr: string): Promise<ApiResponse<ADBDeviceSummary[]>>;
-  PairADBWireless(backend: string, adbPath: string, serverAddr: string, addr: string, code: string): Promise<ApiResponse<string>>;
+  PairADBWireless(
+    backend: string,
+    adbPath: string,
+    serverAddr: string,
+    addr: string,
+    code: string,
+  ): Promise<ApiResponse<string>>;
   ConnectADBWireless(backend: string, adbPath: string, serverAddr: string, addr: string): Promise<ApiResponse<string>>;
-  GetADBDeviceInfo(backend: string, adbPath: string, serverAddr: string, serial: string): Promise<ApiResponse<ADBDeviceInfo>>;
+  GetADBDeviceInfo(
+    backend: string,
+    adbPath: string,
+    serverAddr: string,
+    serial: string,
+  ): Promise<ApiResponse<ADBDeviceInfo>>;
   ExportDeviceInfoDialog(info: ADBDeviceInfo): Promise<ApiResponse<string>>;
-  StartDeviceLogCapture(backend: string, adbPath: string, serverAddr: string, serial: string, filterSpec: string): Promise<ApiResponse<DeviceLogStatus>>;
+  StartDeviceLogCapture(
+    backend: string,
+    adbPath: string,
+    serverAddr: string,
+    serial: string,
+    filterSpec: string,
+  ): Promise<ApiResponse<DeviceLogStatus>>;
   StopDeviceLogCapture(): Promise<ApiResponse<DeviceLogStatus>>;
   GetDeviceLogStatus(): Promise<ApiResponse<DeviceLogStatus>>;
   LoadDeviceLogFileDialog(): Promise<ApiResponse<DeviceLogReplayResult>>;
@@ -287,24 +449,72 @@ interface WailsServiceBinding {
   RunImgToSdat(req: ImgToSdatRequest, outputRoot: string): Promise<ApiResponse<string>>;
   InspectF2FSImage(imagePath: string): Promise<ApiResponse<F2FSInfo>>;
   ExtractF2FSImage(imagePath: string, outputRoot: string): Promise<ApiResponse<string>>;
-  ConvertPartitionFilesystem(workTree: string, targetFS: string, ext4Req: Ext4RepackRequest, erofsReq: ErofsRepackRequest): Promise<ApiResponse<string>>;
+  ConvertPartitionFilesystem(
+    workTree: string,
+    targetFS: string,
+    ext4Req: Ext4RepackRequest,
+    erofsReq: ErofsRepackRequest,
+  ): Promise<ApiResponse<string>>;
   InspectRemotePayloadURL(rawURL: string): Promise<ApiResponse<PayloadInspection>>;
   ExtractRemotePayloadPartitions(req: RemoteExtractRequest, outputRoot: string): Promise<ApiResponse<string>>;
-  AuditADBInstalledPackages(backend: string, serverAddr: string, adbPath: string, serial: string): Promise<ApiResponse<DevicePackageAuditReport>>;
-  BuildModuleFromADBPackageAudit(replacePaths: string[], moduleName: string, outputRoot: string): Promise<ApiResponse<string>>;
+  AuditADBInstalledPackages(
+    backend: string,
+    serverAddr: string,
+    adbPath: string,
+    serial: string,
+  ): Promise<ApiResponse<DevicePackageAuditReport>>;
+  BuildModuleFromADBPackageAudit(
+    replacePaths: string[],
+    moduleName: string,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
 
   // Pillar 3 & Pillar 4 Bindings (Diagnostics Telemetry + Smart Penetrating Unpack)
-  LogFrontendDiagnostic(level: string, tag: string, caller: string, message: string, detail: string, durationMs: number): Promise<ApiResponse<boolean>>;
-  LogFrontendRPC(method: string, argsSummary: string, durationMs: number, ok: boolean, errCode: string): Promise<ApiResponse<boolean>>;
+  LogFrontendDiagnostic(
+    level: string,
+    tag: string,
+    caller: string,
+    message: string,
+    detail: string,
+    durationMs: number,
+  ): Promise<ApiResponse<boolean>>;
+  LogFrontendRPC(
+    method: string,
+    argsSummary: string,
+    durationMs: number,
+    ok: boolean,
+    errCode: string,
+  ): Promise<ApiResponse<boolean>>;
   SetLogLevelQuick(level: string): Promise<ApiResponse<string>>;
   PreviewDiagnosticBundle(filter: LogFilter): Promise<ApiResponse<DiagnosticBundlePreview>>;
   ExportDiagnosticBundleDialog(filter: LogFilter): Promise<ApiResponse<string>>;
-  UnpackFastbootSelection(previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string): Promise<ApiResponse<string>>;
+  UnpackFastbootSelection(
+    previewId: string,
+    members: string[],
+    penetrateSuper: boolean,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
   UnpackFastbootProjectBatch(projectId: string, penetrateSuper: boolean): Promise<ApiResponse<string>>;
-  ExtractAndUnpackPayload(inputPath: string, partitions: string[], outputRoot: string, xzToolPath: string, penetrateSuper: boolean): Promise<ApiResponse<string>>;
-  ExtractAndUnpackRemotePayload(req: RemoteExtractRequest, outputRoot: string, penetrateSuper: boolean): Promise<ApiResponse<string>>;
+  ExtractAndUnpackPayload(
+    inputPath: string,
+    partitions: string[],
+    outputRoot: string,
+    xzToolPath: string,
+    penetrateSuper: boolean,
+  ): Promise<ApiResponse<string>>;
+  ExtractAndUnpackRemotePayload(
+    req: RemoteExtractRequest,
+    outputRoot: string,
+    penetrateSuper: boolean,
+  ): Promise<ApiResponse<string>>;
   SmartUnpackImages(sources: string[], penetrateSuper: boolean, outputRoot: string): Promise<ApiResponse<string>>;
-  RunSdatZipBatch(zipPath: string, partitions: string[], brotliToolPath: string, autoUnpack: boolean, outputRoot: string): Promise<ApiResponse<string>>;
+  RunSdatZipBatch(
+    zipPath: string,
+    partitions: string[],
+    brotliToolPath: string,
+    autoUnpack: boolean,
+    outputRoot: string,
+  ): Promise<ApiResponse<string>>;
 }
 
 interface WailsRuntime {
@@ -428,8 +638,7 @@ export const Backend = {
     getService().SetLayerOverrides(scheme, project),
   queryAppLogs: (filter: LogFilter) => getService().QueryAppLogs(filter),
   exportAppLogsDialog: (filter: LogFilter) => getService().ExportAppLogsDialog(filter),
-  pickDirectoryDialog: (title: string, currentPath: string) =>
-    getService().PickDirectoryDialog(title, currentPath),
+  pickDirectoryDialog: (title: string, currentPath: string) => getService().PickDirectoryDialog(title, currentPath),
   openLogDirectory: () => getService().OpenLogDirectory(),
   openDirectory: (dirPath: string) => getService().OpenDirectory(dirPath),
   openExistingDirectory: (dirPath: string) => getService().OpenExistingDirectory(dirPath),
@@ -440,11 +649,13 @@ export const Backend = {
   pickImageToolFile: (tool: boolean) => getService().PickImageToolFile(tool),
   pickImageFilesMulti: () => getService().PickImageFilesMulti(),
   inspectPartitionImageQuick: (source: string) => getService().InspectPartitionImageQuick(source),
-  unpackPartitionsBatch: (sources: string[], outputRoot: string) => getService().UnpackPartitionsBatch(sources, outputRoot),
+  unpackPartitionsBatch: (sources: string[], outputRoot: string) =>
+    getService().UnpackPartitionsBatch(sources, outputRoot),
   pickFastbootArchive: () => getService().PickFastbootArchive(),
-  firmwareHashes:(action:string,payload:string)=>getService().FirmwareHashes(action,payload),
-  exportFirmwareHashes:(dir:string)=>getService().ExportFirmwareHashes(dir),
-  browsePartition: (source: string, dir: string, leaf: string, page: number) => getService().BrowsePartition(source, dir, leaf, page),
+  firmwareHashes: (action: string, payload: string) => getService().FirmwareHashes(action, payload),
+  exportFirmwareHashes: (dir: string) => getService().ExportFirmwareHashes(dir),
+  browsePartition: (source: string, dir: string, leaf: string, page: number) =>
+    getService().BrowsePartition(source, dir, leaf, page),
   compareFirmware: (mode: string, left: string, right: string) => getService().CompareFirmware(mode, left, right),
   previewFastboot: (source: string) => getService().PreviewFastboot(source),
   inspectPartitionAVB: (source: string) => getService().InspectPartitionAVB(source),
@@ -462,24 +673,42 @@ export const Backend = {
     getService().SignPartitionAVBSparseFooter(source, payload, key.path, key.sha256, output),
   signPartitionAVBHashFooter: (source: string, payload: string, key: AVBSigningKey, output: string) =>
     getService().SignPartitionAVBHashFooter(source, payload, key.path, key.sha256, output),
-  updateVBMetaChainKey: (source: string, partition: string, child: string, sha: string, key: AVBSigningKey, output: string) =>
-    getService().UpdateVBMetaChainKey(source, partition, child, sha, key.path, key.sha256, output),
-  updateVBMetaPartitionHash: (source: string, partition: string, replacement: string, key: AVBSigningKey, output: string) =>
-    getService().UpdateVBMetaPartitionHash(source, partition, replacement, key.path, key.sha256, output),
-  checkFastbootTrust: (previewId: string, selected: AVBTrustAnchor) => getService().CheckFastbootTrust(previewId, selected),
+  updateVBMetaChainKey: (
+    source: string,
+    partition: string,
+    child: string,
+    sha: string,
+    key: AVBSigningKey,
+    output: string,
+  ) => getService().UpdateVBMetaChainKey(source, partition, child, sha, key.path, key.sha256, output),
+  updateVBMetaPartitionHash: (
+    source: string,
+    partition: string,
+    replacement: string,
+    key: AVBSigningKey,
+    output: string,
+  ) => getService().UpdateVBMetaPartitionHash(source, partition, replacement, key.path, key.sha256, output),
+  checkFastbootTrust: (previewId: string, selected: AVBTrustAnchor) =>
+    getService().CheckFastbootTrust(previewId, selected),
   auditFastbootHashes: (previewId: string, scratch: string, selected: AVBTrustAnchor | null) =>
     getService().AuditFastbootHashesWithTrust(previewId, scratch, selected),
   auditFastbootFactoryChecksums: (previewId: string) => getService().AuditFastbootFactoryChecksums(previewId),
   extractFastbootImage: (previewId: string, member: string, outputRoot: string) =>
     getService().ExtractFastbootImage(previewId, member, outputRoot),
-  importFastbootProject: (previewId: string, members: string[], outputRoot: string) => getService().ImportFastbootProject(previewId, members, outputRoot),
+  importFastbootProject: (previewId: string, members: string[], outputRoot: string) =>
+    getService().ImportFastbootProject(previewId, members, outputRoot),
   listFastbootProjects: () => getService().ListFastbootProjects(),
   openFastbootProject: (id: string) => getService().OpenFastbootProject(id),
   previewFastbootProject: (id: string) => getService().PreviewFastbootProject(id),
-  runFastbootProjectAudit: (id: string, selected: AVBTrustAnchor | null) => getService().RunFastbootProjectAudit(id, selected),
+  runFastbootProjectAudit: (id: string, selected: AVBTrustAnchor | null) =>
+    getService().RunFastbootProjectAudit(id, selected),
   getFastbootProjectBaseline: (id: string) => getService().GetFastbootProjectBaseline(id),
-  precheckFastbootReplacements: (previewId: string, replacements: FastbootReplacement[], outputRoot: string, anchor: AVBTrustAnchor) =>
-    getService().PrecheckFastbootReplacements(previewId, replacements, outputRoot, anchor),
+  precheckFastbootReplacements: (
+    previewId: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+    anchor: AVBTrustAnchor,
+  ) => getService().PrecheckFastbootReplacements(previewId, replacements, outputRoot, anchor),
   precheckFastbootFilesystems: (previewId: string, replacements: FastbootReplacement[], outputRoot: string) =>
     getService().PrecheckFastbootFilesystems(previewId, replacements, outputRoot),
   signFastbootChainRepair: (id: string, index: number, key: AVBSigningKey, output: string, anchor: string) =>
@@ -488,24 +717,48 @@ export const Backend = {
     getService().SignFastbootHashRepair(precheckId, index, key.path, key.sha256, outputRoot),
   signFastbootFlagsRepair: (precheckId: string, index: number, flags: number, key: AVBSigningKey, outputRoot: string) =>
     getService().SignFastbootFlagsRepair(precheckId, index, flags, key.path, key.sha256, outputRoot),
-  repackFastboot: (previewId: string, replacements: FastbootReplacement[], outputRoot: string, confirmed: boolean, selected: AVBTrustAnchor | null) =>
-    getService().RepackFastbootWithTrust(previewId, replacements, outputRoot, confirmed, selected),
-  repackFastbootForceP1: (previewId: string, replacements: FastbootReplacement[], outputRoot: string, confirmed: boolean, selected: AVBTrustAnchor | null) =>
-    getService().RepackFastbootForceP1(previewId, replacements, outputRoot, confirmed, selected),
-  exportFastbootScriptPackage: (previewId: string, replacements: FastbootReplacement[], outputRoot: string, confirmed: boolean, selected: AVBTrustAnchor | null, forceP1: boolean) =>
-    getService().ExportFastbootScriptPackage(previewId, replacements, outputRoot, confirmed, selected, forceP1),
+  repackFastboot: (
+    previewId: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+    confirmed: boolean,
+    selected: AVBTrustAnchor | null,
+  ) => getService().RepackFastbootWithTrust(previewId, replacements, outputRoot, confirmed, selected),
+  repackFastbootForceP1: (
+    previewId: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+    confirmed: boolean,
+    selected: AVBTrustAnchor | null,
+  ) => getService().RepackFastbootForceP1(previewId, replacements, outputRoot, confirmed, selected),
+  exportFastbootScriptPackage: (
+    previewId: string,
+    replacements: FastbootReplacement[],
+    outputRoot: string,
+    confirmed: boolean,
+    selected: AVBTrustAnchor | null,
+    forceP1: boolean,
+  ) => getService().ExportFastbootScriptPackage(previewId, replacements, outputRoot, confirmed, selected, forceP1),
   runErofsExperiment: (source: string, tarTool: string, sample: boolean) =>
     getService().RunErofsExperiment(source, tarTool, sample),
   unpackPartition: (source: string, outputRoot: string) => getService().UnpackPartitionTo(source, outputRoot),
   scanCompositeImage: (source: string) => getService().ScanCompositeImage(source),
-  extractCompositeSegment: (scanId: string, index: number, outputRoot: string) => getService().ExtractCompositeSegment(scanId, index, outputRoot),
-  extractCompositeSegments: (scanId: string, indices: number[], outputRoot: string) => getService().ExtractCompositeSegments(scanId, indices, outputRoot),
-  replaceCompositeSegment: (scanId: string, index: number, replacement: string, outputRoot: string) => getService().ReplaceCompositeSegment(scanId, index, replacement, outputRoot),
+  extractCompositeSegment: (scanId: string, index: number, outputRoot: string) =>
+    getService().ExtractCompositeSegment(scanId, index, outputRoot),
+  extractCompositeSegments: (scanId: string, indices: number[], outputRoot: string) =>
+    getService().ExtractCompositeSegments(scanId, indices, outputRoot),
+  replaceCompositeSegment: (scanId: string, index: number, replacement: string, outputRoot: string) =>
+    getService().ReplaceCompositeSegment(scanId, index, replacement, outputRoot),
   precheckPartition: (workTree: string) => getService().PrecheckPartition(workTree),
-  applyPartitionPrecheckFixes: (workTree: string, applyP2: boolean, applyP3: boolean, includeBaselineWarnings: boolean) =>
-    getService().ApplyPartitionPrecheckFixes(workTree, applyP2, applyP3, includeBaselineWarnings),
+  applyPartitionPrecheckFixes: (
+    workTree: string,
+    applyP2: boolean,
+    applyP3: boolean,
+    includeBaselineWarnings: boolean,
+  ) => getService().ApplyPartitionPrecheckFixes(workTree, applyP2, applyP3, includeBaselineWarnings),
   repackExt4: (workTree: string) => getService().RepackExt4(workTree),
-  repackExt4WithPrecheck: (workTree: string, forceExport: boolean) => getService().RepackExt4WithPrecheck(workTree, forceExport),
+  repackExt4WithPrecheck: (workTree: string, forceExport: boolean) =>
+    getService().RepackExt4WithPrecheck(workTree, forceExport),
   repackExt4WithOptions: (req: Ext4RepackOptions) => getService().RepackExt4WithOptions(req),
   repackErofs: (workTree: string) => getService().RepackErofs(workTree),
   repackErofsWithOptions: (req: ErofsRepackOptions) => getService().RepackErofsWithOptions(req),
@@ -513,22 +766,32 @@ export const Backend = {
   extractSuperPartition: (previewId: string, name: string) => getService().ExtractSuperPartition(previewId, name),
   extractSuperPartitionsBatch: (previewId: string, names: string[], outputRoot: string) =>
     getService().ExtractSuperPartitionsBatch(previewId, names, outputRoot),
-  precheckSuper: (previewId: string, name = '', replacement = '') => getService().PrecheckSuper(previewId, name, replacement),
+  precheckSuper: (previewId: string, name = '', replacement = '') =>
+    getService().PrecheckSuper(previewId, name, replacement),
   precheckSuperMulti: (previewId: string, replacements: SuperReplacementItem[], allowResize = false) =>
     getService().PrecheckSuperMulti(previewId, replacements, allowResize),
-  repackSuper: (previewId: string, name = '', replacement = '') => getService().RepackSuper(previewId, name, replacement),
-  repackSuperWithOptions: (previewId: string, replacements: SuperReplacementItem[], sparseMode: string, allowResize: boolean, outputRoot: string) =>
-    getService().RepackSuperWithOptions(previewId, replacements, sparseMode, allowResize, outputRoot),
+  repackSuper: (previewId: string, name = '', replacement = '') =>
+    getService().RepackSuper(previewId, name, replacement),
+  repackSuperWithOptions: (
+    previewId: string,
+    replacements: SuperReplacementItem[],
+    sparseMode: string,
+    allowResize: boolean,
+    outputRoot: string,
+  ) => getService().RepackSuperWithOptions(previewId, replacements, sparseMode, allowResize, outputRoot),
   unpackBootImage: (imagePath: string, outputRoot: string) => getService().UnpackBootImage(imagePath, outputRoot),
   repackBootImage: (req: BootRepackDirRequest) => getService().RepackBootImage(req),
   listBootWorkDirs: () => getService().ListBootWorkDirs(),
   listPropFiles: (workTree: string) => getService().ListPropFiles(workTree),
   pickPropFile: (workTree: string) => getService().PickPropFile(workTree),
   readProp: (workTree: string, file: string) => getService().ReadProp(workTree, file),
-  editProp: (workTree: string, file: string, expected: string, edit: PropEdit) => getService().EditProp(workTree, file, expected, edit),
-  restoreProp: (workTree: string, file: string, expected: string, revision: number) => getService().RestoreProp(workTree, file, expected, revision),
+  editProp: (workTree: string, file: string, expected: string, edit: PropEdit) =>
+    getService().EditProp(workTree, file, expected, edit),
+  restoreProp: (workTree: string, file: string, expected: string, revision: number) =>
+    getService().RestoreProp(workTree, file, expected, revision),
   exportPropHistory: (workTree: string, file: string) => getService().ExportPropHistory(workTree, file),
-  exportExt4Layout: (workTree: string, file: string, expected: string, source: string) => getService().ExportExt4Layout(workTree, file, expected, source),
+  exportExt4Layout: (workTree: string, file: string, expected: string, source: string) =>
+    getService().ExportExt4Layout(workTree, file, expected, source),
   getSchemeCatalogMeta: () => getService().GetSchemeCatalogMeta(),
   listSchemes: () => getService().ListSchemes(),
   validateSchemeYAML: (rawYAML: string) => getService().ValidateSchemeYAML(rawYAML),
@@ -574,10 +837,8 @@ export const Backend = {
   listPartitionWorkTrees: () => getService().ListPartitionWorkTrees(),
   replayRecipeBatch: (id: string, targetWorkTrees: string[], outputRoot: string, confirmRemove: boolean) =>
     getService().ReplayRecipeBatch(id, targetWorkTrees, outputRoot, confirmRemove),
-  pickExtendedPrecheckFile: (kind: 'boot' | 'avb' | 'ota') =>
-    getService().PickExtendedPrecheckFile(kind),
-  runExtendedPrecheck: (req: ExtendedPrecheckRequest) =>
-    getService().RunExtendedPrecheck(req),
+  pickExtendedPrecheckFile: (kind: 'boot' | 'avb' | 'ota') => getService().PickExtendedPrecheckFile(kind),
+  runExtendedPrecheck: (req: ExtendedPrecheckRequest) => getService().RunExtendedPrecheck(req),
   listPlugins: () => getService().ListPlugins(),
   openPluginsDirectory: () => getService().OpenPluginsDirectory(),
   pickPluginInputFile: () => getService().PickPluginInputFile(),
@@ -597,8 +858,7 @@ export const Backend = {
   inspectGAppsPackage: (zipPath: string) => getService().InspectGAppsPackage(zipPath),
   applyGAppsPackage: (workTree: string, zipPath: string, mode: 'module' | 'inject', outputRoot: string) =>
     getService().ApplyGAppsPackage(workTree, zipPath, mode, outputRoot),
-  stripRedundantOdex: (workTree: string, relPaths: string[]) =>
-    getService().StripRedundantOdex(workTree, relPaths),
+  stripRedundantOdex: (workTree: string, relPaths: string[]) => getService().StripRedundantOdex(workTree, relPaths),
   pickPayloadFile: () => getService().PickPayloadFile(),
   pickXZBinary: () => getService().PickXZBinary(),
   pickPayloadPartitionImages: () => getService().PickPayloadPartitionImages(),
@@ -662,8 +922,12 @@ export const Backend = {
   runImgToSdat: (req: ImgToSdatRequest, outputRoot: string) => getService().RunImgToSdat(req, outputRoot),
   inspectF2FSImage: (imagePath: string) => getService().InspectF2FSImage(imagePath),
   extractF2FSImage: (imagePath: string, outputRoot: string) => getService().ExtractF2FSImage(imagePath, outputRoot),
-  convertPartitionFilesystem: (workTree: string, targetFS: string, ext4Req: Ext4RepackRequest, erofsReq: ErofsRepackRequest) =>
-    getService().ConvertPartitionFilesystem(workTree, targetFS, ext4Req, erofsReq),
+  convertPartitionFilesystem: (
+    workTree: string,
+    targetFS: string,
+    ext4Req: Ext4RepackRequest,
+    erofsReq: ErofsRepackRequest,
+  ) => getService().ConvertPartitionFilesystem(workTree, targetFS, ext4Req, erofsReq),
   inspectRemotePayloadURL: (rawURL: string) => getService().InspectRemotePayloadURL(rawURL),
   extractRemotePayloadPartitions: (req: RemoteExtractRequest, outputRoot: string) =>
     getService().ExtractRemotePayloadPartitions(req, outputRoot),
@@ -685,10 +949,12 @@ export const Backend = {
     if (typeof fn !== 'function') {
       return Promise.resolve({ ok: false, data: false });
     }
-    return Promise.resolve(fn.call(window.go!.app!.Service, level, tag, caller, message, detail, durationMs)).catch(() => ({
-      ok: false,
-      data: false,
-    }));
+    return Promise.resolve(fn.call(window.go!.app!.Service, level, tag, caller, message, detail, durationMs)).catch(
+      () => ({
+        ok: false,
+        data: false,
+      }),
+    );
   },
   setLogLevelQuick: (level: string) => getService().SetLogLevelQuick(level),
   previewDiagnosticBundle: (filter: LogFilter) => getService().PreviewDiagnosticBundle(filter),

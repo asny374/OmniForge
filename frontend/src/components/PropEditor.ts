@@ -33,7 +33,7 @@ function loadCustomPropPresets(): PropPresetTemplate[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((x): x is PropPresetTemplate => Boolean(x && typeof x.id === 'string' && typeof x.key === 'string'))
-      .map(x => ({
+      .map((x) => ({
         id: x.id,
         label: String(x.label || x.key),
         key: String(x.key),
@@ -111,14 +111,20 @@ export class PropEditor {
     if (!box || !data) return;
     const saved = !this.draft.key && !this.draft.line ? this.saved : null;
     const edit = saved ?? this.draft;
-    if (!edit.key) { box.innerHTML = ''; return; }
+    if (!edit.key) {
+      box.innerHTML = '';
+      return;
+    }
     const line = edit.delete ? 0 : edit.line;
     const matches = linkedRows(data.properties, edit.key, line, this.links);
-    if (!matches.length) { box.innerHTML = ''; return; }
+    if (!matches.length) {
+      box.innerHTML = '';
+      return;
+    }
     const count = Math.ceil(matches.length / 10);
     this.linkPage = Math.min(this.linkPage, count - 1);
     const rows = matches.slice(this.linkPage * 10, this.linkPage * 10 + 10);
-    const original = data.properties.find(row => row.line === line);
+    const original = data.properties.find((row) => row.line === line);
     const dirty = !saved && (!original || original.value !== edit.value);
     const disabled = this.busy || dirty ? 'disabled' : '';
     box.innerHTML = `<div class="md3-card-filled">
@@ -128,23 +134,37 @@ export class PropEditor {
       <p class="of-setting-sub">关联值可能采用不同格式。仅保存当前行，其他行保持原样。${dirty ? '保存后可逐行打开核对。' : ''}</p>
       <div class="of-super-partitions"><table class="of-table of-prop-table">
         <thead><tr><th>关联依据</th><th>属性名</th><th>当前值</th><th>行号</th></tr></thead>
-        <tbody>${rows.map(row => `<tr><td>${esc(row.reason)}</td><td>${esc(row.key)}</td>
-          <td>${esc(valueLabel(row.value))}</td><td><button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-related="${row.line}" ${disabled}>编辑第 ${row.line} 行</button></td></tr>`).join('')}</tbody>
+        <tbody>${rows
+          .map(
+            (row) => `<tr><td>${esc(row.reason)}</td><td>${esc(row.key)}</td>
+          <td>${esc(valueLabel(row.value))}</td><td><button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-related="${row.line}" ${disabled}>编辑第 ${row.line} 行</button></td></tr>`,
+          )
+          .join('')}</tbody>
       </table></div>
-      ${count > 1 ? `<div class="of-super-controls"><button type="button" data-shift="-1" ${this.linkPage === 0 ? 'disabled' : ''}>上一页</button>
-      ${this.linkPage + 1} / ${count}<button type="button" data-shift="1" ${this.linkPage + 1 === count ? 'disabled' : ''}>下一页</button></div>` : ''}
+      ${
+        count > 1
+          ? `<div class="of-super-controls"><button type="button" data-shift="-1" ${this.linkPage === 0 ? 'disabled' : ''}>上一页</button>
+      ${this.linkPage + 1} / ${count}<button type="button" data-shift="1" ${this.linkPage + 1 === count ? 'disabled' : ''}>下一页</button></div>`
+          : ''
+      }
     </div>`;
-    box.querySelectorAll<HTMLButtonElement>('[data-shift]').forEach(b => b.onclick = () => {
-      this.linkPage += Number(b.dataset.shift);
-      this.showLinks();
-    });
-    box.querySelectorAll<HTMLButtonElement>('[data-related]').forEach(b => b.onclick = () => {
-      const row = data.properties.find(item => item.line === Number(b.dataset.related));
-      if (!row || dirty || this.busy) return;
-      this.query = '';
-      this.page = Math.floor(data.properties.indexOf(row) / pageSize);
-      this.selectRow(row);
-    });
+    box.querySelectorAll<HTMLButtonElement>('[data-shift]').forEach(
+      (b) =>
+        (b.onclick = () => {
+          this.linkPage += Number(b.dataset.shift);
+          this.showLinks();
+        }),
+    );
+    box.querySelectorAll<HTMLButtonElement>('[data-related]').forEach(
+      (b) =>
+        (b.onclick = () => {
+          const row = data.properties.find((item) => item.line === Number(b.dataset.related));
+          if (!row || dirty || this.busy) return;
+          this.query = '';
+          this.page = Math.floor(data.properties.indexOf(row) / pageSize);
+          this.selectRow(row);
+        }),
+    );
   }
 
   private selectRow(row: PropRow): void {
@@ -193,8 +213,8 @@ export class PropEditor {
     forceSwitchWorkTree = false,
   ): void {
     const prevWorkTrees = this.workTrees;
-    const wasManagedWorkTree = Boolean(this.workTree && prevWorkTrees.some(w => w.workTree === this.workTree));
-    const stillManagedWorkTree = Boolean(this.workTree && workTrees.some(w => w.workTree === this.workTree));
+    const wasManagedWorkTree = Boolean(this.workTree && prevWorkTrees.some((w) => w.workTree === this.workTree));
+    const stillManagedWorkTree = Boolean(this.workTree && workTrees.some((w) => w.workTree === this.workTree));
     const deletedManagedWorkTree = wasManagedWorkTree && !stillManagedWorkTree;
 
     this.links = links;
@@ -213,7 +233,12 @@ export class PropEditor {
       this.discoveredForTree = '';
       this.error = '';
       this.notice = '';
-    } else if ((forceSwitchWorkTree || !this.workTree || (prevLatest && prevLatest !== latestWorkTree && this.workTree === prevLatest)) && latestWorkTree) {
+    } else if (
+      (forceSwitchWorkTree ||
+        !this.workTree ||
+        (prevLatest && prevLatest !== latestWorkTree && this.workTree === prevLatest)) &&
+      latestWorkTree
+    ) {
       if (this.workTree !== latestWorkTree) {
         this.workTree = latestWorkTree;
         this.snapshot = null;
@@ -261,22 +286,32 @@ export class PropEditor {
     this.render();
   }
 
-  private renderRowsHtml(data: PropSnapshot): { html: string; totalFiltered: number; lastPage: number; visible: PropRow[] } {
+  private renderRowsHtml(data: PropSnapshot): {
+    html: string;
+    totalFiltered: number;
+    lastPage: number;
+    visible: PropRow[];
+  } {
     const keyword = this.query.trim().toLowerCase();
-    const rows = data.properties.filter(row =>
-      !keyword || row.key.toLowerCase().includes(keyword) || row.value.toLowerCase().includes(keyword),
+    const rows = data.properties.filter(
+      (row) => !keyword || row.key.toLowerCase().includes(keyword) || row.value.toLowerCase().includes(keyword),
     );
     const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
     this.page = Math.max(0, Math.min(lastPage, this.page));
     const visible = rows.slice(this.page * pageSize, (this.page + 1) * pageSize);
     const disabled = this.busy ? 'disabled' : '';
-    const html = visible.map(row => `
+    const html =
+      visible
+        .map(
+          (row) => `
       <tr>
         <td class="md3-mono">${esc(row.key)}</td>
         <td class="md3-mono">${esc(row.value)}</td>
         <td>${row.line}</td>
         <td><button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-prop-line="${row.line}" ${disabled}>编辑</button></td>
-      </tr>`).join('') || '<tr><td colspan="4">没有匹配的属性。</td></tr>';
+      </tr>`,
+        )
+        .join('') || '<tr><td colspan="4">没有匹配的属性。</td></tr>';
     return { html, totalFiltered: rows.length, lastPage, visible };
   }
 
@@ -294,11 +329,15 @@ export class PropEditor {
           <p class="md3-card-desc">build.prop / prop.default · 联动核对 · 历史回退</p>
         </div>
         <div class="of-super-controls">
-          ${this.workTrees.length ? `
+          ${
+            this.workTrees.length
+              ? `
             <select class="md3-input" data-prop-wt-select ${disabled} aria-label="选择已解包分区">
               <option value="">选择已解包分区…</option>
-              ${this.workTrees.map(w => `<option value="${esc(w.workTree)}" ${w.workTree === this.workTree ? 'selected' : ''}>${esc(w.partition || '分区')} · ${esc(w.projectName)} (${esc(w.filesystem)})</option>`).join('')}
-            </select>` : ''}
+              ${this.workTrees.map((w) => `<option value="${esc(w.workTree)}" ${w.workTree === this.workTree ? 'selected' : ''}>${esc(w.partition || '分区')} · ${esc(w.projectName)} (${esc(w.filesystem)})</option>`).join('')}
+            </select>`
+              : ''
+          }
           <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-prop-action="project" ${disabled}>手动选目录</button>
           <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-prop-action="open" ${disabled}>浏览其他 .prop</button>
         </div>
@@ -306,24 +345,46 @@ export class PropEditor {
 
       ${this.workTree ? `<p class="of-setting-sub of-prop-path">当前分区：${esc(this.workTree)}</p>` : ''}
 
-      ${this.discoveredFiles.length ? `
+      ${
+        this.discoveredFiles.length
+          ? `
         <div class="of-super-controls" style="margin:6px 0 8px;">
           <span class="of-setting-sub">发现 ${this.discoveredFiles.length} 个属性文件：</span>
-          ${this.discoveredFiles.slice(0, 12).map(rel => `
+          ${this.discoveredFiles
+            .slice(0, 12)
+            .map(
+              (rel) => `
             <button type="button" class="md3-btn ${currentRel === rel ? 'md3-btn-filled' : 'md3-btn-tonal'} md3-btn-sm md3-mono" data-prop-quick="${esc(rel)}" ${disabled}>${esc(rel)}</button>
-          `).join('')}
-          ${this.discoveredFiles.length > 12 ? `
+          `,
+            )
+            .join('')}
+          ${
+            this.discoveredFiles.length > 12
+              ? `
             <select class="md3-input md3-mono" data-prop-quick-select ${disabled}>
               <option value="">更多属性文件 (${this.discoveredFiles.length - 12})…</option>
-              ${this.discoveredFiles.slice(12).map(rel => `<option value="${esc(rel)}" ${currentRel === rel ? 'selected' : ''}>${esc(rel)}</option>`).join('')}
-            </select>` : ''}
-        </div>` : (this.workTree ? '<p class="of-setting-sub">该分区工作树中未自动扫描到 *.prop 文件，可点击「浏览其他 .prop」手动选择。</p>' : '')}
+              ${this.discoveredFiles
+                .slice(12)
+                .map(
+                  (rel) => `<option value="${esc(rel)}" ${currentRel === rel ? 'selected' : ''}>${esc(rel)}</option>`,
+                )
+                .join('')}
+            </select>`
+              : ''
+          }
+        </div>`
+          : this.workTree
+            ? '<p class="of-setting-sub">该分区工作树中未自动扫描到 *.prop 文件，可点击「浏览其他 .prop」手动选择。</p>'
+            : ''
+      }
 
       ${this.error ? `<p class="of-alert-error" role="alert">${esc(this.error)}</p>` : ''}
       ${this.notice ? `<p class="of-setting-sub" role="status">${esc(this.notice)}</p>` : ''}
       ${this.busy ? '<p class="of-setting-sub" role="status">正在处理属性文件…</p>' : ''}
 
-      ${data && tableData ? `
+      ${
+        data && tableData
+          ? `
         <div class="of-bento-split of-bento-split-68" style="margin-top:8px;">
           <div>
             <p class="md3-mono of-prop-path" style="margin:0 0 8px;">${esc(data.path)} · 共 ${data.properties.length} 条属性</p>
@@ -351,9 +412,13 @@ export class PropEditor {
                 <div class="of-super-controls">
                   <button type="submit" class="md3-btn md3-btn-filled">保存</button>
                   ${this.onAddRecipeProp ? `<button type="button" class="md3-btn md3-btn-tonal" data-prop-action="send-recipe" ${this.draft.key.trim() ? '' : 'disabled'}>添加到修改配方</button>` : ''}
-                  ${this.draft.line ? `
+                  ${
+                    this.draft.line
+                      ? `
                     <button type="button" class="md3-btn md3-btn-outlined" data-prop-action="new">新增属性</button>
-                    <button type="button" class="md3-btn md3-btn-outlined" data-prop-action="delete">删除该行</button>` : ''}
+                    <button type="button" class="md3-btn md3-btn-outlined" data-prop-action="delete">删除该行</button>`
+                      : ''
+                  }
                 </div>
               </fieldset>
             </form>
@@ -373,7 +438,10 @@ export class PropEditor {
                 <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-prop-preset-save ${disabled}>+ 存当前输入为预设</button>
               </div>
               <div class="of-preset-grid">
-                ${[...this.customPresets, ...PROP_PRESET_TEMPLATES].map(p => p.custom ? `
+                ${[...this.customPresets, ...PROP_PRESET_TEMPLATES]
+                  .map((p) =>
+                    p.custom
+                      ? `
                   <div style="position:relative;">
                     <button type="button" class="of-preset-btn" style="width:100%; padding-right:26px;" data-prop-preset="${esc(p.id)}" ${disabled}>
                       <span style="font-weight:600; font-size:12.5px;">${esc(p.label)}</span>
@@ -381,25 +449,35 @@ export class PropEditor {
                     </button>
                     <button type="button" data-prop-preset-del="${esc(p.id)}" title="删除自定义预设" aria-label="删除预设 ${esc(p.label)}"
                       style="position:absolute; top:5px; right:5px; width:20px; height:20px; border:none; border-radius:6px; background:transparent; color:var(--md-sys-color-on-surface-variant); cursor:pointer; font-weight:700; line-height:1;" ${disabled}>×</button>
-                  </div>` : `
+                  </div>`
+                      : `
                   <button type="button" class="of-preset-btn" data-prop-preset="${esc(p.id)}" ${disabled}>
                     <span style="font-weight:600; font-size:12.5px;">${esc(p.label)}</span>
                     <span class="md3-mono" style="font-size:11px; color:var(--md-sys-color-primary);">${esc(p.key)}=${esc(p.value)}</span>
-                  </button>`).join('')}
+                  </button>`,
+                  )
+                  .join('')}
               </div>
             </div>
 
             <div class="md3-card-filled">
               <div style="font-weight:700; font-size:13.5px; margin-bottom:6px;">历史版本与原布局导出</div>
-              ${data.history.length ? `
+              ${
+                data.history.length
+                  ? `
                 <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;">
                   <label class="of-param-field">
                     <strong>历史修订（共 ${data.history.length} 次）</strong>
                     <select class="md3-input" data-prop-revision ${disabled}>
                       <option value="0">首次修改前</option>
-                      ${data.history.slice().reverse().map(entry =>
-                        `<option value="${entry.id}" ${entry.id === this.revision ? 'selected' : ''}>修订 ${entry.id} · ${esc(new Date(entry.time).toLocaleString('zh-CN'))}</option>`,
-                      ).join('')}
+                      ${data.history
+                        .slice()
+                        .reverse()
+                        .map(
+                          (entry) =>
+                            `<option value="${entry.id}" ${entry.id === this.revision ? 'selected' : ''}>修订 ${entry.id} · ${esc(new Date(entry.time).toLocaleString('zh-CN'))}</option>`,
+                        )
+                        .join('')}
                     </select>
                   </label>
                   <div class="of-super-controls">
@@ -408,7 +486,9 @@ export class PropEditor {
                     <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-prop-action="export" ${disabled}>导出全部记录</button>
                   </div>
                 </div>
-              ` : '<p class="of-setting-sub" style="margin:0 0 10px;">保存后自动记录历史版本。</p>'}
+              `
+                  : '<p class="of-setting-sub" style="margin:0 0 10px;">保存后自动记录历史版本。</p>'
+              }
               <div style="padding-top:10px; border-top:1px solid rgba(var(--md-sys-rgb-on-surface),0.08);">
                 <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" style="width:100%;" data-prop-action="preserve-layout" ${disabled}>原布局导出 (Raw ext4)</button>
                 <p class="of-setting-sub" style="margin:6px 0 0; font-size:11.5px;">仅写回原数据块，不改其余扇区。</p>
@@ -416,27 +496,38 @@ export class PropEditor {
             </div>
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
     `;
     this.bind(tableData?.visible ?? []);
     this.showLinks();
     const audit = this.container.querySelector<HTMLElement>('[data-prop-audit]');
     if (audit && data) {
-      this.viewer.setEntries(data.history.map(entry => ({
-        id: entry.id, timestamp: entry.time, level: 'INFO', tag: 'prop', source: 'audit',
-        message: entry.action === 'restore'
-          ? `修订 ${entry.id} · 恢复${entry.restoreId ? `修订 ${entry.restoreId}` : '首次修改前'}`
-          : `修订 ${entry.id} · ${entry.edit?.key ?? '修改属性'}${entry.edit?.line ? `（第 ${entry.edit.line} 行）` : ''}`,
-        detail: entry.changes.map(change => `${change.key}  ${valueLabel(change.before)} → ${valueLabel(change.after)}`).join('\n'),
-      })));
+      this.viewer.setEntries(
+        data.history.map((entry) => ({
+          id: entry.id,
+          timestamp: entry.time,
+          level: 'INFO',
+          tag: 'prop',
+          source: 'audit',
+          message:
+            entry.action === 'restore'
+              ? `修订 ${entry.id} · 恢复${entry.restoreId ? `修订 ${entry.restoreId}` : '首次修改前'}`
+              : `修订 ${entry.id} · ${entry.edit?.key ?? '修改属性'}${entry.edit?.line ? `（第 ${entry.edit.line} 行）` : ''}`,
+          detail: entry.changes
+            .map((change) => `${change.key}  ${valueLabel(change.before)} → ${valueLabel(change.after)}`)
+            .join('\n'),
+        })),
+      );
       this.viewer.mount(audit);
     }
   }
 
   private bindRowButtons(scope: ParentNode, visible: PropRow[]): void {
-    scope.querySelectorAll<HTMLButtonElement>('[data-prop-line]').forEach(button => {
+    scope.querySelectorAll<HTMLButtonElement>('[data-prop-line]').forEach((button) => {
       button.addEventListener('click', () => {
-        const row = visible.find(item => item.line === Number(button.dataset.propLine));
+        const row = visible.find((item) => item.line === Number(button.dataset.propLine));
         if (!row) return;
         this.selectRow(row);
       });
@@ -448,7 +539,7 @@ export class PropEditor {
     const on = (name: string, fn: () => void) =>
       root.querySelector(`[data-prop-action="${name}"]`)?.addEventListener('click', fn);
 
-    root.querySelector<HTMLSelectElement>('[data-prop-wt-select]')?.addEventListener('change', ev => {
+    root.querySelector<HTMLSelectElement>('[data-prop-wt-select]')?.addEventListener('change', (ev) => {
       const next = (ev.currentTarget as HTMLSelectElement).value;
       if (!next || next === this.workTree) return;
       this.workTree = next;
@@ -461,14 +552,18 @@ export class PropEditor {
       void this.discoverPropFiles(true);
     });
 
-    root.querySelectorAll<HTMLButtonElement>('[data-prop-quick]').forEach(btn => {
-      btn.addEventListener('click', () => void this.perform(async () => {
-        const rel = btn.dataset.propQuick!;
-        this.load(this.unwrap(await Backend.readProp(this.workTree, rel)), true);
-      }));
+    root.querySelectorAll<HTMLButtonElement>('[data-prop-quick]').forEach((btn) => {
+      btn.addEventListener(
+        'click',
+        () =>
+          void this.perform(async () => {
+            const rel = btn.dataset.propQuick!;
+            this.load(this.unwrap(await Backend.readProp(this.workTree, rel)), true);
+          }),
+      );
     });
 
-    root.querySelector<HTMLSelectElement>('[data-prop-quick-select]')?.addEventListener('change', ev => {
+    root.querySelector<HTMLSelectElement>('[data-prop-quick-select]')?.addEventListener('change', (ev) => {
       const rel = (ev.currentTarget as HTMLSelectElement).value;
       if (!rel) return;
       void this.perform(async () => {
@@ -476,62 +571,105 @@ export class PropEditor {
       });
     });
 
-    on('project', () => void this.perform(async () => {
-      if (await this.chooseDirectory()) {
-        await this.discoverPropFiles(true, true);
-      }
-    }));
-    on('open', () => void this.perform(async () => {
-      if (!this.workTree) {
-        if (this.latestWorkTree) this.workTree = this.latestWorkTree;
-        else if (!(await this.chooseDirectory())) return;
-      }
-      const file = this.unwrap(await Backend.pickPropFile(this.workTree), '');
-      if (file) this.load(this.unwrap(await Backend.readProp(this.workTree, file)), true);
-    }));
-    on('reload', () => void this.perform(async () => {
-      if (this.snapshot) this.load(this.unwrap(await Backend.readProp(this.workTree, this.snapshot.path)));
-    }));
-    on('preserve-layout', () => void this.perform(async () => {
-      const data = this.snapshot;
-      if (!data) return;
-      const source = this.unwrap(await Backend.pickImageToolFile(false), '');
-      if (!source) return;
-      this.unwrap(await Backend.exportExt4Layout(this.workTree, data.path, data.sha256, source));
-      this.notice = '已提交保留布局导出。完成后可在「分区与镜像 → 回打包」区查看成品。';
-    }));
+    on(
+      'project',
+      () =>
+        void this.perform(async () => {
+          if (await this.chooseDirectory()) {
+            await this.discoverPropFiles(true, true);
+          }
+        }),
+    );
+    on(
+      'open',
+      () =>
+        void this.perform(async () => {
+          if (!this.workTree) {
+            if (this.latestWorkTree) this.workTree = this.latestWorkTree;
+            else if (!(await this.chooseDirectory())) return;
+          }
+          const file = this.unwrap(await Backend.pickPropFile(this.workTree), '');
+          if (file) this.load(this.unwrap(await Backend.readProp(this.workTree, file)), true);
+        }),
+    );
+    on(
+      'reload',
+      () =>
+        void this.perform(async () => {
+          if (this.snapshot) this.load(this.unwrap(await Backend.readProp(this.workTree, this.snapshot.path)));
+        }),
+    );
+    on(
+      'preserve-layout',
+      () =>
+        void this.perform(async () => {
+          const data = this.snapshot;
+          if (!data) return;
+          const source = this.unwrap(await Backend.pickImageToolFile(false), '');
+          if (!source) return;
+          this.unwrap(await Backend.exportExt4Layout(this.workTree, data.path, data.sha256, source));
+          this.notice = '已提交保留布局导出。完成后可在「分区与镜像 → 回打包」区查看成品。';
+        }),
+    );
     on('send-recipe', () => {
       if (!this.snapshot || !this.draft.key.trim() || !this.onAddRecipeProp) return;
-      this.onAddRecipeProp({
-        file: this.relativePropPath(this.snapshot.path),
-        key: this.draft.key.trim(),
-        value: this.draft.value,
-        delete: false,
-      }, this.workTree);
+      this.onAddRecipeProp(
+        {
+          file: this.relativePropPath(this.snapshot.path),
+          key: this.draft.key.trim(),
+          value: this.draft.value,
+          delete: false,
+        },
+        this.workTree,
+      );
       this.notice = `已将 ${this.draft.key.trim()} 添加到「修改配方」草稿中（可切至顶部「修改配方」查看）。`;
       this.render();
     });
-    on('new', () => { this.saved = null; this.linkPage = 0; this.draft = blank(); this.render(); });
+    on('new', () => {
+      this.saved = null;
+      this.linkPage = 0;
+      this.draft = blank();
+      this.render();
+    });
     on('delete', () => void this.save(true));
-    on('prev', () => { this.page = Math.max(0, this.page - 1); this.render(); });
-    on('next', () => { this.page++; this.render(); });
-    on('audit', () => { this.auditOpen = !this.auditOpen; this.render(); });
-    on('restore', () => void this.perform(async () => {
-      if (!this.snapshot) return;
-      const data = this.unwrap(await Backend.restoreProp(this.workTree, this.snapshot.path, this.snapshot.sha256, this.revision));
-      this.load(data);
-      this.notice = '已恢复所选版本。';
-    }));
-    on('export', () => void this.perform(async () => {
-      if (!this.snapshot) return;
-      const dest = this.unwrap(await Backend.exportPropHistory(this.workTree, this.snapshot.path), '');
-      if (dest) this.notice = `修改记录已导出到 ${dest}`;
-    }));
-    root.querySelector<HTMLSelectElement>('[data-prop-revision]')?.addEventListener('change', event => {
+    on('prev', () => {
+      this.page = Math.max(0, this.page - 1);
+      this.render();
+    });
+    on('next', () => {
+      this.page++;
+      this.render();
+    });
+    on('audit', () => {
+      this.auditOpen = !this.auditOpen;
+      this.render();
+    });
+    on(
+      'restore',
+      () =>
+        void this.perform(async () => {
+          if (!this.snapshot) return;
+          const data = this.unwrap(
+            await Backend.restoreProp(this.workTree, this.snapshot.path, this.snapshot.sha256, this.revision),
+          );
+          this.load(data);
+          this.notice = '已恢复所选版本。';
+        }),
+    );
+    on(
+      'export',
+      () =>
+        void this.perform(async () => {
+          if (!this.snapshot) return;
+          const dest = this.unwrap(await Backend.exportPropHistory(this.workTree, this.snapshot.path), '');
+          if (dest) this.notice = `修改记录已导出到 ${dest}`;
+        }),
+    );
+    root.querySelector<HTMLSelectElement>('[data-prop-revision]')?.addEventListener('change', (event) => {
       this.revision = Number((event.currentTarget as HTMLSelectElement).value);
     });
 
-    root.querySelector<HTMLInputElement>('[data-prop-preset-label]')?.addEventListener('input', ev => {
+    root.querySelector<HTMLInputElement>('[data-prop-preset-label]')?.addEventListener('input', (ev) => {
       this.presetLabelDraft = (ev.currentTarget as HTMLInputElement).value;
     });
 
@@ -551,7 +689,7 @@ export class PropEditor {
         value,
         custom: true,
       };
-      this.customPresets = [item, ...this.customPresets.filter(p => !(p.key === key && p.label === label))];
+      this.customPresets = [item, ...this.customPresets.filter((p) => !(p.key === key && p.label === label))];
       saveCustomPropPresets(this.customPresets);
       this.presetLabelDraft = '';
       this.error = '';
@@ -559,22 +697,22 @@ export class PropEditor {
       this.render();
     });
 
-    root.querySelectorAll<HTMLButtonElement>('[data-prop-preset-del]').forEach(btn => {
-      btn.addEventListener('click', ev => {
+    root.querySelectorAll<HTMLButtonElement>('[data-prop-preset-del]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const id = btn.dataset.propPresetDel!;
-        this.customPresets = this.customPresets.filter(p => p.id !== id);
+        this.customPresets = this.customPresets.filter((p) => p.id !== id);
         saveCustomPropPresets(this.customPresets);
         this.notice = '已删除自定义预设。';
         this.render();
       });
     });
 
-    root.querySelectorAll<HTMLButtonElement>('[data-prop-preset]').forEach(btn => {
+    root.querySelectorAll<HTMLButtonElement>('[data-prop-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const tpl = [...this.customPresets, ...PROP_PRESET_TEMPLATES].find(p => p.id === btn.dataset.propPreset);
+        const tpl = [...this.customPresets, ...PROP_PRESET_TEMPLATES].find((p) => p.id === btn.dataset.propPreset);
         if (!tpl || !this.snapshot) return;
-        const existing = this.snapshot.properties.find(r => r.key === tpl.key);
+        const existing = this.snapshot.properties.find((r) => r.key === tpl.key);
         this.saved = null;
         this.linkPage = 0;
         this.draft = {
@@ -596,7 +734,9 @@ export class PropEditor {
     // Zero-flicker instant live filtering on input
     const search = root.querySelector<HTMLFormElement>('[data-prop-form="search"]');
     const searchInput = search?.querySelector<HTMLInputElement>('[name="query"]');
-    search?.addEventListener('submit', event => { event.preventDefault(); });
+    search?.addEventListener('submit', (event) => {
+      event.preventDefault();
+    });
     searchInput?.addEventListener('input', () => {
       if (!this.snapshot) return;
       this.query = searchInput.value;
@@ -630,11 +770,17 @@ export class PropEditor {
       if (sendBtn) sendBtn.disabled = !this.draft.key.trim();
       this.showLinks();
     });
-    edit?.addEventListener('submit', event => { event.preventDefault(); void this.save(false); });
+    edit?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.save(false);
+    });
   }
 
   private async chooseDirectory(): Promise<boolean> {
-    const dir = this.unwrap(await Backend.pickDirectoryDialog('选择工程 work 下的解包分区目录', this.workTree || this.latestWorkTree), '');
+    const dir = this.unwrap(
+      await Backend.pickDirectoryDialog('选择工程 work 下的解包分区目录', this.workTree || this.latestWorkTree),
+      '',
+    );
     if (!dir) return false;
     this.workTree = dir;
     this.snapshot = null;
@@ -654,7 +800,7 @@ export class PropEditor {
       const data = this.unwrap(await Backend.editProp(this.workTree, before.path, before.sha256, edit));
       this.load(data);
       if (data.sha256 !== before.sha256) {
-        this.saved = { ...edit, line: edit.line || data.properties.find(row => row.key === edit.key)?.line || 0 };
+        this.saved = { ...edit, line: edit.line || data.properties.find((row) => row.key === edit.key)?.line || 0 };
       }
       this.notice = data.sha256 === before.sha256 ? '属性值与当前内容一致。' : '已保存修改。';
     });

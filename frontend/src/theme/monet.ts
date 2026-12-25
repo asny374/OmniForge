@@ -3,11 +3,7 @@
 //   - Seed color -> HCT tonal palettes -> full MD3 light & dark color roles
 //   - Instant live switching without restart, zero hardcoded low-contrast colors
 
-import {
-  argbFromHex,
-  hexFromArgb,
-  themeFromSourceColor,
-} from '@material/material-color-utilities';
+import { argbFromHex, hexFromArgb, themeFromSourceColor } from '@material/material-color-utilities';
 import type { AppearanceConfig, SystemThemeInfo } from '../types/models';
 
 export const DEFAULT_FALLBACK_SEED = '#3B68FF';
@@ -79,11 +75,7 @@ export function computeMonetTheme(
   sysTheme: SystemThemeInfo,
   mediaPrefersDark: boolean,
 ): ResolvedMonetTheme {
-  const { seedHex, seedOriginLabel, isDark } = resolveActiveSeedAndDark(
-    appearance,
-    sysTheme,
-    mediaPrefersDark,
-  );
+  const { seedHex, seedOriginLabel, isDark } = resolveActiveSeedAndDark(appearance, sysTheme, mediaPrefersDark);
 
   const sourceArgb = argbFromHex(seedHex);
   const m3 = themeFromSourceColor(sourceArgb);
@@ -94,8 +86,7 @@ export function computeMonetTheme(
   const nv = m3.palettes.neutralVariant;
   const e = m3.palettes.error;
 
-  const tone = (pal: { tone(t: number): number }, val: number): string =>
-    hexFromArgb(pal.tone(val)).toUpperCase();
+  const tone = (pal: { tone(t: number): number }, val: number): string => hexFromArgb(pal.tone(val)).toUpperCase();
 
   const tokens: Record<string, string> = isDark
     ? {

@@ -28,11 +28,7 @@ export interface LogViewerOptions {
 }
 
 export function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function highlightMatches(text: string, keyword: string, useRegex: boolean): string {
@@ -41,9 +37,7 @@ function highlightMatches(text: string, keyword: string, useRegex: boolean): str
   if (!kw) return escaped;
 
   try {
-    const pattern = useRegex
-      ? new RegExp(kw, 'gi')
-      : new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    const pattern = useRegex ? new RegExp(kw, 'gi') : new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
     // Match against raw text segments and escape safely
     let result = '';
     let lastIndex = 0;
@@ -454,12 +448,15 @@ export class ReusableLogViewer {
             2,
           );
           if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-            void navigator.clipboard.writeText(payload).then(() => {
-              copyBtn.textContent = '已复制';
-              setTimeout(() => {
-                if (copyBtn.isConnected) copyBtn.textContent = '复制诊断';
-              }, 1400);
-            }).catch(() => {});
+            void navigator.clipboard
+              .writeText(payload)
+              .then(() => {
+                copyBtn.textContent = '已复制';
+                setTimeout(() => {
+                  if (copyBtn.isConnected) copyBtn.textContent = '复制诊断';
+                }, 1400);
+              })
+              .catch(() => {});
           }
         }
         return;
@@ -506,8 +503,7 @@ export class ReusableLogViewer {
     if (this.pauseBtnEl) {
       if (this.paused) {
         const queuedCount = this.pendingPaused.length;
-        this.pauseBtnEl.textContent =
-          queuedCount > 0 ? `继续滚动 (暂存 +${queuedCount})` : '继续滚动 (已暂停)';
+        this.pauseBtnEl.textContent = queuedCount > 0 ? `继续滚动 (暂存 +${queuedCount})` : '继续滚动 (已暂停)';
       } else {
         this.pauseBtnEl.textContent = '暂停滚动';
       }
@@ -600,9 +596,10 @@ export class ReusableLogViewer {
         const goroutineBadge = e.goroutineId
           ? `<span class="of-log-meta md3-mono" title="Go 协程 ID">g#${e.goroutineId}</span>`
           : '';
-        const durationBadge = e.durationMs && e.durationMs > 0
-          ? `<span class="of-log-meta md3-mono ${e.durationMs >= 500 ? 'of-log-slow' : ''}" title="操作耗时">${e.durationMs}ms</span>`
-          : '';
+        const durationBadge =
+          e.durationMs && e.durationMs > 0
+            ? `<span class="of-log-meta md3-mono ${e.durationMs >= 500 ? 'of-log-slow' : ''}" title="操作耗时">${e.durationMs}ms</span>`
+            : '';
         const callerBadge = e.caller
           ? `<span class="of-log-caller md3-mono" title="源码位置">${highlightMatches(e.caller, this.keyword, this.useRegex)}</span>`
           : '';

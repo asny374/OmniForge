@@ -27,7 +27,10 @@ const esc = (raw) =>
 async function testLogViewerOverrides() {
   const { ReusableLogViewer } = loadTs('src/components/LogViewer.ts');
   const origRaf = global.requestAnimationFrame;
-  global.requestAnimationFrame = (cb) => { cb(); return 1; };
+  global.requestAnimationFrame = (cb) => {
+    cb();
+    return 1;
+  };
   try {
     const viewer = new ReusableLogViewer({ sourceLabel: 'test', defaultExpandDetails: true });
     const listeners = {};
@@ -35,11 +38,15 @@ async function testLogViewerOverrides() {
       innerHTML: '',
       scrollTop: 0,
       scrollHeight: 0,
-      addEventListener: (ev, fn) => { listeners['list:' + ev] = fn; },
+      addEventListener: (ev, fn) => {
+        listeners['list:' + ev] = fn;
+      },
     };
     const expandBtn = {
       classList: { toggle() {} },
-      addEventListener: (ev, fn) => { listeners['expand:' + ev] = fn; },
+      addEventListener: (ev, fn) => {
+        listeners['expand:' + ev] = fn;
+      },
     };
     const container = {
       innerHTML: '',
@@ -51,15 +58,33 @@ async function testLogViewerOverrides() {
       querySelectorAll: () => [],
     };
     viewer.setEntries([
-      { id: 1, timestamp: '2026-01-01T00:00:00Z', level: 'INFO', tag: 'app', message: 'm1', detail: 'detail-one', source: 'app' },
-      { id: 2, timestamp: '2026-01-01T00:00:01Z', level: 'ERROR', tag: 'app', message: 'm2', detail: 'detail-two', source: 'app' },
+      {
+        id: 1,
+        timestamp: '2026-01-01T00:00:00Z',
+        level: 'INFO',
+        tag: 'app',
+        message: 'm1',
+        detail: 'detail-one',
+        source: 'app',
+      },
+      {
+        id: 2,
+        timestamp: '2026-01-01T00:00:01Z',
+        level: 'ERROR',
+        tag: 'app',
+        message: 'm2',
+        detail: 'detail-two',
+        source: 'app',
+      },
     ]);
     viewer.mount(container);
     assert.ok(listEl.innerHTML.includes('detail-one'));
     assert.ok(listEl.innerHTML.includes('detail-two'));
 
     // Collapse row 1 while expandAllDetails === true
-    listeners['list:click']({ target: { closest: (sel) => (sel === '[data-detail-id]' ? { dataset: { detailId: '1' } } : null) } });
+    listeners['list:click']({
+      target: { closest: (sel) => (sel === '[data-detail-id]' ? { dataset: { detailId: '1' } } : null) },
+    });
     assert.ok(!listEl.innerHTML.includes('detail-one'), 'row 1 should collapse even when expandAllDetails is true');
     assert.ok(listEl.innerHTML.includes('detail-two'), 'row 2 should remain expanded');
 
@@ -124,8 +149,17 @@ async function testPropEditorFixes() {
   const editor2 = new PropEditor();
   const prevBtn = { disabled: false, addEventListener() {} };
   const nextBtn = { disabled: false, addEventListener() {} };
-  const searchInput = { value: '', addEventListener(ev, fn) { if (ev === 'input') this.onInput = fn; } };
-  const projectBtn = { addEventListener(ev, fn) { if (ev === 'click') this.onClick = fn; } };
+  const searchInput = {
+    value: '',
+    addEventListener(ev, fn) {
+      if (ev === 'input') this.onInput = fn;
+    },
+  };
+  const projectBtn = {
+    addEventListener(ev, fn) {
+      if (ev === 'click') this.onClick = fn;
+    },
+  };
   const searchForm = {
     querySelector: (sel) => (sel === '[name="query"]' ? searchInput : null),
     addEventListener: () => {},
@@ -161,7 +195,9 @@ async function testPropEditorFixes() {
 
   // Uncaught IPC rejection in discoverPropFiles is caught cleanly
   const failingApi = {
-    listPropFiles: async () => { throw new Error('IPC disconnected'); },
+    listPropFiles: async () => {
+      throw new Error('IPC disconnected');
+    },
   };
   const { PropEditor: FailingEditor } = loadTs('src/components/PropEditor.ts', {
     './propLinks': links,
@@ -178,12 +214,30 @@ async function testPropEditorFixes() {
 async function testProjectsEditFixes() {
   const calls = [];
   const api = {
-    exportDebloatChecklist: async (...a) => { calls.push(['export', ...a]); return { ok: true, data: { totalApps: 1, yamlPath: '/x' } }; },
-    buildDebloatModule: async (...a) => { calls.push(['module', ...a]); return { ok: true, data: 't1' }; },
-    applyDebloatRemove: async (...a) => { calls.push(['remove', ...a]); return { ok: true, data: 't2' }; },
-    captureProjectRecipe: async (...a) => { calls.push(['capture', ...a]); return { ok: true, data: { id: 'r1', document: { meta: { name: 'r1' } } } }; },
-    checkRecipeCompatibility: async (...a) => { calls.push(['compat', ...a]); return { ok: true, data: { compatible: true, issues: [] } }; },
-    replayRecipe: async (...a) => { calls.push(['replay', ...a]); return { ok: true, data: 't3' }; },
+    exportDebloatChecklist: async (...a) => {
+      calls.push(['export', ...a]);
+      return { ok: true, data: { totalApps: 1, yamlPath: '/x' } };
+    },
+    buildDebloatModule: async (...a) => {
+      calls.push(['module', ...a]);
+      return { ok: true, data: 't1' };
+    },
+    applyDebloatRemove: async (...a) => {
+      calls.push(['remove', ...a]);
+      return { ok: true, data: 't2' };
+    },
+    captureProjectRecipe: async (...a) => {
+      calls.push(['capture', ...a]);
+      return { ok: true, data: { id: 'r1', document: { meta: { name: 'r1' } } } };
+    },
+    checkRecipeCompatibility: async (...a) => {
+      calls.push(['compat', ...a]);
+      return { ok: true, data: { compatible: true, issues: [] } };
+    },
+    replayRecipe: async (...a) => {
+      calls.push(['replay', ...a]);
+      return { ok: true, data: 't3' };
+    },
   };
   const mod = loadTs('src/zones/projectsEdit.ts', {
     '../bridge/backend': { Backend: api },
@@ -201,8 +255,26 @@ async function testProjectsEditFixes() {
       totalApps: 2,
       totalBytes: 200,
       apps: [
-        { relPath: 'app/Low', dirName: 'Low', category: 'app', sizeBytes: 100, fileCount: 1, riskLevel: 'low', riskReason: 'ok', systemMountPath: '/p/app/Low' },
-        { relPath: 'app/Unk', dirName: 'Unk', category: 'app', sizeBytes: 100, fileCount: 1, riskLevel: 'unknown', riskReason: 'check', systemMountPath: '/p/app/Unk' },
+        {
+          relPath: 'app/Low',
+          dirName: 'Low',
+          category: 'app',
+          sizeBytes: 100,
+          fileCount: 1,
+          riskLevel: 'low',
+          riskReason: 'ok',
+          systemMountPath: '/p/app/Low',
+        },
+        {
+          relPath: 'app/Unk',
+          dirName: 'Unk',
+          category: 'app',
+          sizeBytes: 100,
+          fileCount: 1,
+          riskLevel: 'unknown',
+          riskReason: 'check',
+          systemMountPath: '/p/app/Unk',
+        },
       ],
     },
   };
@@ -229,7 +301,9 @@ async function testProjectsEditFixes() {
     semanticWorkTree: '/wt/A',
     semanticScan: {
       bootAnimations: [],
-      images: [{ relativePath: 'res/a.png', thumbnailUrl: 'data:image/png;base64," onerror="alert(1)', width: 10, height: 10 }],
+      images: [
+        { relativePath: 'res/a.png', thumbnailUrl: 'data:image/png;base64," onerror="alert(1)', width: 10, height: 10 },
+      ],
       totalImages: 1,
       fonts: [],
       odexArtifacts: [],
@@ -259,7 +333,9 @@ async function testProjectsEditFixes() {
   const evs = {};
   const root = {
     querySelector: (sel) => ({
-      addEventListener: (ev, fn) => { evs[sel + ':' + ev] = fn; },
+      addEventListener: (ev, fn) => {
+        evs[sel + ':' + ev] = fn;
+      },
     }),
     querySelectorAll: () => [],
   };
@@ -298,10 +374,26 @@ async function testPartitionsStudioManualPick() {
     pickDirectoryDialog: async () => ({ ok: true, data: '/wt/manual_erofs' }),
     precheckPartition: async (dir) => ({
       ok: true,
-      data: { workTreeDir: dir, partition: 'vendor', filesystem: 'erofs', blockingCount: 0, warningCount: 0, uncomparableCount: 0, fixableBlocking: 0, fixableWarnings: 0, rules: [] },
+      data: {
+        workTreeDir: dir,
+        partition: 'vendor',
+        filesystem: 'erofs',
+        blockingCount: 0,
+        warningCount: 0,
+        uncomparableCount: 0,
+        fixableBlocking: 0,
+        fixableWarnings: 0,
+        rules: [],
+      },
     }),
-    repackErofsWithOptions: async (req) => { calls.push(['erofs', req]); return { ok: true, data: 't1' }; },
-    repackExt4WithOptions: async (req) => { calls.push(['ext4', req]); return { ok: true, data: 't2' }; },
+    repackErofsWithOptions: async (req) => {
+      calls.push(['erofs', req]);
+      return { ok: true, data: 't1' };
+    },
+    repackExt4WithOptions: async (req) => {
+      calls.push(['ext4', req]);
+      return { ok: true, data: 't2' };
+    },
   };
   const mod = loadTs('src/zones/partitionsStudio.ts', {
     '../bridge/backend': { Backend: api },
@@ -314,8 +406,21 @@ async function testPartitionsStudioManualPick() {
     studioWorkTreeManual: false,
     studioManualFilesystem: '',
     studioManualPartition: '',
-    partitionWorkTrees: [{ workTree: '/wt/registered_ext4', partition: 'system', filesystem: 'ext4', projectName: 'sys', wasSparse: false }],
-    partitionPrecheck: { workTreeDir: '/wt/registered_ext4', partition: 'system', filesystem: 'ext4', blockingCount: 1 },
+    partitionWorkTrees: [
+      {
+        workTree: '/wt/registered_ext4',
+        partition: 'system',
+        filesystem: 'ext4',
+        projectName: 'sys',
+        wasSparse: false,
+      },
+    ],
+    partitionPrecheck: {
+      workTreeDir: '/wt/registered_ext4',
+      partition: 'system',
+      filesystem: 'ext4',
+      blockingCount: 1,
+    },
     ext4ForceExport: true,
     repackSparseMode: 'keep',
     ext4SizeMode: 'keep',
@@ -331,17 +436,25 @@ async function testPartitionsStudioManualPick() {
     debloatLastChecklist: { mode: 'remove' },
     state: { settings: { paths: { projectsDir: '/p' } }, tasks: [] },
     errors: [],
-    showError(e) { this.errors.push(e); },
+    showError(e) {
+      this.errors.push(e);
+    },
     render() {},
   };
 
   const evs = {};
   const jumpBtn = {
     dataset: { studioJumpEdit: 'debloat', wt: '/wt/other' },
-    addEventListener: (ev, fn) => { evs['jump:' + ev] = fn; },
+    addEventListener: (ev, fn) => {
+      evs['jump:' + ev] = fn;
+    },
   };
   const root = {
-    querySelector: (sel) => ({ addEventListener: (ev, fn) => { evs[sel + ':' + ev] = fn; } }),
+    querySelector: (sel) => ({
+      addEventListener: (ev, fn) => {
+        evs[sel + ':' + ev] = fn;
+      },
+    }),
     querySelectorAll: (sel) => (sel === '[data-studio-jump-edit]' ? [jumpBtn] : []),
   };
   mod.bindPartitionsStudioEvents(app, root);
@@ -390,15 +503,29 @@ async function testSchemesFixes() {
     },
     validateSchemeYAML: async (yaml) => {
       if (yaml.includes('BAD')) return { ok: false, error: { code: 'OF-1', userMessage: 'bad yaml' } };
-      return { ok: true, data: { schemaVersion: 1, meta: { name: 'Parsed', author: 'u' }, appliesTo: { packageFeatures: [], models: [], versionRange: '' }, pipeline: [] } };
+      return {
+        ok: true,
+        data: {
+          schemaVersion: 1,
+          meta: { name: 'Parsed', author: 'u' },
+          appliesTo: { packageFeatures: [], models: [], versionRange: '' },
+          pipeline: [],
+        },
+      };
     },
     saveUserSchemeDocument: async (id, doc) => {
       calls.push(['saveDoc', doc]);
       return { ok: true, data: { id: 'saved-1', document: doc } };
     },
     getBootstrapState: async () => ({ ok: true, data: { tasks: [], settings: { paths: { projectsDir: '/p' } } } }),
-    dryRunScheme: async (yaml) => { calls.push(['dryRun', yaml]); return { ok: true, data: { valid: true, traces: [] } }; },
-    runSchemePipeline: async (req) => { calls.push(['run', req]); return { ok: true, data: 'task-1' }; },
+    dryRunScheme: async (yaml) => {
+      calls.push(['dryRun', yaml]);
+      return { ok: true, data: { valid: true, traces: [] } };
+    },
+    runSchemePipeline: async (req) => {
+      calls.push(['run', req]);
+      return { ok: true, data: 'task-1' };
+    },
   };
   const mod = loadTs('src/zones/schemes.ts', {
     '../bridge/backend': { Backend: api },
@@ -431,7 +558,9 @@ async function testSchemesFixes() {
     schemes: [],
     state: { settings: { paths: { projectsDir: '/p' } } },
     notices: [],
-    showNotice(m) { this.notices.push(m); },
+    showNotice(m) {
+      this.notices.push(m);
+    },
     showError() {},
     async reloadSchemes() {
       // Simulate selectSchemeForEditor clearing schemeValidationNotice
@@ -442,14 +571,28 @@ async function testSchemesFixes() {
 
   const evs = {};
   const modeBtns = [
-    { dataset: { schemeEditorMode: 'form' }, addEventListener: (ev, fn) => { evs['mode:form:' + ev] = fn; } },
-    { dataset: { schemeEditorMode: 'yaml' }, addEventListener: (ev, fn) => { evs['mode:yaml:' + ev] = fn; } },
+    {
+      dataset: { schemeEditorMode: 'form' },
+      addEventListener: (ev, fn) => {
+        evs['mode:form:' + ev] = fn;
+      },
+    },
+    {
+      dataset: { schemeEditorMode: 'yaml' },
+      addEventListener: (ev, fn) => {
+        evs['mode:yaml:' + ev] = fn;
+      },
+    },
   ];
   const root = {
     querySelector: (sel) => {
       if (sel === '[data-sf="name"]') return { value: 'EditedName' };
       if (sel.startsWith('[data-sf=')) return { value: '' };
-      return { addEventListener: (ev, fn) => { evs[sel + ':' + ev] = fn; } };
+      return {
+        addEventListener: (ev, fn) => {
+          evs[sel + ':' + ev] = fn;
+        },
+      };
     },
     querySelectorAll: (sel) => {
       if (sel === '[data-scheme-editor-mode]') return modeBtns;
@@ -517,7 +660,14 @@ async function testDeviceLogDictSerialization() {
   };
   let tbodyClick;
   const root = {
-    querySelector: (sel) => (sel === '[data-role="dev-dict-tbody"]' ? { addEventListener: (ev, fn) => { if (ev === 'click') tbodyClick = fn; } } : null),
+    querySelector: (sel) =>
+      sel === '[data-role="dev-dict-tbody"]'
+        ? {
+            addEventListener: (ev, fn) => {
+              if (ev === 'click') tbodyClick = fn;
+            },
+          }
+        : null,
     querySelectorAll: () => [],
   };
   mod.bindDeviceLogEvents(app, root);
@@ -539,7 +689,9 @@ async function testAuditRound2Fixes() {
   // 1. PropEditor.resetCustomPresets clears in-memory customPresets and localStorage
   const links = loadTs('src/components/propLinks.ts');
   const log = loadTs('src/components/LogViewer.ts');
-  const storageMap = new Map([['of_custom_prop_presets', JSON.stringify([{ id: 'c1', label: 'Demo', key: 'ro.demo', value: '1', custom: true }])]]);
+  const storageMap = new Map([
+    ['of_custom_prop_presets', JSON.stringify([{ id: 'c1', label: 'Demo', key: 'ro.demo', value: '1', custom: true }])],
+  ]);
   global.localStorage = {
     getItem: (k) => storageMap.get(k) ?? null,
     setItem: (k, v) => storageMap.set(k, String(v)),
@@ -573,13 +725,19 @@ async function testAuditRound2Fixes() {
     sysModReplaceText: '',
     state: { tasks: [] },
     getActiveEditWorkTree: () => '/wt/A',
-    showNotice(m) { noticed = m; },
+    showNotice(m) {
+      noticed = m;
+    },
     showError() {},
     render() {},
   };
   const evs = {};
   const root = {
-    querySelector: (sel) => ({ addEventListener: (ev, fn) => { evs[sel + ':' + ev] = fn; } }),
+    querySelector: (sel) => ({
+      addEventListener: (ev, fn) => {
+        evs[sel + ':' + ev] = fn;
+      },
+    }),
     querySelectorAll: () => [],
   };
   mod.bindProjectsEditEvents(app, root);
@@ -593,7 +751,10 @@ async function testPillar3And4Regressions() {
   // 1. LogViewer code-level diagnostics (caller, goroutineId, taskId, durationMs, focusErrorFilter, exportDiagnosticBundle)
   const { ReusableLogViewer } = loadTs('src/components/LogViewer.ts');
   const origRaf = global.requestAnimationFrame;
-  global.requestAnimationFrame = (cb) => { cb(); return 1; };
+  global.requestAnimationFrame = (cb) => {
+    cb();
+    return 1;
+  };
   try {
     let exportedBundleFilter = null;
     let changedLevel = null;
@@ -602,15 +763,48 @@ async function testPillar3And4Regressions() {
       innerHTML: '',
       scrollTop: 0,
       scrollHeight: 0,
-      addEventListener: (ev, fn) => { listeners['list:' + ev] = fn; },
+      addEventListener: (ev, fn) => {
+        listeners['list:' + ev] = fn;
+      },
     };
-    const bundleBtn = { addEventListener: (ev, fn) => { listeners['bundle:' + ev] = fn; } };
-    const slowBtn = { classList: { toggle() {} }, addEventListener: (ev, fn) => { listeners['slow:' + ev] = fn; } };
-    const kwInput = { value: '', addEventListener: (ev, fn) => { listeners['kw:' + ev] = fn; } };
-    const taskInput = { value: '', addEventListener: (ev, fn) => { listeners['task:' + ev] = fn; } };
+    const bundleBtn = {
+      addEventListener: (ev, fn) => {
+        listeners['bundle:' + ev] = fn;
+      },
+    };
+    const slowBtn = {
+      classList: { toggle() {} },
+      addEventListener: (ev, fn) => {
+        listeners['slow:' + ev] = fn;
+      },
+    };
+    const kwInput = {
+      value: '',
+      addEventListener: (ev, fn) => {
+        listeners['kw:' + ev] = fn;
+      },
+    };
+    const taskInput = {
+      value: '',
+      addEventListener: (ev, fn) => {
+        listeners['task:' + ev] = fn;
+      },
+    };
     const captureBtns = [
-      { dataset: { captureLvl: 'DEBUG' }, classList: { toggle() {} }, addEventListener: (ev, fn) => { listeners['cap:DEBUG:' + ev] = fn; } },
-      { dataset: { captureLvl: 'INFO' }, classList: { toggle() {} }, addEventListener: (ev, fn) => { listeners['cap:INFO:' + ev] = fn; } },
+      {
+        dataset: { captureLvl: 'DEBUG' },
+        classList: { toggle() {} },
+        addEventListener: (ev, fn) => {
+          listeners['cap:DEBUG:' + ev] = fn;
+        },
+      },
+      {
+        dataset: { captureLvl: 'INFO' },
+        classList: { toggle() {} },
+        addEventListener: (ev, fn) => {
+          listeners['cap:INFO:' + ev] = fn;
+        },
+      },
     ];
     const container = {
       innerHTML: '',
@@ -627,8 +821,12 @@ async function testPillar3And4Regressions() {
     const viewer = new ReusableLogViewer({
       sourceLabel: 'diag',
       currentLogLevel: 'INFO',
-      onExportBundle: async (f) => { exportedBundleFilter = f; },
-      onChangeLogLevel: async (lvl) => { changedLevel = lvl; },
+      onExportBundle: async (f) => {
+        exportedBundleFilter = f;
+      },
+      onChangeLogLevel: async (lvl) => {
+        changedLevel = lvl;
+      },
     });
     viewer.setEntries([
       {
@@ -659,7 +857,10 @@ async function testPillar3And4Regressions() {
       },
     ]);
     viewer.mount(container);
-    assert.ok(container.innerHTML.includes('导出诊断包 (.zip)'), 'LogViewer must render export diagnostic bundle button');
+    assert.ok(
+      container.innerHTML.includes('导出诊断包 (.zip)'),
+      'LogViewer must render export diagnostic bundle button',
+    );
     assert.ok(listEl.innerHTML.includes('internal/app/service.go:88'), 'LogViewer must display caller');
     assert.ok(listEl.innerHTML.includes('g#42'), 'LogViewer must display goroutineId');
     assert.ok(listEl.innerHTML.includes('task-0001'), 'LogViewer must display taskId');
@@ -687,10 +888,22 @@ async function testPillar3And4Regressions() {
   // 2. projectsWorkbench: vendor_boot misrouting fix + Payload direct unpack + sdat ZIP batch
   const wbCalls = [];
   const wbApi = {
-    extractAndUnpackPayload: async (...a) => { wbCalls.push(['extractAndUnpackPayload', ...a]); return { ok: true, data: 't-local' }; },
-    extractAndUnpackRemotePayload: async (...a) => { wbCalls.push(['extractAndUnpackRemotePayload', ...a]); return { ok: true, data: 't-remote' }; },
-    unpackVendorBoot: async (...a) => { wbCalls.push(['unpackVendorBoot', ...a]); return { ok: true, data: 't-vboot' }; },
-    runSdatZipBatch: async (...a) => { wbCalls.push(['runSdatZipBatch', ...a]); return { ok: true, data: 't-sdat' }; },
+    extractAndUnpackPayload: async (...a) => {
+      wbCalls.push(['extractAndUnpackPayload', ...a]);
+      return { ok: true, data: 't-local' };
+    },
+    extractAndUnpackRemotePayload: async (...a) => {
+      wbCalls.push(['extractAndUnpackRemotePayload', ...a]);
+      return { ok: true, data: 't-remote' };
+    },
+    unpackVendorBoot: async (...a) => {
+      wbCalls.push(['unpackVendorBoot', ...a]);
+      return { ok: true, data: 't-vboot' };
+    },
+    runSdatZipBatch: async (...a) => {
+      wbCalls.push(['runSdatZipBatch', ...a]);
+      return { ok: true, data: 't-sdat' };
+    },
   };
   const wb = loadTs('src/zones/projectsWorkbench.ts', {
     '../bridge/backend': { Backend: wbApi },
@@ -758,32 +971,81 @@ async function testPillar3And4Regressions() {
         xzDecoderMode: 'pure_go',
         overallThroughputMbs: 100,
         partitions: [
-          { name: 'vendor_boot', outputPath: '/out/pe/vendor_boot.img', sizeBytes: 100, throughputMbs: 50, actualSha256: '1234567890abcdef' },
-          { name: 'boot', outputPath: '/out/pe/boot.img', sizeBytes: 100, throughputMbs: 50, actualSha256: '1234567890abcdef' },
-          { name: 'vbmeta', outputPath: '/out/pe/vbmeta.img', sizeBytes: 100, throughputMbs: 50, actualSha256: '1234567890abcdef' },
-          { name: 'modem', outputPath: '/out/pe/modem.img', sizeBytes: 100, throughputMbs: 50, actualSha256: '1234567890abcdef' },
+          {
+            name: 'vendor_boot',
+            outputPath: '/out/pe/vendor_boot.img',
+            sizeBytes: 100,
+            throughputMbs: 50,
+            actualSha256: '1234567890abcdef',
+          },
+          {
+            name: 'boot',
+            outputPath: '/out/pe/boot.img',
+            sizeBytes: 100,
+            throughputMbs: 50,
+            actualSha256: '1234567890abcdef',
+          },
+          {
+            name: 'vbmeta',
+            outputPath: '/out/pe/vbmeta.img',
+            sizeBytes: 100,
+            throughputMbs: 50,
+            actualSha256: '1234567890abcdef',
+          },
+          {
+            name: 'modem',
+            outputPath: '/out/pe/modem.img',
+            sizeBytes: 100,
+            throughputMbs: 50,
+            actualSha256: '1234567890abcdef',
+          },
         ],
       },
     },
   };
 
   const payloadHtml = wb.renderPayloadCard(wbApp, [payloadExtractTask], '/out');
-  assert.ok(payloadHtml.includes('data-action="payload-extract-unpack"'), 'Payload must render direct extract+unpack button');
-  assert.ok(payloadHtml.includes('data-action="payload-select-core"'), 'Payload must render core partitions quick-select button');
-  assert.ok(payloadHtml.includes('data-downstream-vendor-boot-unpack="/out/pe/vendor_boot.img"'), 'vendor_boot must route to vendor_boot unpacker');
-  assert.ok(!payloadHtml.includes('data-downstream-boot-unpack="/out/pe/vendor_boot.img"'), 'vendor_boot must NEVER route to boot unpacker');
+  assert.ok(
+    payloadHtml.includes('data-action="payload-extract-unpack"'),
+    'Payload must render direct extract+unpack button',
+  );
+  assert.ok(
+    payloadHtml.includes('data-action="payload-select-core"'),
+    'Payload must render core partitions quick-select button',
+  );
+  assert.ok(
+    payloadHtml.includes('data-downstream-vendor-boot-unpack="/out/pe/vendor_boot.img"'),
+    'vendor_boot must route to vendor_boot unpacker',
+  );
+  assert.ok(
+    !payloadHtml.includes('data-downstream-boot-unpack="/out/pe/vendor_boot.img"'),
+    'vendor_boot must NEVER route to boot unpacker',
+  );
   assert.ok(payloadHtml.includes('data-downstream-boot-unpack="/out/pe/boot.img"'), 'boot must route to boot unpacker');
-  assert.ok(payloadHtml.includes('data-inspect-partition-avb="/out/pe/vbmeta.img"'), 'vbmeta must route to AVB inspect');
-  assert.ok(!payloadHtml.includes('data-downstream-unpack="/out/pe/modem.img"'), 'modem firmware must NOT render direct filesystem unpack');
+  assert.ok(
+    payloadHtml.includes('data-inspect-partition-avb="/out/pe/vbmeta.img"'),
+    'vbmeta must route to AVB inspect',
+  );
+  assert.ok(
+    !payloadHtml.includes('data-downstream-unpack="/out/pe/modem.img"'),
+    'modem firmware must NOT render direct filesystem unpack',
+  );
 
   const sdatHtml = wb.renderSdatCard(wbApp, [], '/out');
-  assert.ok(sdatHtml.includes('data-action="sdat-zip-batch-unpack"'), 'sdat ZIP mode must render batch convert & unpack button');
+  assert.ok(
+    sdatHtml.includes('data-action="sdat-zip-batch-unpack"'),
+    'sdat ZIP mode must render batch convert & unpack button',
+  );
   assert.ok(sdatHtml.includes('data-sdat-zip-part-cb="system"'), 'sdat ZIP mode must render multi-select checkboxes');
 
   // Bind workbench events & verify payload-select-core + payload-extract-unpack + sdat-zip-batch-unpack
   const wbEvs = {};
   const wbRoot = {
-    querySelector: (sel) => ({ addEventListener: (ev, fn) => { wbEvs[sel + ':' + ev] = fn; } }),
+    querySelector: (sel) => ({
+      addEventListener: (ev, fn) => {
+        wbEvs[sel + ':' + ev] = fn;
+      },
+    }),
     querySelectorAll: () => [],
   };
   wb.bindProjectsWorkbenchEvents(wbApp, wbRoot);
@@ -802,7 +1064,10 @@ async function testPillar3And4Regressions() {
   const mainSrc = fs.readFileSync(__dirname + '/src/main.ts', 'utf8');
   assert.ok(mainSrc.includes('data-action="fastboot-unpack-selected"'), 'Fastboot must have fastboot-unpack-selected');
   assert.ok(mainSrc.includes('data-action="fastboot-unpack-all"'), 'Fastboot must have fastboot-unpack-all');
-  assert.ok(mainSrc.includes('data-action="fastboot-select-unpackable"'), 'Fastboot must have fastboot-select-unpackable');
+  assert.ok(
+    mainSrc.includes('data-action="fastboot-select-unpackable"'),
+    'Fastboot must have fastboot-select-unpackable',
+  );
   assert.ok(mainSrc.includes('data-action="jump-error-log"'), 'Error alert banner must have jump-error-log button');
 
   console.log('Pillar 3 & Pillar 4 regression checks passed');
@@ -814,29 +1079,73 @@ function testLayoutOverflowRegressions() {
   const logViewerSrc = fs.readFileSync(__dirname + '/src/components/LogViewer.ts', 'utf8');
 
   // 1. Shell & LogViewer grid tracks must use minmax(0, 1fr) so wide children never clip the right edge
-  assert.match(css, /\.of-shell\s*\{[^}]*grid-template-columns:\s*224px\s+minmax\(0,\s*1fr\);/, '.of-shell must use minmax(0, 1fr)');
-  assert.match(css, /\.of-shell\.sidebar-collapsed\s*\{[^}]*grid-template-columns:\s*68px\s+minmax\(0,\s*1fr\);/, '.of-shell.sidebar-collapsed must use minmax(0, 1fr)');
-  assert.match(css, /@media\s*\(max-width:\s*1120px\)[\s\S]*?200px\s+minmax\(0,\s*1fr\)/, 'narrow breakpoint must use 200px minmax(0, 1fr)');
+  assert.match(
+    css,
+    /\.of-shell\s*\{[^}]*grid-template-columns:\s*224px\s+minmax\(0,\s*1fr\);/,
+    '.of-shell must use minmax(0, 1fr)',
+  );
+  assert.match(
+    css,
+    /\.of-shell\.sidebar-collapsed\s*\{[^}]*grid-template-columns:\s*68px\s+minmax\(0,\s*1fr\);/,
+    '.of-shell.sidebar-collapsed must use minmax(0, 1fr)',
+  );
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*1120px\)[\s\S]*?200px\s+minmax\(0,\s*1fr\)/,
+    'narrow breakpoint must use 200px minmax(0, 1fr)',
+  );
   assert.match(css, /\.of-log-row\s*\{[^}]*minmax\(0,\s*1fr\);/, '.of-log-row must use minmax(0, 1fr)');
 
   // 2. Top bar & Hub tiles must wrap cleanly instead of silently clipping pills or badges
   assert.match(css, /\.of-top-bar\s*\{[^}]*flex-wrap:\s*wrap;/, '.of-top-bar must wrap');
-  assert.match(css, /\.of-top-left\s*\{[^}]*flex-wrap:\s*wrap;[^}]*overflow-x:\s*visible;/, '.of-top-left must wrap with overflow-x: visible');
+  assert.match(
+    css,
+    /\.of-top-left\s*\{[^}]*flex-wrap:\s*wrap;[^}]*overflow-x:\s*visible;/,
+    '.of-top-left must wrap with overflow-x: visible',
+  );
   assert.match(css, /\.of-tool-pills\s*\{[^}]*flex-wrap:\s*wrap;/, '.of-tool-pills must wrap');
   assert.match(css, /\.of-hub-tile-head\s*\{[^}]*flex-wrap:\s*wrap;/, '.of-hub-tile-head must wrap');
 
   // 3. Badges & buttons must grow vertically (height: auto) and inputs must stay within max-width: 100%
   assert.match(css, /\.of-badge\s*\{[^}]*height:\s*auto;/, '.of-badge must use height: auto');
-  assert.match(css, /\.md3-btn\s*\{[^}]*height:\s*auto;[^}]*white-space:\s*normal;/, '.md3-btn must allow wrapping with height: auto');
-  assert.match(css, /\.md3-input,\s*\.md3-select\s*\{[^}]*max-width:\s*100%;/, '.md3-input and .md3-select must cap max-width: 100%');
-  assert.match(css, /\.of-active-wt-select\s*\{[^}]*max-width:\s*100%;[^}]*text-overflow:\s*ellipsis;/, '.of-active-wt-select must clamp width with ellipsis');
+  assert.match(
+    css,
+    /\.md3-btn\s*\{[^}]*height:\s*auto;[^}]*white-space:\s*normal;/,
+    '.md3-btn must allow wrapping with height: auto',
+  );
+  assert.match(
+    css,
+    /\.md3-input,\s*\.md3-select\s*\{[^}]*max-width:\s*100%;/,
+    '.md3-input and .md3-select must cap max-width: 100%',
+  );
+  assert.match(
+    css,
+    /\.of-active-wt-select\s*\{[^}]*max-width:\s*100%;[^}]*text-overflow:\s*ellipsis;/,
+    '.of-active-wt-select must clamp width with ellipsis',
+  );
   assert.match(css, /\.of-task-bar\s*\{[^}]*flex-wrap:\s*wrap;/, '.of-task-bar must wrap cleanly');
-  assert.match(css, /\.of-recent-img-chip\s*\{[^}]*flex-wrap:\s*wrap;[^}]*max-width:\s*100%;/, '.of-recent-img-chip must wrap within max-width: 100%');
+  assert.match(
+    css,
+    /\.of-recent-img-chip\s*\{[^}]*flex-wrap:\s*wrap;[^}]*max-width:\s*100%;/,
+    '.of-recent-img-chip must wrap within max-width: 100%',
+  );
 
   // 4. Responsive grids must guard min track size with min(100%, ...)
-  assert.match(css, /\.of-grid-2\s*\{[^}]*minmax\(min\(100%,\s*340px\),\s*1fr\)/, '.of-grid-2 must use min(100%, 340px)');
-  assert.match(css, /\.of-hub-grid\s*\{[^}]*minmax\(min\(100%,\s*250px\),\s*1fr\)/, '.of-hub-grid must use min(100%, 250px)');
-  assert.match(css, /\.of-kpi-strip\s*\{[^}]*minmax\(min\(100%,\s*170px\),\s*1fr\)/, '.of-kpi-strip must use min(100%, 170px)');
+  assert.match(
+    css,
+    /\.of-grid-2\s*\{[^}]*minmax\(min\(100%,\s*340px\),\s*1fr\)/,
+    '.of-grid-2 must use min(100%, 340px)',
+  );
+  assert.match(
+    css,
+    /\.of-hub-grid\s*\{[^}]*minmax\(min\(100%,\s*250px\),\s*1fr\)/,
+    '.of-hub-grid must use min(100%, 250px)',
+  );
+  assert.match(
+    css,
+    /\.of-kpi-strip\s*\{[^}]*minmax\(min\(100%,\s*170px\),\s*1fr\)/,
+    '.of-kpi-strip must use min(100%, 170px)',
+  );
 
   // 5. Sidebar empty-state buttons in main.ts must stack vertically with width: 100%
   assert.ok(
@@ -847,7 +1156,10 @@ function testLayoutOverflowRegressions() {
   );
 
   // 6. LogViewer toolbar inputs must include max-width: 100%
-  assert.ok(logViewerSrc.includes('width: 195px; max-width: 100%;'), 'LogViewer keyword input must have max-width: 100%');
+  assert.ok(
+    logViewerSrc.includes('width: 195px; max-width: 100%;'),
+    'LogViewer keyword input must have max-width: 100%',
+  );
 
   console.log('Layout overflow regression checks passed');
 }
@@ -875,8 +1187,14 @@ async function testUserPerspectiveAuditFixes() {
   const bootMod = loadTs('src/zones/partitionsStudio.ts', {
     '../bridge/backend': {
       Backend: {
-        repackBootImage: async (req) => { bootCalls.push(['boot', req]); return { ok: true, data: 'tb' }; },
-        repackVendorBoot: async (...args) => { bootCalls.push(['vboot', ...args]); return { ok: true, data: 'tvb' }; },
+        repackBootImage: async (req) => {
+          bootCalls.push(['boot', req]);
+          return { ok: true, data: 'tb' };
+        },
+        repackVendorBoot: async (...args) => {
+          bootCalls.push(['vboot', ...args]);
+          return { ok: true, data: 'tvb' };
+        },
       },
     },
     '../ui/avbRenderers': { renderAVBOverview: () => '', renderSuperPrecheck: () => '' },
@@ -905,7 +1223,11 @@ async function testUserPerspectiveAuditFixes() {
   };
   const bootEvs = {};
   bootMod.bindPartitionsStudioEvents(bootApp, {
-    querySelector: (sel) => ({ addEventListener: (ev, fn) => { bootEvs[sel + ':' + ev] = fn; } }),
+    querySelector: (sel) => ({
+      addEventListener: (ev, fn) => {
+        bootEvs[sel + ':' + ev] = fn;
+      },
+    }),
     querySelectorAll: () => [],
   });
   await bootEvs['[data-action="boot-studio-repack"]:click']();
@@ -916,7 +1238,11 @@ async function testUserPerspectiveAuditFixes() {
   await bootEvs['[data-action="vboot-repack"]:click']();
   assert.equal(bootCalls[1][0], 'vboot');
   assert.equal(bootCalls[1][2].cmdlineOverride, '');
-  assert.equal(bootCalls[1][2].clearCmdline, true, 'vendorBootClearCmdline checkbox must clear cmdline and pass clearCmdline=true');
+  assert.equal(
+    bootCalls[1][2].clearCmdline,
+    true,
+    'vendorBootClearCmdline checkbox must clear cmdline and pass clearCmdline=true',
+  );
 
   // 3. Schemes form empty required name validation & live input sync
   const schemesMod = loadTs('src/zones/schemes.ts', {
@@ -929,8 +1255,19 @@ async function testUserPerspectiveAuditFixes() {
     '../ui/format': { esc, outputFormatLabel: (s) => s, renderLiveTaskBanner: () => '', sourceBadgeHtml: () => '' },
   });
   const schemeEvs = {};
-  const nameField = { value: '   ', addEventListener: (ev, fn) => { schemeEvs['name:' + ev] = fn; } };
-  const paramField = { dataset: { sfStepParams: '0' }, value: '{"partial":', addEventListener: (ev, fn) => { schemeEvs['param:' + ev] = fn; } };
+  const nameField = {
+    value: '   ',
+    addEventListener: (ev, fn) => {
+      schemeEvs['name:' + ev] = fn;
+    },
+  };
+  const paramField = {
+    dataset: { sfStepParams: '0' },
+    value: '{"partial":',
+    addEventListener: (ev, fn) => {
+      schemeEvs['param:' + ev] = fn;
+    },
+  };
   const schemeApp = {
     selectedSchemeId: 's1',
     schemeEditorMode: 'form',
@@ -972,12 +1309,20 @@ async function testUserPerspectiveAuditFixes() {
     querySelector: (sel) => {
       if (sel === '[data-sf="name"]') return nameField;
       if (sel.startsWith('[data-sf=')) return { value: '' };
-      return { addEventListener: (ev, fn) => { schemeEvs[sel + ':' + ev] = fn; } };
+      return {
+        addEventListener: (ev, fn) => {
+          schemeEvs[sel + ':' + ev] = fn;
+        },
+      };
     },
     querySelectorAll: (sel) => (sel === '[data-sf-step-params]' ? [paramField] : []),
   });
   await schemeEvs['[data-action="scheme-save-form"]:click']();
-  assert.match(schemeApp.schemeValidationError, /方案名称/, 'empty scheme name must show validation error instead of silently reverting');
+  assert.match(
+    schemeApp.schemeValidationError,
+    /方案名称/,
+    'empty scheme name must show validation error instead of silently reverting',
+  );
 
   nameField.value = 'LiveSyncedScheme';
   schemeEvs['name:input']();
@@ -986,7 +1331,10 @@ async function testUserPerspectiveAuditFixes() {
   assert.equal(schemeApp.schemeStepParamDrafts[0], '{"partial":');
   const renderedSchemeHtml = schemesMod.renderSchemesZone(schemeApp);
   assert.ok(renderedSchemeHtml.includes('LiveSyncedScheme'), 're-render must preserve live-synced scheme name');
-  assert.ok(renderedSchemeHtml.includes('{&quot;partial&quot;:'), 're-render must preserve in-progress step param JSON draft');
+  assert.ok(
+    renderedSchemeHtml.includes('{&quot;partial&quot;:'),
+    're-render must preserve in-progress step param JSON draft',
+  );
 
   // 4. PropEditor clears deleted managed workTree while preserving external manual directories
   const links = loadTs('src/components/propLinks.ts');
@@ -998,7 +1346,13 @@ async function testUserPerspectiveAuditFixes() {
   });
   const pe = new PropEditor();
   const dummyContainer = { isConnected: true, innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
-  const managedSummary = { workTree: '/wt/managed1', partition: 'product', filesystem: 'ext4', projectName: 'p1', wasSparse: false };
+  const managedSummary = {
+    workTree: '/wt/managed1',
+    partition: 'product',
+    filesystem: 'ext4',
+    projectName: 'p1',
+    wasSparse: false,
+  };
   pe.mount(dummyContainer, '/wt/managed1', [], [managedSummary]);
   pe.snapshot = { workTree: '/wt/managed1', path: '/wt/managed1/build.prop', sha256: 'x', properties: [], history: [] };
   // Simulate deleting all managed workTrees
@@ -1018,8 +1372,14 @@ async function testUserPerspectiveAuditFixes() {
   const wbSrc = fs.readFileSync(__dirname + '/src/zones/projectsWorkbench.ts', 'utf8');
   const editSrc = fs.readFileSync(__dirname + '/src/zones/projectsEdit.ts', 'utf8');
   const propSrc = fs.readFileSync(__dirname + '/src/components/PropEditor.ts', 'utf8');
-  assert.ok(mainSrc.includes("r.origin === 'fastboot_archive'"), 'Fastboot smart unpack must match fastboot_archive origin');
-  assert.ok(wbSrc.includes("r.origin === 'remote_payload'"), 'Remote payload smart unpack must match remote_payload origin');
+  assert.ok(
+    mainSrc.includes("r.origin === 'fastboot_archive'"),
+    'Fastboot smart unpack must match fastboot_archive origin',
+  );
+  assert.ok(
+    wbSrc.includes("r.origin === 'remote_payload'"),
+    'Remote payload smart unpack must match remote_payload origin',
+  );
   assert.ok(!editSrc.includes('从上方 Prop 编辑器'), 'Stale directional text must be removed from projectsEdit.ts');
   assert.ok(!propSrc.includes('添加到下方「修改配方」'), 'Stale directional text must be removed from PropEditor.ts');
   assert.ok(!mainSrc.includes('请先在下方「AVB 离线签名'), 'Stale directional text must be removed from main.ts');

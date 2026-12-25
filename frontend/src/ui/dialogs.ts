@@ -21,11 +21,7 @@ export function renderAlertsHtml(bannerError: PublicError | null, bannerNotice: 
   return html;
 }
 
-export function buildFooterInnerHtml(
-  tasks: TaskSnapshot[],
-  appVersion: string,
-  _goVersion?: string,
-): string {
+export function buildFooterInnerHtml(tasks: TaskSnapshot[], appVersion: string, _goVersion?: string): string {
   const running = tasks.find((t) => t.status === 'running' || t.status === 'queued');
   if (running) {
     return `
@@ -72,11 +68,7 @@ export function renderResetDialogHtml(): string {
     </div>`;
 }
 
-export function renderFactoryDialogHtml(
-  factoryError: string,
-  factoryResetting: boolean,
-  confirmText = '',
-): string {
+export function renderFactoryDialogHtml(factoryError: string, factoryResetting: boolean, confirmText = ''): string {
   const canSubmit = !factoryResetting && confirmText === '恢复出厂设置';
   return `
     <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="factory-dlg-title">
@@ -85,9 +77,13 @@ export function renderFactoryDialogHtml(
         <p>将永久清空 OmniForge_Data 内除内置文件外的全部数据（包括所有工程与产物、历史运行日志、第三方方案、缓存与内部索引，以及登记在外部目录的工程），并将全局设置和内置方案恢复为随程序提供的默认版本。外部目录的源镜像及已安装的厂商插件会保留。</p>
         <p class="of-alert-error">本地 AVB 密钥库中的加密副本也会被永久删除，请确认已另存原始私钥。</p>
         ${factoryError ? `<p class="of-alert-error" role="alert">${esc(factoryError)}</p>` : ''}
-        ${factoryResetting ? '<p role="status">正在清理工程和配置…</p>' : `
+        ${
+          factoryResetting
+            ? '<p role="status">正在清理工程和配置…</p>'
+            : `
           <label for="factory-confirmation">输入「恢复出厂设置」以确认</label>
-          <input id="factory-confirmation" name="confirmation" class="md3-input" autocomplete="off" value="${esc(confirmText)}" required />`}
+          <input id="factory-confirmation" name="confirmation" class="md3-input" autocomplete="off" value="${esc(confirmText)}" required />`
+        }
         <div class="md3-dialog-actions">
           <button type="button" class="md3-btn md3-btn-outlined" data-action="cancel-factory-reset" ${factoryResetting ? 'disabled' : ''}>取消</button>
           <button type="submit" class="md3-btn md3-btn-danger" ${canSubmit ? '' : 'disabled'}>永久清理并重置</button>
@@ -96,10 +92,7 @@ export function renderFactoryDialogHtml(
     </div>`;
 }
 
-export function renderDiagnosticExportDialogHtml(
-  preview: DiagnosticBundlePreview,
-  exporting: boolean,
-): string {
+export function renderDiagnosticExportDialogHtml(preview: DiagnosticBundlePreview, exporting: boolean): string {
   const fileItems = preview.files.map((name) => `<li class="md3-mono">${esc(name)}</li>`).join('');
   return `
     <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="diag-export-dlg-title">

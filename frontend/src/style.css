@@ -1,62 +1,61 @@
 /* Material Design 3 (Material You / Monet) Design System Tokens & Components */
 :root {
   /* Safe dark-mode initial fallback tokens before HCT runtime hydration (zero flash) */
-  --md-sys-color-primary: #B4C5FF;
-  --md-sys-color-on-primary: #002A78;
-  --md-sys-color-primary-container: #1E439E;
-  --md-sys-color-on-primary-container: #DBE1FF;
+  --md-sys-color-primary: #b4c5ff;
+  --md-sys-color-on-primary: #002a78;
+  --md-sys-color-primary-container: #1e439e;
+  --md-sys-color-on-primary-container: #dbe1ff;
 
-  --md-sys-color-secondary: #C1C6DD;
-  --md-sys-color-on-secondary: #2B3042;
+  --md-sys-color-secondary: #c1c6dd;
+  --md-sys-color-on-secondary: #2b3042;
   --md-sys-color-secondary-container: #414659;
-  --md-sys-color-on-secondary-container: #DDE2F9;
+  --md-sys-color-on-secondary-container: #dde2f9;
 
-  --md-sys-color-tertiary: #E2BBDB;
+  --md-sys-color-tertiary: #e2bbdb;
   --md-sys-color-on-tertiary: #422740;
-  --md-sys-color-tertiary-container: #5B3D57;
-  --md-sys-color-on-tertiary-container: #FFD6F7;
+  --md-sys-color-tertiary-container: #5b3d57;
+  --md-sys-color-on-tertiary-container: #ffd6f7;
 
-  --md-sys-color-error: #FFB4AB;
+  --md-sys-color-error: #ffb4ab;
   --md-sys-color-on-error: #690005;
-  --md-sys-color-error-container: #93000A;
-  --md-sys-color-on-error-container: #FFDAD6;
+  --md-sys-color-error-container: #93000a;
+  --md-sys-color-on-error-container: #ffdad6;
 
-  --md-sys-color-surface: #16181D;
+  --md-sys-color-surface: #16181d;
   --md-sys-color-surface-dim: #121419;
-  --md-sys-color-surface-bright: #3A3D46;
+  --md-sys-color-surface-bright: #3a3d46;
   --md-sys-color-surface-container-lowest: #111318;
-  --md-sys-color-surface-container-low: #1D2027;
-  --md-sys-color-surface-container: #23262F;
-  --md-sys-color-surface-container-high: #2B2F3A;
+  --md-sys-color-surface-container-low: #1d2027;
+  --md-sys-color-surface-container: #23262f;
+  --md-sys-color-surface-container-high: #2b2f3a;
   --md-sys-color-surface-container-highest: #343844;
 
-  --of-ok: #34D399;
+  --of-ok: #34d399;
   --of-ok-bg: rgba(52, 211, 153, 0.14);
-  --of-warn: #FBBF24;
+  --of-warn: #fbbf24;
   --of-warn-bg: rgba(251, 191, 36, 0.14);
-  --of-danger: #F87171;
+  --of-danger: #f87171;
   --of-danger-bg: rgba(248, 113, 113, 0.14);
 }
 
-:root[data-theme="light"] {
+:root[data-theme='light'] {
   --of-ok: #059669;
   --of-ok-bg: rgba(16, 185, 129, 0.12);
-  --of-warn: #B45309;
+  --of-warn: #b45309;
   --of-warn-bg: rgba(245, 158, 11, 0.13);
-  --of-danger: #DC2626;
+  --of-danger: #dc2626;
   --of-danger-bg: rgba(239, 68, 68, 0.11);
 }
 
 :root {
+  --md-sys-color-on-surface: #e3e2e9;
+  --md-sys-color-on-surface-variant: #c5c6d0;
+  --md-sys-color-outline: #8f9099;
+  --md-sys-color-outline-variant: #44464f;
 
-  --md-sys-color-on-surface: #E3E2E9;
-  --md-sys-color-on-surface-variant: #C5C6D0;
-  --md-sys-color-outline: #8F9099;
-  --md-sys-color-outline-variant: #44464F;
-
-  --md-sys-color-inverse-surface: #E3E2E9;
-  --md-sys-color-inverse-on-surface: #2F3036;
-  --md-sys-color-inverse-primary: #3B5BA9;
+  --md-sys-color-inverse-surface: #e3e2e9;
+  --md-sys-color-inverse-on-surface: #2f3036;
+  --md-sys-color-inverse-primary: #3b5ba9;
   --md-sys-color-scrim: rgba(0, 0, 0, 0.56);
 
   --md-sys-rgb-primary: 180, 197, 255;
@@ -226,7 +225,7 @@ details li {
   gap: 8px;
 }
 
-:root[data-theme="light"] .of-sidebar {
+:root[data-theme='light'] .of-sidebar {
   box-shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
 }
 
@@ -546,8 +545,8 @@ details li {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
 }
 
-:root[data-theme="light"] .of-tool-pill.active {
-  background: #FFFFFF;
+:root[data-theme='light'] .of-tool-pill.active {
+  background: #ffffff;
   color: var(--md-sys-color-primary);
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.09);
 }
@@ -641,8 +640,10 @@ details li {
   transition: border-color var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
 }
 
-:root[data-theme="light"] .md3-card {
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05), 0 4px 14px rgba(15, 23, 42, 0.03);
+:root[data-theme='light'] .md3-card {
+  box-shadow:
+    0 1px 4px rgba(15, 23, 42, 0.05),
+    0 4px 14px rgba(15, 23, 42, 0.03);
 }
 
 .md3-card:hover {
@@ -1401,7 +1402,7 @@ details li {
   border-radius: 0 var(--md-sys-shape-corner-xs) var(--md-sys-shape-corner-xs) 0;
   background: rgba(var(--md-sys-rgb-primary), 0.08);
   color: var(--md-sys-color-on-surface);
-  font-family: var(--md-font-sans, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  font-family: var(--md-font-sans, 'Segoe UI', 'Microsoft YaHei UI', sans-serif);
   font-size: 12px;
   line-height: 1.45;
   min-width: 0;
@@ -1497,14 +1498,29 @@ mark.md3-log-mark {
   height: 34px;
 }
 
-.of-compare-path { margin-top: 10px; }
-.of-compare-path span { flex: 1; min-width: 160px; }
-.of-compare-list summary { cursor: pointer; padding: 8px 0; }
-.of-compare-list strong { color: var(--md-sys-color-error); }
-.of-compare-list p { font-size: 13px; margin: 4px 0 12px 20px; }
-.of-compare-list details { border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+.of-compare-path {
+  margin-top: 10px;
+}
+.of-compare-path span {
+  flex: 1;
+  min-width: 160px;
+}
+.of-compare-list summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.of-compare-list strong {
+  color: var(--md-sys-color-error);
+}
+.of-compare-list p {
+  font-size: 13px;
+  margin: 4px 0 12px 20px;
+}
+.of-compare-list details {
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
 
-.of-super-controls input[type="number"] {
+.of-super-controls input[type='number'] {
   width: 78px;
 }
 
@@ -1907,8 +1923,15 @@ mark.md3-log-mark {
 }
 
 @keyframes ofPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.55; transform: scale(0.85); }
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.85);
+  }
 }
 
 .of-mod-anchor {
@@ -2168,12 +2191,12 @@ mark.md3-log-mark {
 }
 
 .of-safety-advanced {
-  color: #38BDF8;
+  color: #38bdf8;
   background: rgba(56, 189, 248, 0.14);
 }
 
-:root[data-theme="light"] .of-safety-advanced {
-  color: #0284C7;
+:root[data-theme='light'] .of-safety-advanced {
+  color: #0284c7;
   background: rgba(2, 132, 199, 0.12);
 }
 

@@ -25,7 +25,7 @@ function filterAuditItems(
   systemOnly: boolean,
 ): DevicePackageAuditItem[] {
   const kw = keyword.trim().toLowerCase();
-  return items.filter(it => {
+  return items.filter((it) => {
     if (systemOnly && !it.isSystem) return false;
     if (safetyFilter !== 'all' && it.removalSafety !== safetyFilter) return false;
     if (!kw) return true;
@@ -44,13 +44,15 @@ function renderADBPackageAuditCard(app: OmniForgeApp): string {
   const safetyFilter = app.adbPkgSafetyFilter || 'recommended';
   const systemOnly = app.adbPkgSystemOnly !== false;
   const selectedPaths = app.adbPkgSelectedPaths ?? new Set<string>();
-  const lastMod = (app.state?.tasks ?? []).find(t => t.kind === 'sysmodule_build' && t.status === 'succeeded')?.resultData as UniversalModuleResult | undefined;
+  const lastMod = (app.state?.tasks ?? []).find((t) => t.kind === 'sysmodule_build' && t.status === 'succeeded')
+    ?.resultData as UniversalModuleResult | undefined;
   const visible = report ? filterAuditItems(report.items ?? [], safetyFilter, app.adbPkgKeyword || '', systemOnly) : [];
   const shown = visible.slice(0, 200);
   const presets = app.debloatPresets ?? [];
-  const selectedPresetId = app.selectedDebloatPresetId && presets.some(p => p.id === app.selectedDebloatPresetId)
-    ? app.selectedDebloatPresetId
-    : (presets[0]?.id ?? '');
+  const selectedPresetId =
+    app.selectedDebloatPresetId && presets.some((p) => p.id === app.selectedDebloatPresetId)
+      ? app.selectedDebloatPresetId
+      : (presets[0]?.id ?? '');
 
   return `
     <div class="md3-card" id="mod-adb-app-audit" style="margin-top:12px;">
@@ -67,7 +69,9 @@ function renderADBPackageAuditCard(app: OmniForgeApp): string {
         </div>
       </div>
 
-      ${report ? `
+      ${
+        report
+          ? `
         <div class="of-kpi-strip" style="margin-bottom:12px;">
           <div class="of-kpi-card">
             <span class="of-kpi-label">已安装总计</span>
@@ -113,16 +117,21 @@ function renderADBPackageAuditCard(app: OmniForgeApp): string {
               <table class="of-table">
                 <thead><tr><th style="width:36px;">选</th><th>应用与包名</th><th>安全级别</th><th>百科说明与挂载路径</th></tr></thead>
                 <tbody>
-                  ${shown.length ? shown.map(item => {
-                    const badge = adbSafetyBadge(item.removalSafety);
-                    const repPath = item.suggestedReplacePath || '';
-                    const canSelect = Boolean(repPath && item.removalSafety !== 'unsafe');
-                    return `
+                  ${
+                    shown.length
+                      ? shown
+                          .map((item) => {
+                            const badge = adbSafetyBadge(item.removalSafety);
+                            const repPath = item.suggestedReplacePath || '';
+                            const canSelect = Boolean(repPath && item.removalSafety !== 'unsafe');
+                            return `
                       <tr>
                         <td>
-                          ${canSelect
-                            ? `<input type="checkbox" data-adb-pkg-pick="${esc(repPath)}" ${selectedPaths.has(repPath) ? 'checked' : ''} />`
-                            : '<span class="of-setting-sub" title="高危或非系统分区应用不支持 REPLACE">—</span>'}
+                          ${
+                            canSelect
+                              ? `<input type="checkbox" data-adb-pkg-pick="${esc(repPath)}" ${selectedPaths.has(repPath) ? 'checked' : ''} />`
+                              : '<span class="of-setting-sub" title="高危或非系统分区应用不支持 REPLACE">—</span>'
+                          }
                         </td>
                         <td>
                           <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
@@ -136,11 +145,14 @@ function renderADBPackageAuditCard(app: OmniForgeApp): string {
                         <td>
                           ${item.descriptionZh ? `<div style="font-size:12px;">${esc(item.descriptionZh)}</div>` : '<div class="of-setting-sub">百科未收录，请谨慎核对</div>'}
                           ${item.impactWarningZh ? `<div style="font-size:11.5px; color:var(--of-danger); margin-top:2px;">⚠ ${esc(item.impactWarningZh)}</div>` : ''}
-                          ${item.dependencies?.length ? `<div style="margin-top:2px;">${item.dependencies.map(d => `<span class="of-dep-tag">依赖: ${esc(d)}</span>`).join('')}</div>` : ''}
+                          ${item.dependencies?.length ? `<div style="margin-top:2px;">${item.dependencies.map((d) => `<span class="of-dep-tag">依赖: ${esc(d)}</span>`).join('')}</div>` : ''}
                           <div class="of-setting-sub md3-mono of-prop-path" style="font-size:10.5px; margin-top:2px;">${esc(repPath || item.apkPath)}</div>
                         </td>
                       </tr>`;
-                  }).join('') : '<tr><td colspan="4" class="of-setting-sub" style="text-align:center; padding:14px;">当前筛选条件下无匹配应用。</td></tr>'}
+                          })
+                          .join('')
+                      : '<tr><td colspan="4" class="of-setting-sub" style="text-align:center; padding:14px;">当前筛选条件下无匹配应用。</td></tr>'
+                  }
                   ${visible.length > shown.length ? `<tr><td colspan="4" class="of-setting-sub" style="text-align:center;">已展示前 ${shown.length} 项（共 ${visible.length} 项），请输入关键词进一步过滤。</td></tr>` : ''}
                 </tbody>
               </table>
@@ -156,10 +168,16 @@ function renderADBPackageAuditCard(app: OmniForgeApp): string {
               <div class="of-super-controls" style="margin-bottom:8px;">
                 <select class="md3-input" style="flex:1; min-width:110px; height:32px;" data-adb-preset-select>
                   <option value="">${presets.length ? '选择方案…' : '暂无已存方案'}</option>
-                  ${presets.map(p => {
-                    const cnt = Math.max(p.packages?.length ?? 0, p.relPaths?.length ?? 0, p.replacePaths?.length ?? 0);
-                    return `<option value="${esc(p.id)}" ${p.id === selectedPresetId ? 'selected' : ''}>${esc(p.name)} (${cnt})</option>`;
-                  }).join('')}
+                  ${presets
+                    .map((p) => {
+                      const cnt = Math.max(
+                        p.packages?.length ?? 0,
+                        p.relPaths?.length ?? 0,
+                        p.replacePaths?.length ?? 0,
+                      );
+                      return `<option value="${esc(p.id)}" ${p.id === selectedPresetId ? 'selected' : ''}>${esc(p.name)} (${cnt})</option>`;
+                    })
+                    .join('')}
                 </select>
                 <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="adb-apply-preset" ${selectedPresetId ? '' : 'disabled'}>套用</button>
                 <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="adb-import-preset">导入</button>
@@ -183,17 +201,23 @@ function renderADBPackageAuditCard(app: OmniForgeApp): string {
               <button type="button" class="md3-btn md3-btn-filled" style="width:100%;" data-action="adb-pkg-build-module" ${selectedPaths.size > 0 ? '' : 'disabled'}>
                 生成模块 ZIP（${selectedPaths.size} 项）
               </button>
-              ${lastMod ? `
+              ${
+                lastMod
+                  ? `
                 <div style="margin-top:10px; padding-top:10px; border-top:1px solid rgba(var(--md-sys-rgb-on-surface),0.08); font-size:12px;">
                   <div><strong>最近产物：</strong><code>${esc(lastMod.moduleId)}</code></div>
                   <div class="of-setting-sub md3-mono of-prop-path" style="margin:3px 0 6px;">${esc(lastMod.zipPath)}</div>
                   <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(lastMod.outputDir)}">打开目录</button>
                 </div>
-              ` : ''}
+              `
+                  : ''
+              }
             </div>
           </div>
         </div>
-      ` : '<p class="of-setting-sub" style="margin:0;">选择在线设备后点击「读取已安装应用」。</p>'}
+      `
+          : '<p class="of-setting-sub" style="margin:0;">选择在线设备后点击「读取已安装应用」。</p>'
+      }
     </div>`;
 }
 
@@ -205,17 +229,22 @@ function kvRow(label: string, val?: string | number | null): string {
 function renderFilteredPropsTableBody(info: ADBDeviceInfo, filter: string): string {
   const all = info.allProps ?? [];
   const q = filter.trim().toLowerCase();
-  const matched = q
-    ? all.filter(p => p.key.toLowerCase().includes(q) || p.value.toLowerCase().includes(q))
-    : all;
+  const matched = q ? all.filter((p) => p.key.toLowerCase().includes(q) || p.value.toLowerCase().includes(q)) : all;
   if (!matched.length) {
     return `<tr><td colspan="2" class="of-setting-sub">无匹配属性（共 ${all.length} 项）</td></tr>`;
   }
   const shown = matched.slice(0, 300);
-  return shown.map(p => `<tr><td class="md3-mono" style="width:44%;">${esc(p.key)}</td><td class="md3-mono of-prop-path">${esc(p.value)}</td></tr>`).join('')
-    + (matched.length > shown.length
+  return (
+    shown
+      .map(
+        (p) =>
+          `<tr><td class="md3-mono" style="width:44%;">${esc(p.key)}</td><td class="md3-mono of-prop-path">${esc(p.value)}</td></tr>`,
+      )
+      .join('') +
+    (matched.length > shown.length
       ? `<tr><td colspan="2" class="of-setting-sub">匹配 ${matched.length} 项，当前展示前 ${shown.length} 项；请输入更精确关键词或导出完整 JSON 查看全部。</td></tr>`
-      : '');
+      : '')
+  );
 }
 
 function renderDeviceOverviewPanel(app: OmniForgeApp, info: ADBDeviceInfo): string {
@@ -229,10 +258,16 @@ function renderDeviceOverviewPanel(app: OmniForgeApp, info: ADBDeviceInfo): stri
           <span class="of-setting-sub" style="margin-left:8px;">序列号 <code>${esc(info.serial)}</code> · 属性 ${propsCount} 项</span>
         </div>
         <div class="of-super-controls">
-          ${info.kernelVersion && info.kernelVersion !== '未读到'
-            ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-send-p5-kernel">内核带入 P5 预检</button>` : ''}
-          ${info.deviceCode && info.deviceCode !== '未读到'
-            ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-send-scheme-model">机型带入方案匹配</button>` : ''}
+          ${
+            info.kernelVersion && info.kernelVersion !== '未读到'
+              ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-send-p5-kernel">内核带入 P5 预检</button>`
+              : ''
+          }
+          ${
+            info.deviceCode && info.deviceCode !== '未读到'
+              ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-send-scheme-model">机型带入方案匹配</button>`
+              : ''
+          }
           <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dev-read-info">刷新设备概览</button>
           <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-export-info">导出概览 (JSON)</button>
         </div>
@@ -326,12 +361,16 @@ function renderDeviceOverviewPanel(app: OmniForgeApp, info: ADBDeviceInfo): stri
 
         <div class="md3-card-filled" style="padding:12px 14px;">
           <strong style="display:block; margin-bottom:8px;">4. 关键分区文件系统与容量（${parts.length} 项）</strong>
-          ${parts.length ? `
+          ${
+            parts.length
+              ? `
             <div class="of-super-partitions" style="max-height:360px; margin-block:0;">
               <table class="of-table">
                 <thead><tr><th>挂载点</th><th>文件系统</th><th>总容量</th><th>已用</th><th>可用</th><th>占用</th></tr></thead>
                 <tbody>
-                  ${parts.map(p => `
+                  ${parts
+                    .map(
+                      (p) => `
                     <tr>
                       <td class="md3-mono">${esc(p.mountPoint)}</td>
                       <td class="md3-mono"><strong>${esc(p.filesystem)}</strong>${p.mountFlags ? ` <span class="of-setting-sub">(${esc(p.mountFlags)})</span>` : ''}</td>
@@ -340,14 +379,20 @@ function renderDeviceOverviewPanel(app: OmniForgeApp, info: ADBDeviceInfo): stri
                       <td>${esc(p.available)}</td>
                       <td>${esc(p.usePercent)}</td>
                     </tr>
-                  `).join('')}
+                  `,
+                    )
+                    .join('')}
                 </tbody>
               </table>
-            </div>` : '<p class="of-setting-sub">未读到分区挂载信息。</p>'}
+            </div>`
+              : '<p class="of-setting-sub">未读到分区挂载信息。</p>'
+          }
         </div>
       </div>
 
-      ${propsCount > 0 ? `
+      ${
+        propsCount > 0
+          ? `
         <details>
           <summary><strong>5. 全部系统属性只读检视（getprop 共 ${propsCount} 项）</strong></summary>
           <div class="of-super-controls" style="margin:6px 0 8px;">
@@ -361,7 +406,9 @@ function renderDeviceOverviewPanel(app: OmniForgeApp, info: ADBDeviceInfo): stri
               <tbody data-role="dev-props-tbody">${renderFilteredPropsTableBody(info, app.devPropFilter)}</tbody>
             </table>
           </div>
-        </details>` : ''}
+        </details>`
+          : ''
+      }
     </div>`;
 }
 
@@ -412,13 +459,22 @@ function dictCategoryLabel(cat: string): string {
   return DICT_CATEGORY_LABELS[cat] || cat;
 }
 
-function filterDictEntries(dict: LogDictEntry[], filter: string, category: string): { entry: LogDictEntry; origIndex: number }[] {
+function filterDictEntries(
+  dict: LogDictEntry[],
+  filter: string,
+  category: string,
+): { entry: LogDictEntry; origIndex: number }[] {
   const kw = filter.trim().toLowerCase();
   const res: { entry: LogDictEntry; origIndex: number }[] = [];
   for (let i = 0; i < dict.length; i++) {
     const e = dict[i];
     if (category && category !== 'all' && e.category !== category) continue;
-    if (kw && !e.keyword.toLowerCase().includes(kw) && !e.translation.toLowerCase().includes(kw) && !e.category.toLowerCase().includes(kw)) {
+    if (
+      kw &&
+      !e.keyword.toLowerCase().includes(kw) &&
+      !e.translation.toLowerCase().includes(kw) &&
+      !e.category.toLowerCase().includes(kw)
+    ) {
       continue;
     }
     res.push({ entry: e, origIndex: i });
@@ -426,7 +482,11 @@ function filterDictEntries(dict: LogDictEntry[], filter: string, category: strin
   return res;
 }
 
-function renderFilteredDictTableBody(dict: LogDictEntry[], filter: string, category: string): { html: string; shown: number; totalMatched: number } {
+function renderFilteredDictTableBody(
+  dict: LogDictEntry[],
+  filter: string,
+  category: string,
+): { html: string; shown: number; totalMatched: number } {
   const matched = filterDictEntries(dict, filter, category);
   const sliced = matched.slice(0, 120);
   if (sliced.length === 0) {
@@ -436,17 +496,22 @@ function renderFilteredDictTableBody(dict: LogDictEntry[], filter: string, categ
       totalMatched: 0,
     };
   }
-  const rows = sliced.map(({ entry: e, origIndex }) => `
+  const rows = sliced
+    .map(
+      ({ entry: e, origIndex }) => `
     <tr>
       <td class="md3-mono">${esc(e.keyword)}</td>
       <td>${esc(e.translation)}</td>
       <td class="of-setting-sub">${e.match === 'regex' ? '正则' : '子串'} · ${esc(dictCategoryLabel(e.category))}</td>
       <td><button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-dev-dict-del="${origIndex}">删除</button></td>
     </tr>
-  `).join('');
-  const tail = matched.length > sliced.length
-    ? `<tr><td colspan="4" class="of-setting-sub" style="text-align:center;">已显示前 ${sliced.length} 条（共命中 ${matched.length} 条），请输入关键词进一步缩小范围。</td></tr>`
-    : '';
+  `,
+    )
+    .join('');
+  const tail =
+    matched.length > sliced.length
+      ? `<tr><td colspan="4" class="of-setting-sub" style="text-align:center;">已显示前 ${sliced.length} 条（共命中 ${matched.length} 条），请输入关键词进一步缩小范围。</td></tr>`
+      : '';
   return { html: rows + tail, shown: sliced.length, totalMatched: matched.length };
 }
 
@@ -461,7 +526,9 @@ async function syncRetranslateCurrentLogs(app: OmniForgeApp, silentWhenEmpty = t
     app.deviceLogViewer.setEntries(res.data.entries ?? []);
     if (!silentWhenEmpty) {
       const pct = Math.round((res.data.translatedLines / res.data.totalLines) * 100);
-      app.showNotice(`已用最新词典与句式引擎重新翻译 ${res.data.translatedLines}/${res.data.totalLines} 行（覆盖率 ${pct}%）`);
+      app.showNotice(
+        `已用最新词典与句式引擎重新翻译 ${res.data.translatedLines}/${res.data.totalLines} 行（覆盖率 ${pct}%）`,
+      );
     }
   } else if (!silentWhenEmpty) {
     app.showNotice('当前日志区暂无已捕获或回放的日志行。');
@@ -487,12 +554,14 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
       </div>
 
       <div class="of-super-controls" style="margin-top:8px;">
-        ${app.devBackend === 'adb_server_tcp'
-          ? `<input type="text" class="md3-input md3-mono" style="width:min(100%, 180px); max-width:100%;" data-dev-field="serverAddr" placeholder="127.0.0.1:5037" value="${esc(app.devServerAddr)}" />`
-          : `<input type="text" class="md3-input md3-mono" style="width:min(100%, 220px); max-width:100%;" data-dev-field="adbPath" placeholder="adb 或完整 adb.exe 路径" value="${esc(app.devADBPath)}" />`}
+        ${
+          app.devBackend === 'adb_server_tcp'
+            ? `<input type="text" class="md3-input md3-mono" style="width:min(100%, 180px); max-width:100%;" data-dev-field="serverAddr" placeholder="127.0.0.1:5037" value="${esc(app.devServerAddr)}" />`
+            : `<input type="text" class="md3-input md3-mono" style="width:min(100%, 220px); max-width:100%;" data-dev-field="adbPath" placeholder="adb 或完整 adb.exe 路径" value="${esc(app.devADBPath)}" />`
+        }
         <select class="md3-input" style="min-width:min(100%, 210px); max-width:100%;" data-dev-select="serial">
           <option value="">${app.devDevices.length ? '选择已连接设备…' : '暂无在线设备（可刷新或无线连接）'}</option>
-          ${app.devDevices.map(d => `<option value="${esc(d.serial)}" ${app.devSelectedSerial === d.serial ? 'selected' : ''}>${esc(d.serial)} [${esc(d.state)}] ${esc(d.model || d.device || '')}</option>`).join('')}
+          ${app.devDevices.map((d) => `<option value="${esc(d.serial)}" ${app.devSelectedSerial === d.serial ? 'selected' : ''}>${esc(d.serial)} [${esc(d.state)}] ${esc(d.model || d.device || '')}</option>`).join('')}
         </select>
         <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="dev-read-info" ${app.devSelectedSerial ? '' : 'disabled'}>读取设备全景概览</button>
         <input type="text" class="md3-input md3-mono" style="width:min(100%, 170px); max-width:100%;" data-dev-field="wirelessAddr" placeholder="无线 IP:端口" value="${esc(app.devWirelessAddr)}" />
@@ -521,7 +590,9 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
         <span data-role="devlog-live-error" style="color:var(--md-sys-color-error);">${st.lastError ? ` · ${esc(st.lastError)}` : ''}</span>
       </p>
 
-      ${analysis ? `
+      ${
+        analysis
+          ? `
         <div class="md3-card-filled" style="margin-top:10px; padding:10px 12px;">
           <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:12.5px; margin-bottom:6px;">
             <strong>崩溃与开机分析结果（共 ${analysis.totalLines} 行）</strong>
@@ -530,12 +601,17 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
             <span>圈出开机异常段落：${analysis.bootFailureSegments.length} 段</span>
           </div>
           ${analysis.bootMilestones.length ? `<p class="of-setting-sub">开机里程碑：${esc(analysis.bootMilestones.join(' → '))}</p>` : ''}
-          ${analysis.crashes.length ? `
+          ${
+            analysis.crashes.length
+              ? `
             <div class="of-super-partitions" style="max-height:160px; margin-top:6px;">
               <table class="of-table">
                 <thead><tr><th>行号</th><th>时间</th><th>类型</th><th>标签</th><th>摘要</th></tr></thead>
                 <tbody>
-                  ${analysis.crashes.slice(0, 50).map(c => `
+                  ${analysis.crashes
+                    .slice(0, 50)
+                    .map(
+                      (c) => `
                     <tr>
                       <td class="md3-mono">#${c.lineId}</td>
                       <td class="md3-mono">${esc(c.timestamp)}</td>
@@ -543,20 +619,34 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
                       <td class="md3-mono">${esc(c.tag)}</td>
                       <td>${esc(c.summary)}</td>
                     </tr>
-                  `).join('')}
+                  `,
+                    )
+                    .join('')}
                 </tbody>
               </table>
-            </div>` : '<p class="of-setting-sub" style="margin-top:4px;">未检出 FATAL / panic / bootloop / avc denied 异常。</p>'}
-          ${analysis.bootFailureSegments.length ? `
+            </div>`
+              : '<p class="of-setting-sub" style="margin-top:4px;">未检出 FATAL / panic / bootloop / avc denied 异常。</p>'
+          }
+          ${
+            analysis.bootFailureSegments.length
+              ? `
             <div style="margin-top:8px;">
-              ${analysis.bootFailureSegments.map(seg => `
+              ${analysis.bootFailureSegments
+                .map(
+                  (seg) => `
                 <details style="margin-top:4px;">
                   <summary style="cursor:pointer; font-size:12.5px;"><strong>${esc(seg.title)}</strong>（#${seg.startLineId}–#${seg.endLineId} · ${esc(seg.reason)}）</summary>
                   <pre class="md3-mono" style="margin:4px 0 0; padding:8px; background:var(--md-sys-color-surface-container-lowest); border-radius:6px; overflow-x:auto; font-size:11.5px;">${esc(seg.lines.join('\n'))}</pre>
                 </details>
-              `).join('')}
-            </div>` : ''}
-        </div>` : ''}
+              `,
+                )
+                .join('')}
+            </div>`
+              : ''
+          }
+        </div>`
+          : ''
+      }
     </div>
 
     ${renderADBPackageAuditCard(app)}
@@ -608,14 +698,14 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
       </div>
 
       ${(() => {
-        const cats = Array.from(new Set(app.devDict.map(e => e.category))).sort();
+        const cats = Array.from(new Set(app.devDict.map((e) => e.category))).sort();
         const tbl = renderFilteredDictTableBody(app.devDict, app.devDictFilter, app.devDictCategory);
         return `
         <div class="of-super-controls" style="margin-top:8px;">
           <input type="text" class="md3-input" style="width:min(100%, 240px); max-width:100%;" data-action="dev-dict-filter" placeholder="搜索词典关键词或中文释义..." value="${esc(app.devDictFilter)}" />
           <select class="md3-input" data-dev-select="dictCatFilter">
             <option value="all" ${app.devDictCategory === 'all' ? 'selected' : ''}>全部分类 (${app.devDict.length})</option>
-            ${cats.map(c => `<option value="${esc(c)}" ${app.devDictCategory === c ? 'selected' : ''}>${esc(dictCategoryLabel(c))}</option>`).join('')}
+            ${cats.map((c) => `<option value="${esc(c)}" ${app.devDictCategory === c ? 'selected' : ''}>${esc(dictCategoryLabel(c))}</option>`).join('')}
           </select>
           <span class="of-setting-sub" data-role="dev-dict-count">命中 ${tbl.totalMatched} / ${app.devDict.length} 条</span>
         </div>
@@ -632,7 +722,7 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
 }
 
 export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void {
-  root.querySelectorAll<HTMLButtonElement>('[data-dev-backend]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-dev-backend]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const b = btn.dataset.devBackend;
       if (b === 'adb_server_tcp' || b === 'adb_cli') {
@@ -641,7 +731,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
       }
     });
   });
-  root.querySelectorAll<HTMLInputElement>('[data-dev-field]').forEach(inp => {
+  root.querySelectorAll<HTMLInputElement>('[data-dev-field]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const f = inp.dataset.devField;
       if (f === 'serverAddr') app.devServerAddr = inp.value;
@@ -678,7 +768,9 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     app.projectTab = 'verify';
     app.highlightedAnchor = 'mod-precheck-ext';
     app.showNotice(`已将设备内核版本 ${m[0]} 带入 P5 EROFS 兼容预检。`);
-    requestAnimationFrame(() => document.getElementById('mod-precheck-ext')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    requestAnimationFrame(() =>
+      document.getElementById('mod-precheck-ext')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    );
   });
   root.querySelector('[data-action="dev-send-scheme-model"]')?.addEventListener('click', () => {
     const code = app.devInfo?.deviceCode ?? '';
@@ -688,7 +780,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     app.switchZone('schemes');
     app.showNotice(`已将设备机型代号 ${code} 带入方案命中测试。`);
   });
-  root.querySelectorAll<HTMLSelectElement>('[data-dev-select]').forEach(sel => {
+  root.querySelectorAll<HTMLSelectElement>('[data-dev-select]').forEach((sel) => {
     sel.addEventListener('change', () => {
       const key = sel.dataset.devSelect;
       if (key === 'serial') {
@@ -710,13 +802,18 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     const res = await Backend.listADBDevices(app.devBackend, app.devADBPath, app.devServerAddr);
     if (res.error) return app.showError(res.error);
     app.devDevices = res.data ?? [];
-    if (!app.devDevices.some(d => d.serial === app.devSelectedSerial)) {
+    if (!app.devDevices.some((d) => d.serial === app.devSelectedSerial)) {
       app.devSelectedSerial = app.devDevices[0]?.serial ?? '';
     }
     // Auto-read full device overview when an authorized online device is selected
-    const activeDev = app.devDevices.find(d => d.serial === app.devSelectedSerial);
+    const activeDev = app.devDevices.find((d) => d.serial === app.devSelectedSerial);
     if (activeDev && activeDev.state === 'device') {
-      const infoRes = await Backend.getADBDeviceInfo(app.devBackend, app.devADBPath, app.devServerAddr, activeDev.serial);
+      const infoRes = await Backend.getADBDeviceInfo(
+        app.devBackend,
+        app.devADBPath,
+        app.devServerAddr,
+        activeDev.serial,
+      );
       if (infoRes.ok && infoRes.data) {
         app.devInfo = infoRes.data;
       }
@@ -725,12 +822,23 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     app.render();
   });
   root.querySelector('[data-action="dev-pair"]')?.addEventListener('click', async () => {
-    const res = await Backend.pairADBWireless(app.devBackend, app.devADBPath, app.devServerAddr, app.devWirelessAddr, app.devWirelessCode);
+    const res = await Backend.pairADBWireless(
+      app.devBackend,
+      app.devADBPath,
+      app.devServerAddr,
+      app.devWirelessAddr,
+      app.devWirelessCode,
+    );
     if (res.error) return app.showError(res.error);
     app.showNotice(`无线配对响应：${res.data || '完成'}`);
   });
   root.querySelector('[data-action="dev-connect"]')?.addEventListener('click', async () => {
-    const res = await Backend.connectADBWireless(app.devBackend, app.devADBPath, app.devServerAddr, app.devWirelessAddr);
+    const res = await Backend.connectADBWireless(
+      app.devBackend,
+      app.devADBPath,
+      app.devServerAddr,
+      app.devWirelessAddr,
+    );
     if (res.error) return app.showError(res.error);
     app.showNotice(`无线连接响应：${res.data || '完成'}`);
     const list = await Backend.listADBDevices(app.devBackend, app.devADBPath, app.devServerAddr);
@@ -740,10 +848,15 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     }
     app.render();
   });
-  root.querySelectorAll('[data-action="dev-read-info"]').forEach(btn => {
+  root.querySelectorAll('[data-action="dev-read-info"]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!app.devSelectedSerial) return;
-      const res = await Backend.getADBDeviceInfo(app.devBackend, app.devADBPath, app.devServerAddr, app.devSelectedSerial);
+      const res = await Backend.getADBDeviceInfo(
+        app.devBackend,
+        app.devADBPath,
+        app.devServerAddr,
+        app.devSelectedSerial,
+      );
       if (res.error) return app.showError(res.error);
       app.devInfo = res.data ?? null;
       app.render();
@@ -771,13 +884,15 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
       if (res.error) return app.showError(res.error);
       app.adbPkgAuditReport = res.data ?? null;
       app.adbPkgSelectedPaths?.clear();
-      app.showNotice(`只读审计完成：共 ${res.data?.totalCount ?? 0} 个应用（百科命中 ${res.data?.knownCount ?? 0} · 推荐精简 ${res.data?.recommendedCount ?? 0}）`);
+      app.showNotice(
+        `只读审计完成：共 ${res.data?.totalCount ?? 0} 个应用（百科命中 ${res.data?.knownCount ?? 0} · 推荐精简 ${res.data?.recommendedCount ?? 0}）`,
+      );
     } finally {
       app.adbPkgAuditLoading = false;
       app.render();
     }
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-adb-pkg-filter]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-adb-pkg-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       app.adbPkgSafetyFilter = (btn.dataset.adbPkgFilter || 'all') as typeof app.adbPkgSafetyFilter;
       app.render();
@@ -800,7 +915,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     app.adbPkgSystemOnly = (ev.currentTarget as HTMLInputElement).checked;
     app.render();
   });
-  root.querySelectorAll<HTMLInputElement>('[data-adb-pkg-pick]').forEach(cb => {
+  root.querySelectorAll<HTMLInputElement>('[data-adb-pkg-pick]').forEach((cb) => {
     cb.addEventListener('change', () => {
       const p = cb.dataset.adbPkgPick!;
       if (cb.checked) app.adbPkgSelectedPaths.add(p);
@@ -826,38 +941,35 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
   root.querySelector('[data-action="adb-pkg-build-module"]')?.addEventListener('click', async () => {
     if (!app.adbPkgSelectedPaths.size) return;
     const outRoot = app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '';
-    const modName = (app.adbPkgModuleName || '').trim() || `OmniForge 无损精简模块 (${app.devInfo?.deviceCode || app.devSelectedSerial || 'device'})`;
-    const res = await Backend.buildModuleFromADBPackageAudit(
-      Array.from(app.adbPkgSelectedPaths),
-      modName,
-      outRoot,
-    );
+    const modName =
+      (app.adbPkgModuleName || '').trim() ||
+      `OmniForge 无损精简模块 (${app.devInfo?.deviceCode || app.devSelectedSerial || 'device'})`;
+    const res = await Backend.buildModuleFromADBPackageAudit(Array.from(app.adbPkgSelectedPaths), modName, outRoot);
     if (res.error) app.showError(res.error);
     else app.showNotice(`已提交无损 Systemless 精简模块生成任务（${app.adbPkgSelectedPaths.size} 项）`);
   });
-  root.querySelector<HTMLSelectElement>('[data-adb-preset-select]')?.addEventListener('change', ev => {
+  root.querySelector<HTMLSelectElement>('[data-adb-preset-select]')?.addEventListener('change', (ev) => {
     app.selectedDebloatPresetId = (ev.currentTarget as HTMLSelectElement).value;
     app.render();
   });
-  root.querySelector<HTMLInputElement>('[data-adb-preset-name]')?.addEventListener('input', ev => {
+  root.querySelector<HTMLInputElement>('[data-adb-preset-name]')?.addEventListener('input', (ev) => {
     app.debloatPresetNameDraft = (ev.currentTarget as HTMLInputElement).value;
   });
   root.querySelector('[data-action="adb-apply-preset"]')?.addEventListener('click', () => {
     const presets = app.debloatPresets ?? [];
-    const targetId = app.selectedDebloatPresetId && presets.some(p => p.id === app.selectedDebloatPresetId)
-      ? app.selectedDebloatPresetId
-      : (presets[0]?.id ?? '');
-    const preset = presets.find(p => p.id === targetId);
+    const targetId =
+      app.selectedDebloatPresetId && presets.some((p) => p.id === app.selectedDebloatPresetId)
+        ? app.selectedDebloatPresetId
+        : (presets[0]?.id ?? '');
+    const preset = presets.find((p) => p.id === targetId);
     if (!preset || !app.adbPkgAuditReport) return;
     const normMount = (s: string) => s.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-    const pkgSet = new Set((preset.packages ?? []).map(s => s.trim().toLowerCase()).filter(Boolean));
+    const pkgSet = new Set((preset.packages ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean));
     const repSet = new Set((preset.replacePaths ?? []).map(normMount).filter(Boolean));
     let matched = 0;
     for (const it of app.adbPkgAuditReport.items ?? []) {
       if (!it.isSystem || it.removalSafety === 'unsafe' || !it.suggestedReplacePath) continue;
-      const hit =
-        pkgSet.has(it.packageName.trim().toLowerCase()) ||
-        repSet.has(normMount(it.suggestedReplacePath));
+      const hit = pkgSet.has(it.packageName.trim().toLowerCase()) || repSet.has(normMount(it.suggestedReplacePath));
       if (hit) {
         app.adbPkgSelectedPaths.add(it.suggestedReplacePath);
         matched++;
@@ -878,11 +990,14 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
   root.querySelector('[data-action="adb-save-preset"]')?.addEventListener('click', async () => {
     if (!app.adbPkgSelectedPaths.size) return;
     const picked = (app.adbPkgAuditReport?.items ?? []).filter(
-      it => it.suggestedReplacePath && app.adbPkgSelectedPaths.has(it.suggestedReplacePath),
+      (it) => it.suggestedReplacePath && app.adbPkgSelectedPaths.has(it.suggestedReplacePath),
     );
-    const packages = Array.from(new Set(picked.map(it => it.packageName).filter(Boolean)));
+    const packages = Array.from(new Set(picked.map((it) => it.packageName).filter(Boolean)));
     const replacePaths = Array.from(app.adbPkgSelectedPaths);
-    const name = (app.debloatPresetNameDraft ?? '').trim() || (app.adbPkgModuleName ?? '').trim() || `ADB 精简方案 (${replacePaths.length}项)`;
+    const name =
+      (app.debloatPresetNameDraft ?? '').trim() ||
+      (app.adbPkgModuleName ?? '').trim() ||
+      `ADB 精简方案 (${replacePaths.length}项)`;
     const res = await Backend.saveDebloatPreset({
       id: '',
       name,
@@ -904,7 +1019,13 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     if (!app.devSelectedSerial) return;
     app.deviceLogViewer.setEntries([]);
     app.devAnalysis = null;
-    const res = await Backend.startDeviceLogCapture(app.devBackend, app.devADBPath, app.devServerAddr, app.devSelectedSerial, app.devFilterSpec);
+    const res = await Backend.startDeviceLogCapture(
+      app.devBackend,
+      app.devADBPath,
+      app.devServerAddr,
+      app.devSelectedSerial,
+      app.devFilterSpec,
+    );
     if (res.error) return app.showError(res.error);
     if (res.data) app.devLogStatus = res.data;
     app.render();
@@ -955,7 +1076,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
   root.querySelector('[data-action="dev-trans-test"]')?.addEventListener('click', () => {
     void runPreview(app.devTransTestInput);
   });
-  root.querySelectorAll<HTMLButtonElement>('[data-dev-sample]').forEach(btn => {
+  root.querySelectorAll<HTMLButtonElement>('[data-dev-sample]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.devSample);
       const sample = QUICK_TRANSLATE_SAMPLES[idx];
@@ -979,7 +1100,10 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
   root.querySelector('[data-action="dev-export-translated"]')?.addEventListener('click', async () => {
     const res = await Backend.exportDeviceLogsDialog(true);
     if (res.error) return app.showError(res.error);
-    if (res.data?.outputPath) app.showNotice(`翻译版日志已导出：${res.data.outputPath}（命中 ${res.data.matchedLines}/${res.data.totalLines} 行）`);
+    if (res.data?.outputPath)
+      app.showNotice(
+        `翻译版日志已导出：${res.data.outputPath}（命中 ${res.data.matchedLines}/${res.data.totalLines} 行）`,
+      );
   });
   root.querySelector('[data-action="dev-open-dir"]')?.addEventListener('click', async () => {
     const res = await Backend.openDeviceLogDirectory();
@@ -990,7 +1114,12 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     app.devDictBusy = true;
     try {
       const next: LogDictEntry[] = [
-        { keyword: app.devDictNewKw.trim(), translation: app.devDictNewTrans.trim(), category: app.devDictNewCat.trim() || 'custom', match: app.devDictNewMatch },
+        {
+          keyword: app.devDictNewKw.trim(),
+          translation: app.devDictNewTrans.trim(),
+          category: app.devDictNewCat.trim() || 'custom',
+          match: app.devDictNewMatch,
+        },
         ...app.devDict,
       ];
       const res = await Backend.saveLogDictionary(next);
@@ -1035,7 +1164,9 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
       if (res.data) {
         app.devDict = res.data.entries ?? [];
         await syncRetranslateCurrentLogs(app, true);
-        app.showNotice(`已合并最新内置词库：新增 ${res.data.addedCount} 条，当前共 ${app.devDict.length} 条（自定义词条已完整保留）`);
+        app.showNotice(
+          `已合并最新内置词库：新增 ${res.data.addedCount} 条，当前共 ${app.devDict.length} 条（自定义词条已完整保留）`,
+        );
         app.render();
       }
     } finally {

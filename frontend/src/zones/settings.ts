@@ -247,9 +247,7 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.state.systemTheme = res.data;
       app.reapplyTheme();
       app.showNotice(
-        res.data.accentAvailable
-          ? `已同步系统强调色：${res.data.accentHex}`
-          : '系统强调色未读到，已保持默认回退色。',
+        res.data.accentAvailable ? `已同步系统强调色：${res.data.accentHex}` : '系统强调色未读到，已保持默认回退色。',
       );
     }
   });
@@ -357,10 +355,7 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
     btn.addEventListener('click', async () => {
       if (!app.state) return;
       const key = btn.dataset.browsePath as 'logDir' | 'projectsDir' | 'toolsWorkDir';
-      const cur =
-        key === 'logDir'
-          ? app.state.settings.logging.logDir
-          : app.state.settings.paths[key];
+      const cur = key === 'logDir' ? app.state.settings.logging.logDir : app.state.settings.paths[key];
       const res = await Backend.pickDirectoryDialog('选择目录（支持中文与空格路径）', cur);
       if (!res.ok) {
         if (res.error) app.showError(res.error);
@@ -406,5 +401,4 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.showNotice('成品命名模板已保存。');
     }
   });
-
 }

@@ -115,7 +115,12 @@ export interface FirmwareComparison {
   same: number;
   partitions: number;
   changedPartitions: number;
-  changes: { path: string; status: 'added' | 'removed' | 'modified'; before?: ComparisonEntry; after?: ComparisonEntry }[];
+  changes: {
+    path: string;
+    status: 'added' | 'removed' | 'modified';
+    before?: ComparisonEntry;
+    after?: ComparisonEntry;
+  }[];
 }
 
 export interface TaskSnapshot {
@@ -718,7 +723,15 @@ export interface FastbootPrecheckResult {
   replacements: FastbootReplacement[];
   blocked: boolean;
   checks: NonNullable<FastbootRepackResult['avb']['baseline']>;
-  hashRepairs: { kind: 'hash' | 'hashtree' | 'chain'; childSha256?: string; oldChildSha256?: string; member: string; vbmeta: string; partition: string; keySha256: string }[];
+  hashRepairs: {
+    kind: 'hash' | 'hashtree' | 'chain';
+    childSha256?: string;
+    oldChildSha256?: string;
+    member: string;
+    vbmeta: string;
+    partition: string;
+    keySha256: string;
+  }[];
   flagsRepairs?: FastbootFlagsRepair[];
   unchainedMembers?: string[];
   reportDir: string;
@@ -788,8 +801,24 @@ export interface FastbootRepackResult {
   preservedScripts: number;
   scripts?: string[];
   changes: { member: string; originalBytes: number; newBytes: number; sha256: string }[];
-  checksumUpdates?: { manifest: string; target: string; entry?: string; algorithm: 'md5' | 'crc32' | 'sparsecrc32'; before: string; after: string; downloadLimit?: number }[];
-  checksumIssues?: { manifest: string; target?: string; entry?: string; code: string; message: string; expected?: string; actual?: string }[];
+  checksumUpdates?: {
+    manifest: string;
+    target: string;
+    entry?: string;
+    algorithm: 'md5' | 'crc32' | 'sparsecrc32';
+    before: string;
+    after: string;
+    downloadLimit?: number;
+  }[];
+  checksumIssues?: {
+    manifest: string;
+    target?: string;
+    entry?: string;
+    code: string;
+    message: string;
+    expected?: string;
+    actual?: string;
+  }[];
   filesystemChecks?: FastbootFilesystemPrecheck;
   unchecked: string[];
   avb: {

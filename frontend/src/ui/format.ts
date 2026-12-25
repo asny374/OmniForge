@@ -1,11 +1,7 @@
 import type { PartitionWorkTreeSummary, ROMInfo, SourcedValue, TaskSnapshot } from '../types/models';
 
 export function esc(s: string): string {
-  return (s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 export function formatBytes(bytes: number): string {
@@ -19,11 +15,7 @@ export function formatBytes(bytes: number): string {
 export function sourceBadgeHtml<T>(sv: SourcedValue<T> | undefined): string {
   if (!sv) return '';
   const cls =
-    sv.source === 'project'
-      ? 'of-badge-project'
-      : sv.source === 'scheme'
-        ? 'of-badge-scheme'
-        : 'of-badge-global';
+    sv.source === 'project' ? 'of-badge-project' : sv.source === 'scheme' ? 'of-badge-scheme' : 'of-badge-global';
   return `<span class="of-badge ${cls}" title="当前生效值来源层级">${esc(sv.sourceLabel)}</span>`;
 }
 
@@ -64,11 +56,16 @@ export function describeFlashScript(relPath: string): string {
 
 export function describeAVBFlags(flags: number): string {
   switch (flags) {
-    case 0: return '0（启用全部校验）';
-    case 1: return '1（禁用 hashtree / dm-verity）';
-    case 2: return '2（禁用 verification）';
-    case 3: return '3（同时禁用 hashtree 与 verification）';
-    default: return `${flags}（未定义标志）`;
+    case 0:
+      return '0（启用全部校验）';
+    case 1:
+      return '1（禁用 hashtree / dm-verity）';
+    case 2:
+      return '2（禁用 verification）';
+    case 3:
+      return '3（同时禁用 hashtree 与 verification）';
+    default:
+      return `${flags}（未定义标志）`;
   }
 }
 
@@ -89,15 +86,11 @@ export function renderROMInfoSummary(info: ROMInfo, title = '机型与版本尾�
         <div><strong>${esc(info.regionLabel || '未读到')}</strong>${info.carrierLabel ? ` · ${esc(info.carrierLabel)}` : ''}</div>
       </div>
     </div>
-    ${info.notes?.length ? `<ul style="margin-top:6px;">${info.notes.map(n => `<li class="of-setting-sub">${esc(n)}</li>`).join('')}</ul>` : ''}
+    ${info.notes?.length ? `<ul style="margin-top:6px;">${info.notes.map((n) => `<li class="of-setting-sub">${esc(n)}</li>`).join('')}</ul>` : ''}
   </details>`;
 }
 
-export function pathRowHtml(
-  label: string,
-  val: string,
-  key: 'logDir' | 'projectsDir' | 'toolsWorkDir',
-): string {
+export function pathRowHtml(label: string, val: string, key: 'logDir' | 'projectsDir' | 'toolsWorkDir'): string {
   return `
     <div class="of-setting-row">
       <div style="flex:1; min-width:0;">
@@ -120,13 +113,15 @@ export function swatchRowHtml(name: string, hexes: string[]): string {
 }
 
 export function renderLiveTaskBanner(tasks: TaskSnapshot[], kinds?: ReadonlySet<string>): string {
-  const active = tasks.filter(t =>
-    (t.status === 'running' || t.status === 'queued') && (!kinds || kinds.has(t.kind)),
+  const active = tasks.filter(
+    (t) => (t.status === 'running' || t.status === 'queued') && (!kinds || kinds.has(t.kind)),
   );
   if (!active.length) return '';
   return `
     <div class="of-studio-progress" role="status" aria-live="polite" style="margin-bottom:12px;">
-      ${active.map(t => `
+      ${active
+        .map(
+          (t) => `
         <div style="display:flex; flex-direction:column; gap:6px;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13.5px;">
@@ -143,7 +138,9 @@ export function renderLiveTaskBanner(tasks: TaskSnapshot[], kinds?: ReadonlySet<
             <div class="md3-progress-fill" style="width:${Math.min(100, Math.max(0, t.percent)).toFixed(1)}%;"></div>
           </div>
         </div>
-      `).join('')}
+      `,
+        )
+        .join('')}
     </div>`;
 }
 
@@ -158,10 +155,14 @@ export function renderWorkTreeSelectHtml(
   return `
     <select class="md3-input" ${dataAttr} ${disabled ? 'disabled' : ''}>
       <option value="">${esc(placeholder)}</option>
-      ${workTrees.map(w => `
+      ${workTrees
+        .map(
+          (w) => `
         <option value="${esc(w.workTree)}" ${w.workTree === selectedValue ? 'selected' : ''}>
           ${esc(w.partition || '分区')} · ${esc(w.projectName)} (${esc((w.filesystem || '').toUpperCase())})
-        </option>`).join('')}
+        </option>`,
+        )
+        .join('')}
     </select>`;
 }
 
