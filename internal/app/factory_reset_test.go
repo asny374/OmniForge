@@ -111,7 +111,7 @@ func TestFactoryResetClearsOwnedProjectsAndRestoresDefaults(t *testing.T) {
 		t.Fatalf("factory reset failed: %+v", result.Error)
 	}
 	if result.Data.Settings.Appearance.ThemeMode != settings.ThemeSystem ||
-		result.Data.Settings.Paths.ProjectsDir != filepath.Join(dataRoot, "projects") ||
+		pathIdentity(result.Data.Settings.Paths.ProjectsDir) != pathIdentity(filepath.Join(dataRoot, "projects")) ||
 		result.Data.BuiltinScheme.LayerName != "小米线刷包通用" || len(result.Data.Tasks) != 0 {
 		t.Fatalf("defaults were not restored: %+v", result.Data)
 	}

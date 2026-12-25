@@ -766,7 +766,7 @@ func (l *Lab) RunThreeRouteExperiment(
 		if buildErr != nil {
 			rv.Outcome.Route = build.Route
 			rv.Outcome.RouteLabel = string(build.Route)
-			rv.BuildError = apperr.AsError(buildErr).Error()
+			rv.BuildError = apperr.AsError(buildErr).LogSummary()
 			return rv
 		}
 		rv.BuildSucceeded = true
