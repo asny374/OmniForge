@@ -62,7 +62,7 @@ jobs:
         run: |
           Compress-Archive -Path "$env:RUNNER_TEMP\OmniForge-Program\OmniForge.exe", "$env:RUNNER_TEMP\OmniForge-Program\plugins" -DestinationPath "$env:RUNNER_TEMP\OmniForge-win-x64.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OmniForge-win-x64
           path: ${{ runner.temp }}\OmniForge-win-x64.zip
