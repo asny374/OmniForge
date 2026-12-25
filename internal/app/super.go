@@ -78,12 +78,8 @@ func (s *Service) ExtractSuperPartition(previewID, name string) Response[string]
 		if err != nil {
 			return nil, err
 		}
-		space, err := sysinfo.QueryDiskSpace(root)
-		if err != nil {
+		if err := sysinfo.CheckRequiredDiskSpace(root, uint64(part.SizeBytes), "提取 super 逻辑分区 "+name); err != nil {
 			return nil, err
-		}
-		if uint64(part.SizeBytes) > space.FreeBytes {
-			return nil, apperr.New(apperr.CodeImageUnpackFailed, "工程所在磁盘空间不足，无法提取所选分区。", fmt.Sprintf("need=%d available=%d", part.SizeBytes, space.FreeBytes))
 		}
 		if err := os.MkdirAll(root, 0755); err != nil {
 			return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法创建工程目录。", root, err)

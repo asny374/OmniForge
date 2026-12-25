@@ -178,17 +178,16 @@ func (e *Engine) RepackExt4(ctx context.Context, req Ext4RepackRequest, report f
 	if err != nil {
 		return Ext4RepackResult{}, err
 	}
-	space, err := sysinfo.QueryDiskSpace(filepath.Dir(out))
-	if err != nil {
-		return Ext4RepackResult{}, err
-	}
 	// Allow space for the raw file, metadata script and optional sparse output.
 	need := uint64(len(nodes))*4096 + uint64(logical)
 	if wantSparse {
 		need += uint64(logical) + 1<<20
 	}
-	if space.FreeBytes < need || logical > math.MaxInt64/4 {
-		return Ext4RepackResult{}, apperr.New(apperr.CodeImageRepackFailed, "工程所在磁盘空间不足以暂存 ext4 成品。", fmt.Sprintf("required=%d free=%d", need, space.FreeBytes))
+	if logical > math.MaxInt64/4 {
+		return Ext4RepackResult{}, apperr.New(apperr.CodeImageRepackFailed, "目标 ext4 镜像逻辑容量超出安全范围。", fmt.Sprintf("logical=%d", logical))
+	}
+	if err := sysinfo.CheckRequiredDiskSpace(filepath.Dir(out), need, "回打包 ext4 镜像"); err != nil {
+		return Ext4RepackResult{}, err
 	}
 	tools, err := e.tools.EnsureExt4Tools(req.ToolsDir)
 	if err != nil {

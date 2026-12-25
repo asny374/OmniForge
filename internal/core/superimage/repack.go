@@ -112,12 +112,8 @@ func (i *Image) RepackWithOptions(ctx context.Context, tools toolset.PartitionPa
 	if err != nil {
 		return RepackResult{}, err
 	}
-	available, err := sysinfo.QueryDiskSpace(filepath.Dir(output))
-	if err != nil {
+	if err := sysinfo.CheckRequiredDiskSpace(filepath.Dir(output), stageBytes, "重组 super 动态分区镜像"); err != nil {
 		return RepackResult{}, err
-	}
-	if available.FreeBytes < stageBytes {
-		return RepackResult{}, apperr.New(apperr.CodeImageRepackFailed, "工程盘空间不足，无法暂存分区和重组镜像。", fmt.Sprintf("required=%d free=%d", stageBytes, available.FreeBytes))
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(output), ".super-repack-")
 	if err != nil {

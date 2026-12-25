@@ -21,6 +21,7 @@ import (
 	"omniforge/internal/core/avb"
 	"omniforge/internal/core/sparse"
 	"omniforge/internal/core/superimage"
+	"omniforge/internal/core/sysinfo"
 )
 
 type Replacement struct {
@@ -70,6 +71,14 @@ type manifestMember struct {
 func Repack(ctx context.Context, preview Preview, replacements []Replacement, output string, compression int, anchor *avb.TrustAnchor, report func(float64, string)) (RepackResult, error) {
 	if compression < gzip.NoCompression || compression > gzip.BestCompression {
 		return RepackResult{}, fmt.Errorf("invalid gzip compression level %d", compression)
+	}
+	if srcStat, sErr := os.Stat(preview.Source); sErr != nil {
+		return RepackResult{}, sysinfo.FormatSourceIOError("回打包线刷包前校验源文件", preview.Source, sErr)
+	} else if srcStat.Size() > 0 {
+		estNeed := uint64(srcStat.Size()) + uint64(srcStat.Size())/5 // ~1.2x source archive size
+		if err := sysinfo.CheckRequiredDiskSpace(filepath.Dir(output), estNeed, "回打包线刷包"); err != nil {
+			return RepackResult{}, err
+		}
 	}
 	progress := func(pct float64, message string) {
 		if report != nil {

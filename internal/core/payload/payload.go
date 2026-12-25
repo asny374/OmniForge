@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/sysinfo"
 )
 
 const (
@@ -132,7 +133,7 @@ func openPayloadSource(path string) (*payloadSource, error) {
 	cleanPath := filepath.Clean(path)
 	f, err := os.Open(cleanPath)
 	if err != nil {
-		return nil, apperr.Wrap(apperr.CodeFileNotFound, "无法打开 payload.bin 或 OTA 压缩包。", cleanPath, err)
+		return nil, sysinfo.FormatSourceIOError("打开 payload.bin / OTA 压缩包", cleanPath, err)
 	}
 	st, err := f.Stat()
 	if err != nil || st.IsDir() {
@@ -358,6 +359,15 @@ func ExtractPartitions(ctx context.Context, inputPath string, partitionNames []s
 	}
 
 	cleanOut := filepath.Clean(outDir)
+	var estimatedBytes uint64
+	for _, pu := range selected {
+		if pu.NewPartitionInfo != nil {
+			estimatedBytes += pu.NewPartitionInfo.Size
+		}
+	}
+	if err := sysinfo.CheckRequiredDiskSpace(cleanOut, estimatedBytes, "提取 payload.bin 分区"); err != nil {
+		return nil, err
+	}
 	imagesDir := filepath.Join(cleanOut, "images")
 	if err := os.MkdirAll(imagesDir, 0o755); err != nil {
 		return nil, apperr.Wrap(apperr.CodeImageUnpackFailed, "无法创建 payload 提取输出目录。", imagesDir, err)
@@ -571,8 +581,12 @@ func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDa
 		}
 	}
 
-	outPath := filepath.Join(imagesDir, safeName+".img")
-	f, err := os.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o644)
+	desiredOut := filepath.Join(imagesDir, safeName+".img")
+	outPath, _, uErr := sysinfo.ResolveUniqueOutputPath(desiredOut)
+	if uErr != nil {
+		return ExtractedPartition{}, uErr
+	}
+	f, err := os.OpenFile(outPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
 	if err != nil {
 		return ExtractedPartition{}, apperr.Wrap(apperr.CodeImageUnpackFailed, "无法创建分区输出文件。", outPath, err)
 	}

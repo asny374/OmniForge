@@ -59,14 +59,12 @@ func (l *Lab) RepackProject(ctx context.Context, req ProjectRequest, report func
 		return ProjectRepackResult{}, apperr.New(apperr.CodeInvalidPath, "不支持的输出格式选项，仅支持沿用原格式、Raw 或 Android Sparse。", req.OutputSparseMode)
 	}
 	if bundle.Meta.LogicalImageBytes > 0 {
-		if space, sErr := sysinfo.QueryDiskSpace(filepath.Dir(req.OutputImagePath)); sErr == nil {
-			need := uint64(bundle.Meta.LogicalImageBytes) * 2
-			if wantSparse {
-				need += uint64(bundle.Meta.LogicalImageBytes)
-			}
-			if space.FreeBytes < need {
-				return ProjectRepackResult{}, apperr.New(apperr.CodeInsufficientSpace, "工程所在磁盘空间不足以暂存与回读校验 EROFS 成品。", fmt.Sprintf("need=%d free=%d", need, space.FreeBytes))
-			}
+		need := uint64(bundle.Meta.LogicalImageBytes) * 2
+		if wantSparse {
+			need += uint64(bundle.Meta.LogicalImageBytes)
+		}
+		if err := sysinfo.CheckRequiredDiskSpace(filepath.Dir(req.OutputImagePath), need, "回打包 EROFS 镜像"); err != nil {
+			return ProjectRepackResult{}, err
 		}
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(req.OutputImagePath), ".erofs-build-")

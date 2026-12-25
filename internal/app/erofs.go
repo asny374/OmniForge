@@ -15,6 +15,7 @@ import (
 	"omniforge/internal/core/erofslab"
 	"omniforge/internal/core/fsctx"
 	"omniforge/internal/core/imgengine"
+	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
 )
 
@@ -126,7 +127,10 @@ func (s *Service) repackErofsInternal(req ErofsRepackOptions) Response[string] {
 			return nil, err
 		}
 		fileName := sanitizeOutputImgName(req.OutputFileName, bundle.Meta.PartitionName)
-		output := filepath.Join(dir, fileName)
+		output, _, uErr := sysinfo.ResolveUniqueOutputPath(filepath.Join(dir, fileName))
+		if uErr != nil {
+			return nil, uErr
+		}
 		reportPath := filepath.Join(reportDir, "erofs-repack-report.json")
 		complete := false
 		defer func() {

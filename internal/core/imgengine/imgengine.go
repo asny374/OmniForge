@@ -35,6 +35,7 @@ import (
 	"omniforge/internal/core/executil"
 	"omniforge/internal/core/fsctx"
 	"omniforge/internal/core/sparse"
+	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/toolset"
 )
 
@@ -116,7 +117,7 @@ func InspectImage(imgPath string) (ImageSummary, error) {
 	cleaned := filepath.Clean(strings.TrimSpace(imgPath))
 	st, err := os.Stat(cleaned)
 	if err != nil {
-		return ImageSummary{}, apperr.Wrap(apperr.CodeFileNotFound, "找不到指定的镜像文件。", cleaned, err)
+		return ImageSummary{}, sysinfo.FormatSourceIOError("探测分区镜像头", cleaned, err)
 	}
 	if st.IsDir() {
 		return ImageSummary{}, apperr.New(apperr.CodeInvalidPath, "所选路径是目录而非镜像文件。", cleaned)
@@ -310,6 +311,15 @@ func (e *Engine) UnpackImage(ctx context.Context, req UnpackRequest, progress fu
 	var srcHash string
 	rawImgPath := cleanImg
 	var tempUnsparsedPath string
+	if summary.LogicalBytes > 0 {
+		need := uint64(summary.LogicalBytes)
+		if summary.IsSparse {
+			need += uint64(summary.LogicalBytes)
+		}
+		if sErr := sysinfo.CheckRequiredDiskSpace(filepath.Dir(workDir), need, "解包 "+summary.Filesystem+" 分区镜像"); sErr != nil {
+			return UnpackResult{}, sErr
+		}
+	}
 	if summary.IsSparse {
 		report(5, "检测到 Android Sparse 镜像，正在单遍流式解稀疏并计算 SHA-256...")
 		tmpRoot := req.TempDir

@@ -182,7 +182,10 @@ func (s *Service) repackFastboot(previewID string, replacements []fastboot.Repla
 			return nil, err
 		}
 		stage := filepath.Join(dir, ".repack.tmp")
-		output := filepath.Join(dir, s.renderFastbootOutputStem(preview, "tgz")+".tgz")
+		output, _, uErr := sysinfo.ResolveUniqueOutputPath(filepath.Join(dir, s.renderFastbootOutputStem(preview, "tgz")+".tgz"))
+		if uErr != nil {
+			return nil, uErr
+		}
 		var reportDir, reportPath string
 		complete := false
 		defer func() {
