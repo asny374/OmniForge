@@ -1,11 +1,15 @@
 # OmniForge Reproducible Single-Command Build Script (Spec Section 0 & Section 12)
-# Builds frontend MD3 assets and compiles static pure-Go (CGO_ENABLED=0) Windows 11 desktop binary using locked vendor/ dependencies.
+# Builds frontend MD3 assets and compiles static pure-Go (CGO_ENABLED=0) Windows 11 desktop binary.
+# On a fresh clone it first downloads Go modules, vendors them and applies patches/*.patch
+# (see scripts/deps.ps1), so no pre-existing vendor/ or .toolchain/ is required.
 
 param([string]$OutputDirectory)
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $RepoRoot "scripts\env.ps1")
+. (Join-Path $RepoRoot "scripts\deps.ps1")
+Initialize-OmniForgeDeps -RepoRoot $RepoRoot
 
 Write-Host "[1/3] Building MD3 frontend assets (TypeScript strict check + Vite bundle)..."
 Set-Location (Join-Path $RepoRoot "frontend")

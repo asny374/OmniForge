@@ -38,4 +38,11 @@ if ($ExtraPaths.Count -gt 0) {
 
 # Spec Section 0: Pure Go build, CGO disabled
 $env:CGO_ENABLED = "0"
-$env:GOTOOLCHAIN = "local"
+if (Test-Path $PortableGoBin) {
+    # Portable toolchain is pinned; do not download another one.
+    $env:GOTOOLCHAIN = "local"
+} elseif (-not $env:GOTOOLCHAIN) {
+    # System Go: allow downloading the toolchain version named in go.mod,
+    # so a fresh clone builds even with an older Go installed.
+    $env:GOTOOLCHAIN = "auto"
+}

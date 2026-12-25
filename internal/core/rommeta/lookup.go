@@ -5,7 +5,6 @@ package rommeta
 
 import (
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -158,7 +157,12 @@ func Inspect(input string) Info {
 		return info
 	}
 
-	base := filepath.Base(raw)
+	// Accept both separators: input is usually a Windows path, but parsing
+	// must not depend on the host OS path rules.
+	base := raw
+	if idx := strings.LastIndexAny(raw, `/\`); idx >= 0 {
+		base = raw[idx+1:]
+	}
 	stem := stripArchiveExts(base)
 
 	// 1. Parse Xiaomi fastboot filename prefix (<codename>[_<region>]_images_...).

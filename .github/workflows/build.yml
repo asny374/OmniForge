@@ -1,0 +1,51 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Test
+        shell: pwsh
+        run: .\scripts\test.ps1
+
+      - name: Frontend tests
+        shell: pwsh
+        run: |
+          node frontend/prop-links.test.cjs
+          node frontend/batch-remove.test.cjs
+          node frontend/frontend-fixes.test.cjs
+
+      - name: Build
+        shell: pwsh
+        run: .\scripts\build.ps1 -OutputDirectory "$env:RUNNER_TEMP\OmniForge-Program"
+
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "$env:RUNNER_TEMP\OmniForge-Program\OmniForge.exe", "$env:RUNNER_TEMP\OmniForge-Program\plugins" -DestinationPath "$env:RUNNER_TEMP\OmniForge-win-x64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OmniForge-win-x64
+          path: ${{ runner.temp }}\OmniForge-win-x64.zip
