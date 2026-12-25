@@ -34,11 +34,11 @@ jobs:
         run: |
           npm --prefix frontend ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node frontend/prop-links.test.cjs
+          npm --prefix frontend run typecheck
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node frontend/batch-remove.test.cjs
+          npm --prefix frontend run format:check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node frontend/frontend-fixes.test.cjs
+          npm --prefix frontend test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
