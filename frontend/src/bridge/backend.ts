@@ -44,6 +44,8 @@ import type {
   LogDictMergeResult,
   LogEntry,
   LogFilter,
+  MigrationExportResult,
+  MigrationImportResult,
   OdexStripResult,
   PartitionWorkTreeSummary,
   PayloadInspection,
@@ -107,6 +109,8 @@ interface WailsServiceBinding {
   DownloadUpdate(req: DownloadUpdateRequest): Promise<ApiResponse<string>>;
   GetStagedUpdate(): Promise<ApiResponse<StagedUpdate | null>>;
   ApplyStagedUpdate(): Promise<ApiResponse<boolean>>;
+  ExportSettingsMigrationPackDialog(): Promise<ApiResponse<MigrationExportResult>>;
+  ImportSettingsMigrationPackDialog(): Promise<ApiResponse<MigrationImportResult>>;
   QueryDiskSpace(dirPath: string): Promise<ApiResponse<DiskSpaceInfo>>;
   GetTasks(): Promise<ApiResponse<TaskSnapshot[]>>;
   CancelTask(taskId: string): Promise<ApiResponse<boolean>>;
@@ -952,6 +956,8 @@ export const Backend = {
   applyStagedUpdate: () => getService().ApplyStagedUpdate(),
   openExternalURL: (rawURL: string) => getService().OpenExternalURL(rawURL),
   openAppDirectory: () => getService().OpenAppDirectory(),
+  exportSettingsMigrationPackDialog: () => getService().ExportSettingsMigrationPackDialog(),
+  importSettingsMigrationPackDialog: () => getService().ImportSettingsMigrationPackDialog(),
   unpackFastbootSelection: (previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string) =>
     getService().UnpackFastbootSelection(previewId, members, penetrateSuper, outputRoot),
   unpackFastbootProjectBatch: (projectId: string, penetrateSuper: boolean) =>

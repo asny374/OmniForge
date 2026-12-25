@@ -38,6 +38,43 @@ type Store struct {
 	builtins []BuiltinDefinition
 }
 
+// Dir returns the root directory storing scheme YAML files.
+func (s *Store) Dir() string {
+	return s.dir
+}
+
+// ListCorruptedFiles scans schemes/user/ and returns filenames of corrupted YAML files that
+// are skipped during List() so callers can surface clear warnings without failing the list.
+func (s *Store) ListCorruptedFiles() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	userDir := filepath.Join(s.dir, "user")
+	dirEntries, err := os.ReadDir(userDir)
+	if err != nil {
+		return nil
+	}
+	var bad []string
+	for _, de := range dirEntries {
+		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".yaml") {
+			continue
+		}
+		id := strings.TrimSuffix(de.Name(), filepath.Ext(de.Name()))
+		if !safeIDRe.MatchString(id) || s.isBuiltinID(id) {
+			continue
+		}
+		fullPath := filepath.Join(userDir, de.Name())
+		raw, err := readBoundedFile(fullPath, maxSchemeFileBytes)
+		if err != nil {
+			bad = append(bad, de.Name())
+			continue
+		}
+		if _, err := ParseYAML(raw); err != nil {
+			bad = append(bad, de.Name())
+		}
+	}
+	return bad
+}
+
 var safeIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 // NewStore opens or initializes the scheme storage directory.

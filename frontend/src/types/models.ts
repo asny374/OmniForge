@@ -95,6 +95,24 @@ export interface StagedUpdate {
   downloadedAt: string;
 }
 
+export interface MigrationExportResult {
+  zipPath: string;
+  settingsIncluded: boolean;
+  schemeCount: number;
+  recipeCount: number;
+  exportedAt: string;
+}
+
+export interface MigrationImportResult {
+  zipPath: string;
+  backupDir?: string;
+  settingsImported: boolean;
+  schemeCount: number;
+  recipeCount: number;
+  relocatedFields?: string[];
+  importedAt: string;
+}
+
 export interface SourcedValue<T> {
   value: T;
   source: ValueSource;

@@ -1,0 +1,401 @@
+package settings
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/sysinfo"
+)
+
+const (
+	MigrationPackFormat      = "omniforge-migration-pack"
+	maxMigrationFileBytes    = 1 << 20  // 1 MiB per file
+	maxMigrationTotalBytes   = 16 << 20 // 16 MiB total
+	maxMigrationEntriesCount = 500
+)
+
+// MigrationManifest is written into manifest.json inside every exported migration zip.
+type MigrationManifest struct {
+	Format         string `json:"format"`
+	SchemaVersion  int    `json:"schemaVersion"`
+	ExportedAt     string `json:"exportedAt"`
+	SourceDataRoot string `json:"sourceDataRoot"`
+	SchemeCount    int    `json:"schemeCount"`
+	RecipeCount    int    `json:"recipeCount"`
+}
+
+// MigrationExportResult summarizes a completed settings/schemes/recipes migration zip export.
+type MigrationExportResult struct {
+	ZipPath          string `json:"zipPath"`
+	SettingsIncluded bool   `json:"settingsIncluded"`
+	SchemeCount      int    `json:"schemeCount"`
+	RecipeCount      int    `json:"recipeCount"`
+	ExportedAt       string `json:"exportedAt"`
+}
+
+// MigrationImportResult summarizes a completed migration zip import.
+type MigrationImportResult struct {
+	ZipPath          string   `json:"zipPath"`
+	BackupDir        string   `json:"backupDir,omitempty"`
+	SettingsImported bool     `json:"settingsImported"`
+	SchemeCount      int      `json:"schemeCount"`
+	RecipeCount      int      `json:"recipeCount"`
+	RelocatedFields  []string `json:"relocatedFields,omitempty"`
+	ImportedAt       string   `json:"importedAt"`
+}
+
+// ExportMigrationPack bundles settings.yaml, user schemes (schemes/user/*.yaml), and
+// recipes (recipes/*.yaml) into a portable zip archive.
+func ExportMigrationPack(destZipPath, dataRoot, settingsPath, schemesUserDir, recipesDir string) (MigrationExportResult, error) {
+	dest := strings.TrimSpace(destZipPath)
+	if dest == "" {
+		return MigrationExportResult{}, apperr.New(apperr.CodeInvalidPath, "迁移包导出路径不能为空。", "")
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建迁移包目标目录。", dest, err)
+	}
+
+	tmpPath := dest + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建迁移包临时文件。", tmpPath, err)
+	}
+	zw := zip.NewWriter(f)
+	cleanupTmp := func() {
+		_ = zw.Close()
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+	}
+
+	addFile := func(zipName string, data []byte) error {
+		w, err := zw.Create(zipName)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(data)
+		return err
+	}
+
+	settingsIncluded := false
+	if raw, err := os.ReadFile(settingsPath); err == nil && len(raw) > 0 {
+		if err := addFile("config/settings.yaml", raw); err != nil {
+			cleanupTmp()
+			return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入 settings.yaml 到迁移包失败。", settingsPath, err)
+		}
+		settingsIncluded = true
+	}
+
+	schemeCount := 0
+	if entries, err := os.ReadDir(schemesUserDir); err == nil {
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		for _, de := range entries {
+			if de.IsDir() {
+				continue
+			}
+			lower := strings.ToLower(de.Name())
+			if !strings.HasSuffix(lower, ".yaml") && !strings.HasSuffix(lower, ".yml") {
+				continue
+			}
+			raw, rErr := os.ReadFile(filepath.Join(schemesUserDir, de.Name()))
+			if rErr != nil || len(raw) > maxMigrationFileBytes {
+				continue
+			}
+			if err := addFile("schemes/user/"+de.Name(), raw); err != nil {
+				cleanupTmp()
+				return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入用户方案到迁移包失败。", de.Name(), err)
+			}
+			schemeCount++
+		}
+	}
+
+	recipeCount := 0
+	if entries, err := os.ReadDir(recipesDir); err == nil {
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		for _, de := range entries {
+			if de.IsDir() {
+				continue
+			}
+			lower := strings.ToLower(de.Name())
+			if !strings.HasSuffix(lower, ".yaml") && !strings.HasSuffix(lower, ".yml") {
+				continue
+			}
+			raw, rErr := os.ReadFile(filepath.Join(recipesDir, de.Name()))
+			if rErr != nil || len(raw) > maxMigrationFileBytes {
+				continue
+			}
+			if err := addFile("recipes/"+de.Name(), raw); err != nil {
+				cleanupTmp()
+				return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入修改配方到迁移包失败。", de.Name(), err)
+			}
+			recipeCount++
+		}
+	}
+
+	now := time.Now().Format("2006-01-02 15:04:05")
+	manifest := MigrationManifest{
+		Format:         MigrationPackFormat,
+		SchemaVersion:  CurrentSchemaVersion,
+		ExportedAt:     now,
+		SourceDataRoot: sysinfo.ExpandLongPath(dataRoot),
+		SchemeCount:    schemeCount,
+		RecipeCount:    recipeCount,
+	}
+	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		cleanupTmp()
+		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "序列化迁移包清单失败。", "", err)
+	}
+	if err := addFile("manifest.json", manifestBytes); err != nil {
+		cleanupTmp()
+		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入迁移包清单失败。", "", err)
+	}
+
+	if err := zw.Close(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "封装迁移包 zip 失败。", dest, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "关闭迁移包文件失败。", dest, err)
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		_ = os.Remove(dest)
+		if err2 := os.Rename(tmpPath, dest); err2 != nil {
+			_ = os.Remove(tmpPath)
+			return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "保存迁移包到目标位置失败。", dest, err2)
+		}
+	}
+
+	return MigrationExportResult{
+		ZipPath:          dest,
+		SettingsIncluded: settingsIncluded,
+		SchemeCount:      schemeCount,
+		RecipeCount:      recipeCount,
+		ExportedAt:       now,
+	}, nil
+}
+
+// ImportMigrationPack validates a migration zip, backs up existing overwritten files into
+// <dataRoot>/migration-backup-<timestamp>/, relocates settings paths belonging to an older
+// OmniForge_Data onto dataRoot, and writes settings, schemes, and recipes atomically.
+func ImportMigrationPack(
+	srcZipPath, dataRoot, settingsPath, schemesUserDir, recipesDir string,
+	validateScheme func([]byte) error,
+	validateRecipe func([]byte) error,
+) (MigrationImportResult, error) {
+	zr, err := zip.OpenReader(srcZipPath)
+	if err != nil {
+		return MigrationImportResult{}, apperr.Wrap(apperr.CodeCorruptedInput, "无法打开迁移包 zip 文件。", srcZipPath, err)
+	}
+	defer zr.Close()
+
+	if len(zr.File) > maxMigrationEntriesCount {
+		return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, "迁移包包含过多条目，结构异常。", srcZipPath)
+	}
+
+	var (
+		hasManifest   bool
+		manifest      MigrationManifest
+		settingsBytes []byte
+		schemes       = make(map[string][]byte)
+		recipes       = make(map[string][]byte)
+		totalRead     int64
+	)
+
+	for _, zf := range zr.File {
+		norm := strings.TrimPrefix(strings.ReplaceAll(zf.Name, "\\", "/"), "./")
+		if norm == "" || norm == "." || zf.FileInfo().IsDir() {
+			continue
+		}
+		if strings.HasPrefix(norm, "/") || strings.Contains(norm, ":") {
+			return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, "迁移包包含非法绝对路径条目。", zf.Name)
+		}
+		cleaned := path.Clean(norm)
+		if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+			return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, "迁移包包含路径穿越条目，已中止导入。", zf.Name)
+		}
+		if zf.Mode()&os.ModeSymlink != 0 {
+			return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, "迁移包包含不允许的符号链接，已中止导入。", zf.Name)
+		}
+
+		rc, err := zf.Open()
+		if err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeCorruptedInput, "读取迁移包条目失败。", zf.Name, err)
+		}
+		data, rErr := io.ReadAll(io.LimitReader(rc, maxMigrationFileBytes+1))
+		_ = rc.Close()
+		if rErr != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeCorruptedInput, "读取迁移包内容失败。", zf.Name, rErr)
+		}
+		if len(data) > maxMigrationFileBytes {
+			return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包中 %s 体积超过 1 MiB 限制。", cleaned), zf.Name)
+		}
+		totalRead += int64(len(data))
+		if totalRead > maxMigrationTotalBytes {
+			return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, "迁移包总大小超出安全限制。", srcZipPath)
+		}
+
+		switch {
+		case cleaned == "manifest.json":
+			if err := json.Unmarshal(data, &manifest); err != nil {
+				return MigrationImportResult{}, apperr.Wrap(apperr.CodeCorruptedInput, "迁移包 manifest.json 格式无效。", srcZipPath, err)
+			}
+			hasManifest = true
+		case cleaned == "config/settings.yaml":
+			settingsBytes = data
+		case strings.HasPrefix(cleaned, "schemes/user/"):
+			base := path.Base(cleaned)
+			if path.Dir(cleaned) != "schemes/user" || (!strings.HasSuffix(strings.ToLower(base), ".yaml") && !strings.HasSuffix(strings.ToLower(base), ".yml")) {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含非法方案文件路径：%s", cleaned), zf.Name)
+			}
+			schemes[base] = data
+		case strings.HasPrefix(cleaned, "recipes/"):
+			base := path.Base(cleaned)
+			if path.Dir(cleaned) != "recipes" || (!strings.HasSuffix(strings.ToLower(base), ".yaml") && !strings.HasSuffix(strings.ToLower(base), ".yml")) {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含非法配方文件路径：%s", cleaned), zf.Name)
+			}
+			recipes[base] = data
+		default:
+			return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含非预期条目 %q，已中止导入。", cleaned), zf.Name)
+		}
+	}
+
+	if !hasManifest || manifest.Format != MigrationPackFormat {
+		return MigrationImportResult{}, apperr.New(apperr.CodeUnsupportedFormat, "该 zip 不是有效的 OmniForge 配置迁移包（缺少或无效的 manifest.json）。", srcZipPath)
+	}
+	if manifest.SchemaVersion > CurrentSchemaVersion || manifest.SchemaVersion < 1 {
+		return MigrationImportResult{}, apperr.New(apperr.CodeSchemaIncompatible, fmt.Sprintf("迁移包版本 (%d) 与当前程序不兼容。", manifest.SchemaVersion), srcZipPath)
+	}
+
+	// Validate ALL payloads before touching disk!
+	var parsedSettings *GlobalSettings
+	var relocatedFields []string
+	if len(settingsBytes) > 0 {
+		s := GlobalSettings{Updates: UpdatesConfig{CheckOnStartup: true}}
+		if err := yaml.Unmarshal(settingsBytes, &s); err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeConfigParseFailed, "迁移包中的 settings.yaml 格式无效，已中止导入。", srcZipPath, err)
+		}
+		if err := ValidateAndNormalize(&s, dataRoot); err != nil {
+			return MigrationImportResult{}, err
+		}
+		// Relocate any paths anchored in source OmniForge_Data onto local dataRoot (external paths untouched).
+		relocatedFields = RelocateMovedDataPaths(&s, dataRoot, false)
+		parsedSettings = &s
+	}
+	for name, raw := range schemes {
+		if validateScheme != nil {
+			if err := validateScheme(raw); err != nil {
+				return MigrationImportResult{}, apperr.Wrap(apperr.CodeConfigParseFailed, fmt.Sprintf("迁移包中的方案文件 %s 校验失败，已中止导入。", name), name, err)
+			}
+		}
+	}
+	for name, raw := range recipes {
+		if validateRecipe != nil {
+			if err := validateRecipe(raw); err != nil {
+				return MigrationImportResult{}, apperr.Wrap(apperr.CodeConfigParseFailed, fmt.Sprintf("迁移包中的配方文件 %s 校验失败，已中止导入。", name), name, err)
+			}
+		}
+	}
+
+	// Backup any existing files that will be overwritten
+	ts := time.Now().Format("20060102-150405")
+	backupRoot := filepath.Join(dataRoot, "migration-backup-"+ts)
+	backupCreated := false
+	backupFile := func(src, relDst string) error {
+		if st, err := os.Stat(src); err != nil || st.IsDir() {
+			return nil
+		}
+		raw, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(backupRoot, relDst)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dst, raw, 0o644); err != nil {
+			return err
+		}
+		backupCreated = true
+		return nil
+	}
+
+	if parsedSettings != nil {
+		if err := backupFile(settingsPath, filepath.Join("config", "settings.yaml")); err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "备份现有 settings.yaml 失败。", settingsPath, err)
+		}
+	}
+	for name := range schemes {
+		if err := backupFile(filepath.Join(schemesUserDir, name), filepath.Join("schemes", "user", name)); err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "备份现有同名方案失败。", name, err)
+		}
+	}
+	for name := range recipes {
+		if err := backupFile(filepath.Join(recipesDir, name), filepath.Join("recipes", name)); err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "备份现有同名配方失败。", name, err)
+		}
+	}
+
+	// Write imported files atomically
+	writeAtomic := func(dst string, data []byte) error {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		tmp := dst + ".tmp"
+		if err := os.WriteFile(tmp, data, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			_ = os.Remove(dst)
+			return os.Rename(tmp, dst)
+		}
+		return nil
+	}
+
+	if parsedSettings != nil {
+		rawOut, err := yaml.Marshal(parsedSettings)
+		if err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "序列化导入的设置文件失败。", "", err)
+		}
+		header := "# OmniForge 全局设置文件 (人类可读 YAML，支持手动查看与备份)\n"
+		if err := writeAtomic(settingsPath, append([]byte(header), rawOut...)); err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入导入的 settings.yaml 失败。", settingsPath, err)
+		}
+	}
+	for name, raw := range schemes {
+		if err := writeAtomic(filepath.Join(schemesUserDir, name), raw); err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("写入导入方案 %s 失败。", name), name, err)
+		}
+	}
+	for name, raw := range recipes {
+		if err := writeAtomic(filepath.Join(recipesDir, name), raw); err != nil {
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("写入导入配方 %s 失败。", name), name, err)
+		}
+	}
+
+	resBackup := ""
+	if backupCreated {
+		resBackup = backupRoot
+	}
+	return MigrationImportResult{
+		ZipPath:          srcZipPath,
+		BackupDir:        resBackup,
+		SettingsImported: parsedSettings != nil,
+		SchemeCount:      len(schemes),
+		RecipeCount:      len(recipes),
+		RelocatedFields:  relocatedFields,
+		ImportedAt:       time.Now().Format("2006-01-02 15:04:05"),
+	}, nil
+}

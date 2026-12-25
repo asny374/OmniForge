@@ -40,6 +40,31 @@ func (s *Store) RootDir() string {
 	return s.rootDir
 }
 
+// ListCorruptedFiles scans the recipe directory and returns filenames of corrupted YAML files
+// skipped during List() so callers can notify the user without breaking the rest of the list.
+func (s *Store) ListCorruptedFiles() []string {
+	dirEntries, err := os.ReadDir(s.rootDir)
+	if err != nil {
+		return nil
+	}
+	var bad []string
+	for _, de := range dirEntries {
+		if de.IsDir() || !de.Type().IsRegular() {
+			continue
+		}
+		name := de.Name()
+		lower := strings.ToLower(name)
+		if !strings.HasSuffix(lower, ".yaml") && !strings.HasSuffix(lower, ".yml") {
+			continue
+		}
+		id := strings.TrimSuffix(name, filepath.Ext(name))
+		if _, err := s.Get(id); err != nil {
+			bad = append(bad, name)
+		}
+	}
+	return bad
+}
+
 // List loads all valid stored recipes sorted by ID.
 func (s *Store) List() ([]Entry, error) {
 	if err := os.MkdirAll(s.rootDir, 0755); err != nil {

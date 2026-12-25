@@ -152,9 +152,12 @@ func NewService(dataRoot string) (*Service, error) {
 	}
 
 	cfgPath := filepath.Join(absRoot, "config", "settings.yaml")
-	mgr, err := settings.LoadOrCreate(cfgPath, absRoot)
+	mgr, settingsRecovery, err := settings.LoadOrRecover(cfgPath, absRoot)
 	if err != nil {
 		return nil, err
+	}
+	if settingsRecovery != nil && settingsRecovery.Message != "" {
+		startupNotices = append(startupNotices, settingsRecovery.Message)
 	}
 	if err := installBuiltinScheme(absRoot); err != nil {
 		return nil, err
@@ -163,9 +166,15 @@ func NewService(dataRoot string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if badSchemes := schemeStore.ListCorruptedFiles(); len(badSchemes) > 0 {
+		startupNotices = append(startupNotices, fmt.Sprintf("已跳过损坏的用户方案文件（%s），其余方案正常加载。", strings.Join(badSchemes, "、")))
+	}
 	recipeStore, err := recipe.NewStore(filepath.Join(absRoot, "recipes"))
 	if err != nil {
 		return nil, err
+	}
+	if badRecipes := recipeStore.ListCorruptedFiles(); len(badRecipes) > 0 {
+		startupNotices = append(startupNotices, fmt.Sprintf("已跳过损坏的修改配方文件（%s），其余配方正常加载。", strings.Join(badRecipes, "、")))
 	}
 	if active, err := schemeStore.Active(); err == nil && active != nil {
 		mgr.SetSchemeOverride(active.Document.Overrides)
@@ -205,6 +214,15 @@ func NewService(dataRoot string) (*Service, error) {
 	}
 	if recoveryRep.LogNote != "" {
 		logger.Info("updater", recoveryRep.Notice, recoveryRep.LogNote)
+	}
+	if settingsRecovery != nil && settingsRecovery.Message != "" {
+		logger.Warn("settings", "", settingsRecovery.Message, fmt.Sprintf("backup=%s relocated=%v", settingsRecovery.BackupPath, settingsRecovery.RelocatedFields))
+	}
+	if badSchemes := schemeStore.ListCorruptedFiles(); len(badSchemes) > 0 {
+		logger.Warn("scheme", "", "跳过损坏的用户方案文件", strings.Join(badSchemes, ","))
+	}
+	if badRecipes := recipeStore.ListCorruptedFiles(); len(badRecipes) > 0 {
+		logger.Warn("recipe", "", "跳过损坏的修改配方文件", strings.Join(badRecipes, ","))
 	}
 
 	svc.tools = toolset.NewManager(logger)

@@ -301,6 +301,16 @@ export function renderSettingsZone(app: OmniForgeApp): string {
           <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="save-template">保存模板</button>
         </div>
       </div>
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">配置迁移包（设置 + 方案 + 配方）</div>
+          <div class="of-setting-sub">换机或重装时可将 <code>settings.yaml</code>、用户方案与修改配方打包为单个 zip；导入时自动备份同名文件并按本机 <code>OmniForge_Data</code> 重定位路径。</div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="export-migration-pack">导出迁移包</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="import-migration-pack">导入迁移包</button>
+        </div>
+      </div>
     </div>
 
     <!-- 5. App Version & Safe In-Place Updates -->
@@ -555,5 +565,35 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
   root.querySelector('[data-action="open-app-dir"]')?.addEventListener('click', async () => {
     const res = await Backend.openAppDirectory();
     if (!res.ok && res.error) app.showError(res.error);
+  });
+
+  root.querySelector('[data-action="export-migration-pack"]')?.addEventListener('click', async () => {
+    const res = await Backend.exportSettingsMigrationPackDialog();
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    if (!res.data?.zipPath) return;
+    app.showNotice(
+      `已导出配置迁移包（方案 ${res.data.schemeCount} 份，配方 ${res.data.recipeCount} 份）：${res.data.zipPath}`,
+    );
+  });
+
+  root.querySelector('[data-action="import-migration-pack"]')?.addEventListener('click', async () => {
+    const res = await Backend.importSettingsMigrationPackDialog();
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    if (!res.data?.zipPath) return;
+    await Promise.all([app.reloadSchemes(), app.reloadRecipes()]);
+    const reloc =
+      res.data.relocatedFields && res.data.relocatedFields.length > 0
+        ? `；已自动重定位本机路径：${res.data.relocatedFields.join('、')}`
+        : '';
+    const bak = res.data.backupDir ? `；旧文件已备份至 ${res.data.backupDir}` : '';
+    app.showNotice(
+      `已导入配置迁移包（方案 ${res.data.schemeCount} 份，配方 ${res.data.recipeCount} 份${reloc}${bak}）。`,
+    );
   });
 }
