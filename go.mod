@@ -2,7 +2,7 @@ module omniforge
 
 go 1.25.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/diskfs/go-diskfs v1.9.4

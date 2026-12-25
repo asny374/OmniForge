@@ -45,6 +45,18 @@ jobs:
         shell: pwsh
         run: .\scripts\build.ps1 -OutputDirectory "$env:RUNNER_TEMP\OmniForge-Program"
 
+      - name: Go vet
+        shell: pwsh
+        run: |
+          go vet -mod=vendor ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Vulnerability check (govulncheck)
+        shell: pwsh
+        run: |
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package
         shell: pwsh
         run: |

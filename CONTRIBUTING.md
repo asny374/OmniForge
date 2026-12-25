@@ -23,6 +23,11 @@ repo root, e.g. `vendor/github.com/...`). The build and test scripts apply
 all patches on a fresh clone; a patch that neither applies nor is already
 applied fails the build.
 
+Before merging any Dependabot PR or Go module upgrade, verify that every
+patch under `patches/` still applies cleanly against a fresh `vendor/`
+(delete `vendor/` and run `.\scripts\test.ps1` and `.\scripts\build.ps1`),
+updating the affected patch files if upstream code moved.
+
 ## Pull requests
 
 - Keep changes focused; describe what changed and how it was tested.
