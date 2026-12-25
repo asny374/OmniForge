@@ -218,7 +218,7 @@ func (s *Service) ApplyDebloatRemove(workTree string, relPaths []string, confirm
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	if !confirmed {
-		return errResp[string](s.logger, "debloat", apperr.New(apperr.CodePrecheckBlocked, "删除本体前请勾选二次确认（该操作将直接移出解包工作树中的应用目录）。", ""))
+		return errResp[string](s.logger, "debloat", apperr.New(apperr.CodeBlocked, "删除本体前请勾选二次确认（该操作将直接移出解包工作树中的应用目录）。", ""))
 	}
 	if strings.TrimSpace(workTree) == "" || len(relPaths) == 0 {
 		return errResp[string](s.logger, "debloat", apperr.New(apperr.CodeInvalidPath, "请先扫描分区并勾选至少一个要删除的预装应用。", ""))
@@ -265,7 +265,7 @@ func (s *Service) ApplyDebloatRemove(workTree string, relPaths []string, confirm
 		detail := fmt.Sprintf("workTree=%s count=%d freedBytes=%d highRisk=%d paths=%s",
 			res.WorkTree, res.RemovedCount, res.FreedBytes, res.HighRiskCount, strings.Join(removedList, ";"))
 		if res.HighRiskCount > 0 {
-			s.logger.Warn("debloat", apperr.CodePrecheckBlocked, "删本体精简包含高危核心组件（用户已确认）", detail)
+			s.logger.Warn("debloat", apperr.CodeBlocked, "删本体精简包含高危核心组件（用户已确认）", detail)
 		} else {
 			s.logger.Info("debloat", "删本体精简已完成", detail)
 		}

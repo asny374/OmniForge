@@ -19,7 +19,6 @@ import (
 
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/avb"
-	"omniforge/internal/core/precheck"
 	"omniforge/internal/core/sparse"
 	"omniforge/internal/core/superimage"
 )
@@ -53,7 +52,6 @@ type RepackResult struct {
 	ChecksumIssues   []FactoryChecksumIssue  `json:"checksumIssues,omitempty"`
 	Unchecked        []string                `json:"unchecked"`
 	AVB              AVBReport               `json:"avb"`
-	FilesystemChecks FilesystemPrecheck      `json:"filesystemChecks"`
 }
 
 type preparedReplacement struct {
@@ -68,22 +66,8 @@ type manifestMember struct {
 	content string
 }
 
-type RepackOptions struct {
-	Rules   FilesystemRules
-	ForceP1 bool
-}
-
 // Repack writes an archive to a new file and verifies it before returning it to the caller.
 func Repack(ctx context.Context, preview Preview, replacements []Replacement, output string, compression int, anchor *avb.TrustAnchor, report func(float64, string)) (RepackResult, error) {
-	return RepackWithOptions(ctx, preview, replacements, output, compression, anchor, RepackOptions{Rules: FilesystemRules{P2: true, P3: true, P4: true}}, report)
-}
-
-func RepackWithFilesystemRules(ctx context.Context, preview Preview, replacements []Replacement, output string, compression int, anchor *avb.TrustAnchor, rules FilesystemRules, report func(float64, string)) (RepackResult, error) {
-	return RepackWithOptions(ctx, preview, replacements, output, compression, anchor, RepackOptions{Rules: rules}, report)
-}
-
-func RepackWithOptions(ctx context.Context, preview Preview, replacements []Replacement, output string, compression int, anchor *avb.TrustAnchor, opts RepackOptions, report func(float64, string)) (RepackResult, error) {
-	rules := opts.Rules
 	if compression < gzip.NoCompression || compression > gzip.BestCompression {
 		return RepackResult{}, fmt.Errorf("invalid gzip compression level %d", compression)
 	}
@@ -101,22 +85,13 @@ func RepackWithOptions(ctx context.Context, preview Preview, replacements []Repl
 	for member := range updates {
 		changedImageDirs[path.Dir(member)] = true
 	}
-	filesystems, err := compareReplacementFilesystems(ctx, preview, replacements, updates, filepath.Dir(output), rules, func(percent int) {
-		progress(15+0.19*float64(percent), "正在对比原包与替换镜像的 P2/P3 和 P4")
-	})
-	if err != nil {
-		return RepackResult{}, err
-	}
-	if err := filesystems.blockingError(); err != nil {
-		return RepackResult{}, err
-	}
 	checksums, err := planFactoryChecksums(ctx, preview, updates, changedImageDirs, func(percent int) {
-		progress(34+0.05*float64(percent), "正在核对厂商校验清单和替换镜像")
+		progress(20+0.15*float64(percent), "正在核对厂商校验清单和替换镜像")
 	})
 	if err != nil {
 		return RepackResult{}, err
 	}
-	progress(39, "正在核对替换后的 AVB 签名链")
+	progress(38, "正在读取替换后的 AVB 元数据")
 	audit, err := auditReplacements(ctx, preview, updates, filepath.Dir(output))
 	if err != nil {
 		return RepackResult{}, err
@@ -126,11 +101,6 @@ func RepackWithOptions(ctx context.Context, preview Preview, replacements []Repl
 		before, after := AuditTrust(audit.Before, *anchor), AuditTrust(audit.After, *anchor)
 		audit.BeforeTrust, audit.AfterTrust = &before, &after
 		audit.Baseline = compareTrust(before, after)
-		if !opts.ForceP1 {
-			if err := blockAVBRegressions(audit.Baseline); err != nil {
-				return RepackResult{}, err
-			}
-		}
 		overview := affectedBaseline(audit.Before, before, updates)
 		if len(overview.References) > 0 {
 			baseline = newHashAudit(preview.Images, overview, filepath.Dir(output))
@@ -172,11 +142,10 @@ func RepackWithOptions(ctx context.Context, preview Preview, replacements []Repl
 	result := RepackResult{
 		OutputFormat: "fastboot_tgz",
 		SourceSHA256: preview.SHA256, Compression: compression,
-		AVB:              audit,
-		FilesystemChecks: filesystems,
-		ChecksumUpdates:  checksums.updates,
-		ChecksumIssues:   checksums.issues,
-		Unchecked:        []string{"设备信任的公钥与分区内容的 AVB 验证", "设备回滚值与厂商 ARB", "真机刷入与启动"},
+		AVB:             audit,
+		ChecksumUpdates: checksums.updates,
+		ChecksumIssues:  checksums.issues,
+		Unchecked:       []string{"设备信任的公钥与分区内容的 AVB 验证", "设备回滚值与厂商 ARB", "真机刷入与启动"},
 	}
 	original, err := scan(ctx, preview.Source, func(percent int) {
 		progress(40+0.35*float64(percent), "正在流式回打包")
@@ -344,18 +313,6 @@ func RepackWithOptions(ctx context.Context, preview Preview, replacements []Repl
 			beforeTrust = *audit.BeforeTrust
 		}
 		result.AVB.Baseline = append(result.AVB.Baseline, compareNewHashes(audit.Before, beforeTrust, hashAudit.report, *audit.AfterTrust)...)
-		if err := blockAVBRegressions(result.AVB.Baseline); err != nil {
-			if !opts.ForceP1 {
-				return RepackResult{}, err
-			}
-			result.AVB.ForcedP1Export = true
-			for _, check := range result.AVB.Baseline {
-				if check.Result == "regression" {
-					result.AVB.SkippedP1Checks = append(result.AVB.SkippedP1Checks, check)
-				}
-			}
-			result.Unchecked = append(result.Unchecked, fmt.Sprintf("用户已确认跳过 %d 项 P1 拦截并强制导出（含 --flags 方案或签名链退化，仅限解锁 BL）", len(result.AVB.SkippedP1Checks)))
-		}
 	}
 	slices.Sort(result.Scripts)
 	complete = true
@@ -377,6 +334,9 @@ func factoryChecksumList(member string, changedImageDirs map[string]bool) bool {
 }
 
 func prepareReplacements(ctx context.Context, preview Preview, replacements []Replacement, progress func(float64, string)) (map[string]preparedReplacement, error) {
+	if progress == nil {
+		progress = func(float64, string) {}
+	}
 	if len(replacements) == 0 {
 		return nil, apperr.New(apperr.CodeInvalidPath, "请至少选择一个替换镜像。", "")
 	}
@@ -384,7 +344,7 @@ func prepareReplacements(ctx context.Context, preview Preview, replacements []Re
 	for _, image := range preview.Images {
 		images[image.Member] = image
 	}
-	progress(0, "正在预检替换镜像")
+	progress(0, "正在准备替换镜像")
 	updates := make(map[string]preparedReplacement, len(replacements))
 	for i, replacement := range replacements {
 		image, exists := images[replacement.Member]
@@ -399,7 +359,7 @@ func prepareReplacements(ctx context.Context, preview Preview, replacements []Re
 			return nil, err
 		}
 		updates[image.Member] = update
-		progress(15*float64(i+1)/float64(len(replacements)), "替换镜像预检")
+		progress(15*float64(i+1)/float64(len(replacements)), "准备替换镜像")
 	}
 	return updates, nil
 }
@@ -437,14 +397,14 @@ func prepareReplacement(ctx context.Context, original string, image Image, sourc
 		return preparedReplacement{}, err
 	}
 	if image.FormatIssue || image.Sparse != isSparse {
-		return preparedReplacement{}, apperr.New(apperr.CodePrecheckBlocked, "替换镜像须沿用原镜像的 Raw 或 Android Sparse 格式。", image.Member)
+		return preparedReplacement{}, apperr.New(apperr.CodeBlocked, "替换镜像须沿用原镜像的 Raw 或 Android Sparse 格式。", image.Member)
 	}
 	logical := info.Size()
 	var logicalReader io.ReaderAt = file
 	if isSparse {
 		logical = fileHeader.UncompressedBytes
 		if logical != image.LogicalBytes {
-			return preparedReplacement{}, apperr.New(apperr.CodePrecheckBlocked, "替换的 Sparse 镜像逻辑大小与原镜像不一致。", image.Member)
+			return preparedReplacement{}, apperr.New(apperr.CodeBlocked, "替换的 Sparse 镜像逻辑大小与原镜像不一致。", image.Member)
 		}
 		indexed, err := sparse.OpenReaderAt(ctx, file, info.Size())
 		if err != nil {
@@ -452,29 +412,19 @@ func prepareReplacement(ctx context.Context, original string, image Image, sourc
 		}
 		logicalReader = indexed
 	}
-	if isWholeSuper(image) {
+	if strings.EqualFold(image.Name, "super.img") {
 		if logical != image.LogicalBytes {
-			return preparedReplacement{}, apperr.New(apperr.CodePrecheckBlocked, "替换的 super 镜像逻辑大小与原镜像不一致。", image.Member)
+			return preparedReplacement{}, apperr.New(apperr.CodeBlocked, "替换的 super 镜像逻辑大小与原镜像不一致。", image.Member)
 		}
 		_, err := superimage.ProbeRegion(ctx, io.NewSectionReader(logicalReader, 0, logical))
 		if err != nil {
 			if ctx.Err() != nil {
 				return preparedReplacement{}, ctx.Err()
 			}
-			failure := apperr.Wrap(apperr.CodePrecheckBlocked, "替换的 super 镜像槽位 0 未通过布局校验。", source, err)
-			failure.RuleID = precheck.RuleP4
-			return preparedReplacement{}, failure
+			return preparedReplacement{}, apperr.Wrap(apperr.CodeBlocked, "替换的 super 镜像槽位 0 元数据布局无效。", source, err)
 		}
 	}
 	metadata := metadataEntry(image.Member, logicalReader, logical)
-	if isVBMetaName(image.Name) {
-		if metadata.Kind != "vbmeta" || metadata.Metadata == nil {
-			return preparedReplacement{}, apperr.New(apperr.CodePrecheckBlocked, "替换的独立 vbmeta 元数据无法读取。", source+" "+metadata.Issue)
-		}
-		if metadata.Metadata.SignatureStatus == "invalid" {
-			return preparedReplacement{}, apperr.New(apperr.CodePrecheckBlocked, "替换的 vbmeta 内置公钥验签失败。", source)
-		}
-	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, &scanReader{ctx: ctx, source: file})
 	if err != nil {
@@ -485,7 +435,7 @@ func prepareReplacement(ctx context.Context, original string, image Image, sourc
 		return preparedReplacement{}, err
 	}
 	if n != info.Size() || latest.Size() != info.Size() || !latest.ModTime().Equal(info.ModTime()) {
-		return preparedReplacement{}, apperr.New(apperr.CodeCorruptedInput, "替换镜像在预检期间发生变化。", source)
+		return preparedReplacement{}, apperr.New(apperr.CodeCorruptedInput, "替换镜像在读取期间发生变化。", source)
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return preparedReplacement{}, err

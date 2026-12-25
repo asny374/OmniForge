@@ -86,18 +86,10 @@ func TestParentTreeUpdateAndP1AgainstAvbtool(t *testing.T) {
 			t.Fatal("expected sparse template and output")
 		}
 		changes := []fastboot.Replacement{{Member: system, Source: result.ImagePath}}
-		id, pre := runP1Test(t, svc, preview.ID, changes, folder, anchor)
-		if !pre.Blocked || len(pre.HashRepairs) != 1 {
-			t.Fatalf("missing repair %+v", pre)
-		}
-		parent := signP1Test(t, svc, id, key.Data.Path, anchor.SHA256, folder)
+		parent := signFastbootHashTest(t, svc, preview.ID, changes, system, vbmeta, key.Data.Path, anchor.SHA256, folder)
 		checkParent(parent, "sha256-expected.img")
 		changes = append(changes, fastboot.Replacement{Member: vbmeta, Source: parent.ImagePath})
-		_, post := runP1Test(t, svc, preview.ID, changes, folder, anchor)
-		if post.Blocked {
-			t.Fatal(post.Checks)
-		}
-		exported := waitImageTestTask(t, svc, svc.RepackFastbootWithTrust(preview.ID, changes, folder, true, &anchor))
+		exported := waitImageTestTask(t, svc, svc.RepackFastbootWithTrust(preview.ID, changes, folder, &anchor))
 		if exported.Status != taskqueue.StatusSucceeded {
 			t.Fatal(exported.PublicError)
 		}
@@ -121,41 +113,15 @@ func TestParentTreeUpdateAndP1AgainstAvbtool(t *testing.T) {
 	edited := read(filepath.Join(fixtures, "sha256-expected.img"))
 	damaged := bytes.Clone(edited)
 	damaged[10] ^= 1
-	for _, bad := range [][]byte{damaged, read(filepath.Join(fixtures, "sha512-expected.img"))} {
-		writeP1Fixture(t, payload, bad)
-		_, report := runP1Test(t, svc, preview.ID, changes, folder, anchor)
-		if !report.Blocked || len(report.HashRepairs) != 0 {
-			t.Fatalf("unsafe tree suggested: %+v", report)
-		}
-		diagnosed := false
-		for _, check := range report.Checks {
-			if check.Kind == "hashtree" && check.Member == system && check.RepairIssue != "" {
-				diagnosed = true
-			}
-		}
-		if !diagnosed {
-			t.Fatalf("missing reason: %+v", report.Checks)
-		}
-	}
-	writeP1Fixture(t, payload, edited)
-	preID, pre := runP1Test(t, svc, preview.ID, changes, folder, anchor)
-	if !pre.Blocked || len(pre.HashRepairs) != 1 || pre.HashRepairs[0].Kind != "hashtree" {
-		t.Fatalf("missing repair: %+v", pre)
-	}
 	writeP1Fixture(t, payload, damaged)
-	stale := waitImageTestTask(t, svc, svc.SignFastbootHashRepair(preID, 0, key.Data.Path, anchor.SHA256, folder))
-	if stale.Status != taskqueue.StatusFailed {
-		t.Fatal("stale P1 payload accepted")
+	if bad := waitImageTestTask(t, svc, svc.SignFastbootHashRepair(preview.ID, changes, system, vbmeta, key.Data.Path, anchor.SHA256, folder)); bad.Status != taskqueue.StatusFailed {
+		t.Fatal("damaged hashtree payload accepted")
 	}
 	writeP1Fixture(t, payload, edited)
-	result := signP1Test(t, svc, preID, key.Data.Path, anchor.SHA256, folder)
+	result := signFastbootHashTest(t, svc, preview.ID, changes, system, vbmeta, key.Data.Path, anchor.SHA256, folder)
 	checkParent(result, "sha256-expected.img")
 	changes = append(changes, fastboot.Replacement{Member: vbmeta, Source: result.ImagePath})
-	_, after := runP1Test(t, svc, preview.ID, changes, folder, anchor)
-	if after.Blocked || len(after.HashRepairs) != 0 {
-		t.Fatalf("failed after signing: %+v", after)
-	}
-	repacked := waitImageTestTask(t, svc, svc.RepackFastbootWithTrust(preview.ID, changes, folder, true, &anchor))
+	repacked := waitImageTestTask(t, svc, svc.RepackFastbootWithTrust(preview.ID, changes, folder, &anchor))
 	if repacked.Status != taskqueue.StatusSucceeded {
 		t.Fatal(repacked.PublicError)
 	}
@@ -172,17 +138,8 @@ func TestParentTreeUpdateAndP1AgainstAvbtool(t *testing.T) {
 	if !checked[system] || !checked[product] {
 		t.Fatalf("missing parent tree checks: %+v", exported.AVB.Hashes)
 	}
-	// A second edit must use the currently selected parent and pin both files.
+	// A second edit must use the currently selected parent template.
 	changes[0].Source = filepath.Join(fixtures, "sha256-single.img")
-	nextID, next := runP1Test(t, svc, preview.ID, changes, folder, anchor)
-	if !next.Blocked || len(next.HashRepairs) != 1 || next.HashRepairs[0].Template != result.ImagePath {
-		t.Fatalf("lost current parent template: %+v", next)
-	}
-	second := signP1Test(t, svc, nextID, key.Data.Path, anchor.SHA256, folder)
+	second := signFastbootHashTest(t, svc, preview.ID, changes, system, vbmeta, key.Data.Path, anchor.SHA256, folder)
 	checkParent(second, "sha256-single.img")
-	changes[1].Source = second.ImagePath
-	_, final := runP1Test(t, svc, preview.ID, changes, folder, anchor)
-	if final.Blocked || len(final.HashRepairs) > 0 {
-		t.Fatalf("second P1 repair failed: %+v", final.Checks)
-	}
 }

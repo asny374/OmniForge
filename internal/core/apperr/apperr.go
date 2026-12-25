@@ -1,11 +1,11 @@
 // Package apperr implements the unified OmniForge error code system specified in Section 13.
 //
-// Every error across UI notifications, application logs, plugin protocol, and precheck reports
+// Every error across UI notifications, application logs, and plugin protocol
 // shares the format OF-<Category><Sequence>:
 //   - OF-1xxx: Input & Format (unrecognized package format, corrupted file, invalid config)
 //   - OF-2xxx: Image Processing (unpack/repack failure, missing partition context)
 //   - OF-3xxx: Signature & AVB (key mismatch, descriptor rebuild failure)
-//   - OF-4xxx: Precheck (blocking precheck items with rule IDs P1-P8)
+//   - OF-4xxx: Operation Guard (blocked operation or policy guard)
 //   - OF-5xxx: External Tool (non-zero exit code, timeout, output parse failure)
 //   - OF-6xxx: Plugin (plugin crash, JSON Lines protocol mismatch/error)
 //   - OF-7xxx: Device & Log (ADB disconnected, logcat stream interrupted)
@@ -35,7 +35,7 @@ const (
 	CategoryInput        Category = 1 // OF-1xxx 输入与格式
 	CategoryImage        Category = 2 // OF-2xxx 镜像处理
 	CategoryAVB          Category = 3 // OF-3xxx 签名与 AVB
-	CategoryPrecheck     Category = 4 // OF-4xxx 预检
+	CategoryGuard        Category = 4 // OF-4xxx 操作拦截
 	CategoryExternalTool Category = 5 // OF-5xxx 外部工具
 	CategoryPlugin       Category = 6 // OF-6xxx 插件
 	CategoryDeviceLog    Category = 7 // OF-7xxx 设备与日志
@@ -64,9 +64,8 @@ const (
 	CodeAVBDescriptorFailed = "OF-3002"
 	CodeAVBSignFailed       = "OF-3003"
 
-	// OF-4xxx: Precheck
-	CodePrecheckBlocked = "OF-4001"
-	CodePrecheckRuleErr = "OF-4002"
+	// OF-4xxx: Operation Guard
+	CodeBlocked = "OF-4001"
 
 	// OF-5xxx: External Tool
 	CodeToolNotFound     = "OF-5001"
@@ -103,7 +102,7 @@ func IsValidCode(code string) bool {
 type PublicError struct {
 	Code        string `json:"code"`
 	UserMessage string `json:"userMessage"`
-	RuleID      string `json:"ruleId,omitempty"` // Populated for OF-4xxx precheck errors (e.g. "P1".."P8")
+	RuleID      string `json:"ruleId,omitempty"`
 }
 
 // Error is the structured OmniForge error carrying user-facing explanation and log-only technical context.
@@ -111,7 +110,7 @@ type Error struct {
 	Code        string
 	UserMessage string
 	TechDetail  string
-	RuleID      string // Optional P1..P8 rule identifier for OF-4xxx
+	RuleID      string
 	ToolName    string // Optional external tool binary name for OF-5xxx
 	ExitCode    *int   // Optional process exit code for OF-5xxx
 	Caller      string // Shortened source path + line + short func name (log-only)
@@ -193,13 +192,6 @@ func NewToolError(code, toolName string, exitCode *int, userMessage, outputSumma
 	e := Wrap(code, userMessage, detail, cause)
 	e.ToolName = toolName
 	e.ExitCode = exitCode
-	return e
-}
-
-// NewPrecheckError constructs an OF-4xxx error bound to a precheck rule (P1-P8).
-func NewPrecheckError(ruleID, userMessage, techDetail string) *Error {
-	e := New(CodePrecheckBlocked, userMessage, fmt.Sprintf("rule=%s %s", ruleID, techDetail))
-	e.RuleID = ruleID
 	return e
 }
 

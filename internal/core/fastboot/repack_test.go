@@ -129,7 +129,7 @@ func TestFactoryChecksumSyncSparseCRC(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := RepackWithFilesystemRules(ctx, preview, []Replacement{{Member: image, Source: replacement}}, output, 1, nil, FilesystemRules{}, nil)
+			result, err := Repack(ctx, preview, []Replacement{{Member: image, Source: replacement}}, output, 1, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

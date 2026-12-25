@@ -140,7 +140,7 @@ func (s *Service) ReplayRecipeBatch(id string, targetWorkTrees []string, outputR
 	}
 	if entry.Document.Debloat != nil && entry.Document.Debloat.Mode == debloat.ModeRemove && !confirmRemove {
 		return errResp[string](s.logger, "recipe", apperr.New(
-			apperr.CodePrecheckBlocked,
+			apperr.CodeBlocked,
 			"该配方包含删本体精简（remove）步骤，批量重放前请勾选二次确认。",
 			entry.ID,
 		))
@@ -251,7 +251,7 @@ func (s *Service) ReplayRecipeBatch(id string, targetWorkTrees []string, outputR
 						Filesystem:    recipe.NormalizeFilesystem(bundle.Meta.FilesystemType),
 						Status:        recipe.BatchStatusBlocked,
 						Compatibility: &compatCopy,
-						ErrorCode:     apperr.CodePrecheckBlocked,
+						ErrorCode:     apperr.CodeBlocked,
 						ErrorMessage:  fmt.Sprintf("布局不兼容（%d 项）：%s", len(compat.Issues), strings.Join(reasons, "；")),
 					}, nil
 				}
@@ -407,7 +407,7 @@ func (s *Service) ReplayRecipeBatch(id string, targetWorkTrees []string, outputR
 			return export, context.Canceled
 		}
 		if agg.BlockedCount > 0 || agg.FailedCount > 0 || highRiskRemovals > 0 {
-			s.logger.Warn("recipe", apperr.CodePrecheckBlocked, "批量改包重放完成（含拦截/失败或高危删本体项）", detail)
+			s.logger.Warn("recipe", apperr.CodeBlocked, "批量改包重放完成（含拦截/失败或高危删本体项）", detail)
 		} else {
 			s.logger.Info("recipe", "批量改包重放全部通过", detail)
 		}

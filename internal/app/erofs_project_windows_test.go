@@ -13,7 +13,6 @@ import (
 	"omniforge/internal/core/cygsymlink"
 	"omniforge/internal/core/fsctx"
 	"omniforge/internal/core/imgengine"
-	"omniforge/internal/core/precheck"
 	"omniforge/internal/core/sparse"
 	"omniforge/internal/core/taskqueue"
 )
@@ -74,18 +73,7 @@ func TestErofsProjectRepackEditedSparse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	blocked := partitionTestTask(t, svc, svc.RepackErofs(work))
-	if blocked.Status != taskqueue.StatusFailed || blocked.PublicError == nil ||
-		blocked.PublicError.Code != apperr.CodePrecheckBlocked || blocked.PublicError.RuleID != precheck.RuleP2 {
-		t.Fatalf("expected OF-4001/P2, got %+v", blocked)
-	}
-	if _, err := os.Stat(filepath.Join(project, "out")); !os.IsNotExist(err) {
-		t.Fatalf("a blocked project created an output directory: %v", err)
-	}
-	fixes := svc.ApplyPartitionPrecheckFixes(work, true, true, false)
-	if !fixes.OK || !fixes.Data.Report.Passed || fixes.Data.AppliedP2 != 1 || fixes.Data.AppliedP3 != 1 {
-		t.Fatalf("could not apply confirmed context: %+v", fixes)
-	}
+	// Newly added file (etc/added.prop) has no locked context; repack auto-fills default fs_config & SELinux label.
 	built := partitionTestTask(t, svc, svc.RepackErofs(work))
 	export, ok := built.ResultData.(erofsExport)
 	if !ok || built.Status != taskqueue.StatusSucceeded {
@@ -108,7 +96,7 @@ func TestErofsProjectRepackEditedSparse(t *testing.T) {
 	if err := json.Unmarshal(report, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if !saved.FsckPassed || !saved.Precheck.Passed || saved.Outcome.ImageSHA256 != export.Outcome.ImageSHA256 {
+	if !saved.FsckPassed || saved.Outcome.ImageSHA256 != export.Outcome.ImageSHA256 {
 		t.Fatalf("incomplete verification report: %+v", saved)
 	}
 

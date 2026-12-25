@@ -102,7 +102,7 @@ func (s *Service) DeleteWorkspaceItem(targetPath string) Response[WorkspaceStora
 	item, ok := owned[pathIdentity(canonical)]
 	if !ok {
 		return errResp[WorkspaceStorageSummary](s.logger, "storage",
-			apperr.New(apperr.CodePrecheckBlocked, "仅允许删除 OmniForge 登记管理的工程或产物目录，已拒绝删除外部路径。", targetPath))
+			apperr.New(apperr.CodeBlocked, "仅允许删除 OmniForge 登记管理的工程或产物目录，已拒绝删除外部路径。", targetPath))
 	}
 
 	if err := removeProjectOutput(canonical); err != nil {

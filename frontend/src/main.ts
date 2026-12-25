@@ -29,15 +29,11 @@ import type {
   DiagnosticBundlePreview,
   DroppedFileAnalysis,
   ErofsRepackResult,
-  ExtendedPrecheckExport,
   Ext4LayoutResult,
   Ext4RepackResult,
   F2FSInfo,
   FastbootExport,
-  FastbootFilesystemPrecheckResult,
-  FastbootHashRepairResult,
   FastbootImage,
-  FastbootPrecheckResult,
   FastbootPreview,
   FastbootProject,
   FastbootProjectBaseline,
@@ -50,8 +46,6 @@ import type {
   LogDictEntry,
   LogFilter,
   LogLevel,
-  PartitionPrecheckFinding,
-  PartitionPrecheckReport,
   PartitionWorkTreeSummary,
   PayloadInspection,
   PluginWorkspaceInfo,
@@ -71,9 +65,6 @@ import type {
   SelfCheckReport,
   SmartUnpackItem,
   SmartUnpackResult,
-  SuperExport,
-  SuperLayout,
-  SuperPrecheckResult,
   SuperRepackResult,
   TaskCheckpoint,
   TaskSnapshot,
@@ -105,10 +96,8 @@ import {
 import {
   renderAVBOverview,
   renderFastbootBaseline,
-  renderFastbootFilesystemPrecheck,
   renderFastbootProjectBaseline,
   renderHashAudit,
-  renderSuperPrecheck,
   renderTrustAudit,
 } from './ui/avbRenderers';
 import {
@@ -133,7 +122,6 @@ import {
   bindProjectsWorkbenchEvents,
   renderCheckpointAndAuditCard,
   renderComparison,
-  renderExtendedPrecheckCard,
   renderPayloadCard,
   renderPluginHostCard,
   renderROMLookupCard,
@@ -252,8 +240,6 @@ export class OmniForgeApp {
   public compositeSubmitting = false;
   public fastbootSource = '';
   public fastbootPreviewId = '';
-  public fastbootPrecheckId = '';
-  public fastbootFilesystemCheckId = '';
   public readonly fastbootMarks = new Set<string>();
   public fastbootPenetrateSuper = true;
   public fastbootSmartUnpackSubmitting = false;
@@ -263,12 +249,7 @@ export class OmniForgeApp {
   public fastbootBaseline: FastbootProjectBaseline | null = null;
   public fastbootAuditSubmitting = false;
   public readonly fastbootReplacements = new Map<string, string>();
-  public fastbootRepackConfirmed = false;
-  public fastbootForceP1 = false;
   public fastbootExportFormat: 'fastboot_tgz' | 'fastboot_script' | null = null;
-  public readonly p1FlagsChoice = new Map<string, 1 | 2 | 3>();
-  public partitionPrecheck: PartitionPrecheckReport | null = null;
-  public ext4ForceExport = false;
   public settingsSaveChain: Promise<void> = Promise.resolve();
   public avbTrustAnchor: AVBTrustAnchor | null = null;
   public avbSignSource = '';
@@ -286,7 +267,6 @@ export class OmniForgeApp {
   public superSource = '';
   public superSlot = '0';
   public superPreviewId = '';
-  public superCheckRequest?: { previewId: string; taskId: string };
   public readonly superSelectedExtract = new Set<string>();
   public readonly superMultiReplacements = new Map<string, string>();
   public superSparseMode: 'keep' | 'raw' | 'sparse' = 'keep';
@@ -380,18 +360,6 @@ export class OmniForgeApp {
   public partitionWorkTrees: PartitionWorkTreeSummary[] = [];
   public readonly batchReplayTargets = new Set<string>();
   public batchExtraTargets: string[] = [];
-  public extPcWorkTree = '';
-  public extPcBootImage = '';
-  public extPcKernelVer = '';
-  public extPcBaseAVB = '';
-  public extPcCandAVB = '';
-  public extPcDeviceARB = '';
-  public extPcSamsungActive = false;
-  public extPcSamsungBase = '';
-  public extPcSamsungCand = '';
-  public extPcSamsungKnox = '';
-  public extPcOTAZip = '';
-  public extPcReport: ExtendedPrecheckExport | null = null;
   public pluginWorkspace: PluginWorkspaceInfo | null = null;
   public selectedPluginId = '';
   public pluginTaskType = 'inspect';
@@ -989,7 +957,6 @@ export class OmniForgeApp {
             this.studioWorkTreeManual = false;
             this.studioManualFilesystem = '';
             this.studioManualPartition = '';
-            this.ext4ForceExport = false;
             this.repackOutName = '';
           }
           const bootItem = items.find((it) => it.role === 'boot' && it.status === 'unpacked' && it.workDir);
@@ -1053,7 +1020,6 @@ export class OmniForgeApp {
               this.studioWorkTreeManual = false;
               this.studioManualFilesystem = '';
               this.studioManualPartition = '';
-              this.ext4ForceExport = false;
               this.repackOutName = '';
             }
             void this.reloadPartitionWorkTrees(true);
@@ -1066,7 +1032,6 @@ export class OmniForgeApp {
               this.studioWorkTreeManual = false;
               this.studioManualFilesystem = '';
               this.studioManualPartition = '';
-              this.ext4ForceExport = false;
               this.repackOutName = '';
             }
             void this.reloadPartitionWorkTrees(true);
@@ -1439,8 +1404,8 @@ export class OmniForgeApp {
             ${this.sidebarProjectBtnHtml('partitions', '分区与 Super', NAV_ICONS.layers)}
             ${this.sidebarProjectBtnHtml('edit', '改包与注入', NAV_ICONS.wrench)}
 
-            <div class="of-sidebar-group-label">校验与扩展</div>
-            ${this.sidebarProjectBtnHtml('verify', '预检与 AVB', NAV_ICONS.shield)}
+            <div class="of-sidebar-group-label">签名与扩展</div>
+            ${this.sidebarProjectBtnHtml('verify', 'AVB 签名', NAV_ICONS.shield)}
             ${this.sidebarProjectBtnHtml('plugins', '厂商插件', NAV_ICONS.puzzle)}
 
             <div class="of-sidebar-group-label">设备与方案</div>
@@ -1593,7 +1558,7 @@ export class OmniForgeApp {
       case 'settings':
         return {
           title: '设置',
-          subtitle: '外观 · 预检 · 打包 · 目录',
+          subtitle: '外观 · 打包 · 目录',
         };
       case 'app_logs':
         return {
@@ -1804,9 +1769,9 @@ export class OmniForgeApp {
       {
         step: '04',
         tab: 'verify',
-        title: '预检与 AVB',
-        badge: 'P1–P8 · vbmeta · Knox',
-        desc: 'AVB 离线重签、密钥库与 P5–P8 预检',
+        title: 'AVB 签名',
+        badge: 'vbmeta · Footer · 密钥',
+        desc: 'AVB 离线重签、密钥库与信任锚',
       },
       {
         step: '05',
@@ -1873,8 +1838,7 @@ export class OmniForgeApp {
           'fastboot_repack',
           'fastboot_hash_audit',
           'fastboot_factory_checksum_audit',
-          'fastboot_p1_sign',
-          'fastboot_filesystem_precheck',
+          'fastboot_avb_sign',
           'fastboot_project_audit',
           'smart_unpack',
           'sdat_zip_batch',
@@ -1938,10 +1902,7 @@ export class OmniForgeApp {
     }
 
     if (this.projectTab === 'verify') {
-      const tool = this.getActiveTool('verify');
       const liveBanner = renderLiveTaskBanner(st.tasks, new Set(['avb_sign', 'avb_inspect']));
-      if (tool === 'mod-precheck-ext')
-        return `${liveBanner}${this.wrapMod('mod-precheck-ext', renderExtendedPrecheckCard(this, activeEditTree))}`;
       return `${liveBanner}${this.wrapMod('mod-avb', this.renderAVBSigning(st.tasks, outRoot))}`;
     }
 
@@ -2089,95 +2050,6 @@ export class OmniForgeApp {
           </div>
         </div>
       </details>
-    `;
-  }
-
-  public renderPartitionPrecheckHtml(): string {
-    const pc = this.partitionPrecheck;
-    if (!pc) return '';
-    const allFindings: PartitionPrecheckFinding[] = pc.rules.flatMap((r) => r.findings);
-    const ruleStatusText = (s: string) =>
-      s === 'passed' ? '通过' : s === 'warning' ? '仅警告' : s === 'blocked' ? '拦截' : '已关闭';
-    const categoryText = (c: string) =>
-      c === 'baseline_existing' ? '原包即存在' : c === 'uncomparable' ? '无法比较' : '新增缺项';
-    const formatInferred = (f: PartitionPrecheckFinding): string => {
-      if (f.inferredLabel) {
-        return `<span class="md3-mono">${esc(f.inferredLabel)}</span><br><span class="of-setting-sub">${esc(f.inferredLabelReason ?? '')}</span>`;
-      }
-      if (f.inferredFsConfig) {
-        const modeOctal = f.inferredFsConfig.mode.toString(8).padStart(4, '0');
-        return `<span class="md3-mono">${f.inferredFsConfig.uid}:${f.inferredFsConfig.gid} ${modeOctal}</span><br><span class="of-setting-sub">${esc(f.inferredFsConfigReason ?? '')}</span>`;
-      }
-      return '—';
-    };
-    const visible = allFindings.slice(0, 50);
-    return `
-      <div class="md3-card-filled" style="margin-top:12px; padding:12px 14px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <div>
-            <strong>P2/P3 预检结果 · ${esc(pc.partition || '分区')}</strong>
-            <span class="of-setting-sub" style="margin-left:8px;">扫描 ${pc.nodesScanned} 个节点 · 拦截 ${pc.blockingCount} · 警告 ${pc.warningCount} · 无法比较 ${pc.uncomparableCount}</span>
-          </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            ${pc.rules.map((r) => `<span class="of-chip" style="${r.status === 'blocked' ? 'color:var(--md-sys-color-error); border-color:var(--md-sys-color-error);' : ''}">${esc(r.ruleId)} ${esc(r.name)}：${ruleStatusText(r.status)}</span>`).join('')}
-          </div>
-        </div>
-        <div class="of-setting-sub" style="margin-top:4px;">工作目录：<span class="md3-mono">${esc(pc.workTreeDir)}</span></div>
-        ${
-          pc.fixableBlocking > 0 || pc.fixableWarnings > 0
-            ? `
-          <div class="of-super-controls" style="margin-top:10px;">
-            ${pc.fixableBlocking > 0 ? `<button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-apply-precheck-fixes="blocking">确认并写入新增推断值（${pc.fixableBlocking} 项）</button>` : ''}
-            ${pc.fixableWarnings > 0 ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-apply-precheck-fixes="all">同时补齐原包既有缺项（共 ${pc.fixableBlocking + pc.fixableWarnings} 项）</button>` : ''}
-          </div>
-        `
-            : ''
-        }
-        ${
-          visible.length > 0
-            ? `
-          <div class="of-table-wrap" style="margin-top:10px; max-height:260px; overflow:auto;">
-            <table class="of-table">
-              <thead>
-                <tr><th>规则</th><th>节点路径</th><th>分类</th><th>说明</th><th>推断值</th></tr>
-              </thead>
-              <tbody>
-                ${visible
-                  .map(
-                    (f) => `
-                  <tr>
-                    <td><strong style="${f.severity === 'blocking' ? 'color:var(--md-sys-color-error);' : ''}">${esc(f.ruleId)}</strong></td>
-                    <td class="md3-mono" style="${f.severity === 'blocking' ? 'color:var(--md-sys-color-error);' : ''}">${esc(f.displayPath)}</td>
-                    <td>${categoryText(f.category)}</td>
-                    <td>${esc(f.message)}</td>
-                    <td>${formatInferred(f)}</td>
-                  </tr>
-                `,
-                  )
-                  .join('')}
-              </tbody>
-            </table>
-          </div>
-          ${allFindings.length > visible.length ? `<p class="of-setting-sub" style="margin-top:6px;">仅展示前 ${visible.length} 项，共 ${allFindings.length} 项。</p>` : ''}
-        `
-            : `<p class="of-setting-sub" style="margin-top:8px;">P2 与 P3 均无缺失或不一致项，可直接回打包。</p>`
-        }
-        ${
-          pc.filesystem === 'ext4' && pc.blockingCount > 0
-            ? `
-          <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--md-sys-color-outline-variant);">
-            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
-              <input type="checkbox" data-ext4-force-export ${this.ext4ForceExport ? 'checked' : ''} />
-              <span>我已逐项核对以上 ${pc.blockingCount} 条拦截项，明确确认强制导出（跳过记录将写入工程操作留痕与程序运行日志）</span>
-            </label>
-            <div class="of-super-controls" style="margin-top:8px;">
-              <button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-repack-ext4-forced ${this.ext4ForceExport ? '' : 'disabled'}>强制回打包 ext4</button>
-            </div>
-          </div>
-        `
-            : ''
-        }
-      </div>
     `;
   }
 
@@ -2383,7 +2255,6 @@ export class OmniForgeApp {
   public clearSuperSelectionState(): void {
     this.superSelectedExtract.clear();
     this.superMultiReplacements.clear();
-    this.superCheckRequest = undefined;
   }
 
   public hashRows: { name: string; sha256: string; source: string; model?: string; version?: string }[] = [];
@@ -2615,7 +2486,6 @@ export class OmniForgeApp {
       this.studioManualPartition = '';
     } else if (this.studioWorkTree && !this.studioWorkTreeManual) {
       this.studioWorkTree = res.data[0]?.workTree ?? '';
-      this.ext4ForceExport = false;
     } else if (!this.studioWorkTree && res.data[0]) {
       this.studioWorkTree = res.data[0].workTree;
     }
@@ -2918,15 +2788,7 @@ export class OmniForgeApp {
       case 'repack_worktree': {
         this.studioWorkTree = p;
         this.studioWorkTreeManual = !this.partitionWorkTrees.some((w) => w.workTree === p);
-        this.ext4ForceExport = false;
         goProjects('partitions', 'mod-repack');
-        const pc = await Backend.precheckPartition(p);
-        if (pc.ok && pc.data) {
-          this.partitionPrecheck = pc.data;
-          this.studioManualFilesystem = pc.data.filesystem || '';
-          this.studioManualPartition = pc.data.partition || '';
-          this.render();
-        }
         return;
       }
       case 'prop_edit': {
@@ -3109,16 +2971,6 @@ export class OmniForgeApp {
 
   public renderFastbootCard(tasks: TaskSnapshot[], outputRoot: string): string {
     const preview = tasks.find((task) => task.id === this.fastbootPreviewId)?.resultData as FastbootPreview | undefined;
-    const p1Task = tasks.find((task) => task.id === this.fastbootPrecheckId);
-    const p1 = p1Task?.resultData as FastbootPrecheckResult | undefined;
-    const p1Busy = p1Task?.status === 'queued' || p1Task?.status === 'running';
-    const filesystemTask = tasks.find((task) => task.id === this.fastbootFilesystemCheckId);
-    const filesystemCheck = filesystemTask?.resultData as FastbootFilesystemPrecheckResult | undefined;
-    const filesystemBusy = filesystemTask?.status === 'queued' || filesystemTask?.status === 'running';
-    const showFilesystemCheck =
-      filesystemCheck?.previewId === this.fastbootPreviewId &&
-      filesystemCheck.replacements.length === this.fastbootReplacements.size &&
-      filesystemCheck.replacements.every((item) => this.fastbootReplacements.get(item.member) === item.source);
     const imported = tasks
       .filter((task) => task.kind === 'fastboot_extract' && task.status === 'succeeded')
       .map((task) => task.resultData as FastbootExport)
@@ -3354,47 +3206,19 @@ export class OmniForgeApp {
               ? (() => {
                   const effectiveFmt = this.effectiveFastbootExportFormat();
                   const isScript = effectiveFmt === 'fastboot_script';
-                  const forceActive =
-                    this.fastbootForceP1 &&
-                    Boolean(p1 && this.matchesFastbootPrecheck(p1) && p1.blocked && this.avbTrustAnchor);
-                  const btnText = forceActive
-                    ? isScript
-                      ? `强制导出脚本包（跳过 P1 · ${count} 个替换）`
-                      : `强制导出 .tgz（跳过 P1 · ${count} 个替换）`
-                    : isScript
-                      ? `预检并导出脚本包（${count} 个替换）`
-                      : `预检并回打包 .tgz（${count} 个替换）`;
+                  const btnText = isScript ? `导出脚本包（${count} 个替换）` : `回打包 .tgz（${count} 个替换）`;
                   return `<div class="of-super-controls">
-            ${this.avbTrustAnchor ? '<p class="of-setting-sub">已选可信 AVB 公钥。原包通过的签名链或内容校验在成品中退化时，程序会拦截导出。</p>' : ''}
             <label>导出形式
               <select class="md3-input" data-fastboot-export-format>
                 <option value="fastboot_tgz" ${!isScript ? 'selected' : ''}>整线刷包 (.tgz)</option>
                 <option value="fastboot_script" ${isScript ? 'selected' : ''}>Fastboot 脚本包（目录，含 images/ 与 flash_all 脚本）</option>
               </select>
             </label>
-            <button type="button" class="md3-btn md3-btn-tonal" data-action="precheck-fastboot-p1" ${this.avbTrustAnchor && !p1Busy ? '' : 'disabled'}
-              title="选择可信 AVB 公钥后可单独运行 P1 预检">${p1Busy ? 'P1 预检进行中…' : '运行 P1 预检'}</button>
-            <button type="button" class="md3-btn md3-btn-tonal" data-action="precheck-fastboot-filesystems" ${filesystemBusy ? 'disabled' : ''}>
-              ${filesystemBusy ? 'P2–P4 预检进行中…' : '运行 P2–P4 预检'}
-            </button>
-            <label><input type="checkbox" data-action="confirm-fastboot-repack" ${this.fastbootRepackConfirmed ? 'checked' : ''}>
-              确认设备信任链、设备回滚值和厂商 ARB 未验证
-            </label>
-            ${
-              p1 && this.matchesFastbootPrecheck(p1) && p1.blocked && this.avbTrustAnchor
-                ? `
-              <label><input type="checkbox" data-action="confirm-fastboot-force-p1" ${this.fastbootForceP1 ? 'checked' : ''}>
-                确认跳过 P1 拦截并强制导出（如采用 --flags 方案，仅限解锁 BL，写入审计日志）
-              </label>`
-                : ''
-            }
-            <button type="button" class="md3-btn md3-btn-filled" data-action="repack-fastboot" ${this.fastbootRepackConfirmed ? '' : 'disabled'}>${btnText}</button>
+            <button type="button" class="md3-btn md3-btn-filled" data-action="repack-fastboot">${btnText}</button>
           </div>`;
                 })()
               : ''
           }
-          ${p1 && this.matchesFastbootPrecheck(p1) ? this.renderFastbootPrecheck(p1, tasks) : ''}
-          ${filesystemCheck && showFilesystemCheck ? renderFastbootFilesystemPrecheck(filesystemCheck, '替换镜像 P2–P4 预检', filesystemCheck.reportDir) : ''}
           ${
             repacked
               ? `
@@ -3413,15 +3237,6 @@ export class OmniForgeApp {
             ${repacked.avb.beforeTrust ? renderTrustAudit(repacked.avb.beforeTrust, '回打包前的信任链') : ''}
             ${repacked.avb.afterTrust ? renderTrustAudit(repacked.avb.afterTrust, '成品信任链') : ''}
             ${repacked.avb.baseline?.length ? renderFastbootBaseline(repacked.avb.baseline) : ''}
-            ${
-              repacked.avb.forcedP1Export && repacked.avb.skippedP1Checks?.length
-                ? `<details open>
-              <summary class="of-alert-error">已确认跳过 ${repacked.avb.skippedP1Checks.length} 项 P1 拦截并强制导出（已写入审计日志）</summary>
-              <ul>${repacked.avb.skippedP1Checks.map((item) => `<li class="of-prop-path">${esc(item.member)} · ${esc(item.kind)} · ${esc(item.before)} → ${esc(item.after)}${item.vbmeta ? ` · ${esc(item.vbmeta)}` : ''}</li>`).join('')}</ul>
-            </details>`
-                : ''
-            }
-            ${repacked.filesystemChecks ? renderFastbootFilesystemPrecheck(repacked.filesystemChecks, '导出时的 P2–P4 预检') : ''}
             ${repacked.avb.affected.length ? `<p class="of-setting-sub">替换项涉及原包的 ${new Set(repacked.avb.affected.map((ref) => ref.member)).size} 个 AVB 引用目标。详见校验报告。</p>` : ''}
             ${repacked.avb.rollback.length ? `<p class="of-setting-sub">包内回滚索引对比 ${repacked.avb.rollback.filter((check) => check.result === 'not_decreased').length} 项未下降 / ${repacked.avb.rollback.length} 项替换。</p>` : ''}
             <div class="of-super-controls">
@@ -3540,130 +3355,16 @@ export class OmniForgeApp {
   public activateFastbootPreview(source: string, previewId: string, marks: string[] = []): void {
     this.fastbootSource = source;
     this.fastbootPreviewId = previewId;
-    this.fastbootPrecheckId = '';
-    this.fastbootFilesystemCheckId = '';
     this.fastbootTrustResult = null;
     this.fastbootReplacements.clear();
-    this.fastbootRepackConfirmed = false;
-    this.fastbootForceP1 = false;
-    this.p1FlagsChoice.clear();
     this.fastbootMarks.clear();
     for (const member of marks) this.fastbootMarks.add(member);
     this.render();
   }
 
-  public matchesFastbootPrecheck(result: FastbootPrecheckResult): boolean {
-    return (
-      result.previewId === this.fastbootPreviewId &&
-      result.anchorSha256 === this.avbTrustAnchor?.sha256 &&
-      result.replacements.length === this.fastbootReplacements.size &&
-      result.replacements.every((item) => this.fastbootReplacements.get(item.member) === item.source)
-    );
-  }
-
   public effectiveFastbootExportFormat(): 'fastboot_tgz' | 'fastboot_script' {
     if (this.fastbootExportFormat) return this.fastbootExportFormat;
     return this.state?.effective.outputFormat.value === 'fastboot_script' ? 'fastboot_script' : 'fastboot_tgz';
-  }
-
-  public renderFastbootPrecheck(result: FastbootPrecheckResult, tasks: TaskSnapshot[]): string {
-    const signed = tasks
-      .filter((task) => task.kind === 'fastboot_p1_sign' && task.status === 'succeeded')
-      .map((task) => task.resultData as FastbootHashRepairResult)
-      .filter((output) => output.precheckId === this.fastbootPrecheckId);
-    const flagsRepairs = result.flagsRepairs ?? [];
-    const unchained = result.unchainedMembers ?? [];
-    return `<section class="of-partition-precheck">
-      <p role="status">${result.blocked ? 'P1 发现新增问题，需按以下三选一方案处理或确认后强制导出。' : 'P1 未发现可确认的新增拦截项。'}</p>
-      ${unchained.length ? `<p class="of-setting-sub of-prop-path"><strong>不在 AVB 验证链内的修改分区（可保持锁 BL 刷入，仍须核对厂商清单与真机）</strong>：${unchained.map(esc).join('、')}</p>` : ''}
-      ${renderFastbootBaseline(result.checks)}
-      ${result.blocked ? `<p class="of-setting-sub"><strong>方案一 · 重签分区 Footer</strong>：若修改了内嵌 AVB Footer 的分区（哈希或哈希树），请先前往左侧「预检与 AVB → AVB 离线签名（分区 Footer）」重签后再同步上级 vbmeta。</p>` : ''}
-      ${
-        result.hashRepairs.length
-          ? `
-        <p class="of-setting-sub"><strong>方案二 · 重建 vbmeta（同步分区摘要 / 哈希树 / 链公钥）</strong></p>
-        <ul>${result.hashRepairs
-          .map((repair, index) => {
-            const output = signed.find(
-              (item) =>
-                item.vbmeta === repair.vbmeta && !item.flagsUpdate && item.hashUpdate?.partition === repair.partition,
-            );
-            const stored = this.storedAVBKeys.find((key) => key.sha256 === repair.keySha256);
-            return `<li class="of-prop-path">
-            ${esc(repair.member)} · 更新 ${esc(repair.vbmeta)} 中的 ${esc(repair.partition)} ${repair.kind === 'chain' ? '链公钥' : repair.kind === 'hashtree' ? '哈希树布局和根摘要' : '分区摘要'}
-            ${
-              repair.kind === 'chain'
-                ? `<p class="of-setting-sub of-prop-path">原子公钥 SHA-256　${esc(repair.oldChildSha256 ?? '')}<br>新子公钥 SHA-256　${esc(repair.childSha256 ?? '')}</p>
-              <p class="of-setting-sub">${output ? '新链公钥已回读，请应用成品并复检。' : '签名时先选择独立取得的可信子公钥，再用上级私钥签名。'}</p>`
-                : ''
-            }
-            ${output?.hashUpdate?.kind === 'hashtree' ? `<p class="of-setting-sub of-prop-path">已验证新根摘要 ${esc(output.hashUpdate.replacementDigest)}</p>` : ''}
-            <p class="of-setting-sub of-prop-path" title="${esc(repair.keySha256)}">所需公钥指纹 ${esc(repair.keySha256.slice(0, 16))}…</p>
-            <div class="of-super-controls">
-              ${
-                stored
-                  ? `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-p1-sign="${index}" data-stored>使用匹配的本地密钥签名</button>
-                ${stored.knownTestKey ? '<strong class="of-alert-error">AOSP 测试密钥</strong>' : ''}`
-                  : ''
-              }
-              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-p1-sign="${index}">选择私钥文件并签名</button>
-              ${
-                output
-                  ? `<button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-p1-use="${esc(output.vbmeta)}" data-p1-image="${esc(output.imagePath)}">使用已签 vbmeta 并复检 P1</button>
-              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(output.reportDir)}">签名报告</button>
-              ${output.key.knownTestKey ? '<strong>已知 AOSP 测试密钥</strong>' : ''}`
-                  : ''
-              }
-            </div>
-          </li>`;
-          })
-          .join('')}</ul>`
-          : ''
-      }
-      ${
-        flagsRepairs.length
-          ? `
-        <p class="of-setting-sub"><strong>方案三 · --flags 方案（仅修改顶层 vbmeta 头部 flags，不修改任何镜像内的 fstab；需解锁 BL）</strong></p>
-        <ul>${flagsRepairs
-          .map((repair, index) => {
-            const chosen = this.p1FlagsChoice.get(repair.vbmeta) ?? (repair.recommendedFlags as 1 | 2 | 3);
-            const flagsOutput = signed.find((item) => item.vbmeta === repair.vbmeta && Boolean(item.flagsUpdate));
-            const stored = this.storedAVBKeys.find((key) => key.sha256 === repair.keySha256) ?? this.storedAVBKeys[0];
-            const storedMatches = Boolean(stored && stored.sha256 === repair.keySha256);
-            return `<li class="of-prop-path">
-            ${esc(repair.vbmeta)} · 当前 flags ${esc(describeAVBFlags(repair.currentFlags))} · 推荐 --flags ${repair.recommendedFlags}
-            <p class="of-setting-sub of-prop-path">覆盖受影响条目：${repair.affectedMembers.map(esc).join('、')}</p>
-            <div class="of-super-controls">
-              <label>目标 flags
-                <select class="md3-input" data-p1-flags-select="${esc(repair.vbmeta)}">
-                  <option value="1" ${chosen === 1 ? 'selected' : ''}>--flags 1（仅禁用 hashtree / dm-verity）</option>
-                  <option value="2" ${chosen === 2 ? 'selected' : ''}>--flags 2（仅禁用 verification）</option>
-                  <option value="3" ${chosen === 3 ? 'selected' : ''}>--flags 3（同时禁用 hashtree 与 verification）</option>
-                </select>
-              </label>
-              ${
-                stored
-                  ? `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-p1-flags-sign="${index}" data-stored>${storedMatches ? '用匹配本地密钥生成 --flags vbmeta' : '用本地密钥生成 --flags vbmeta'}</button>
-                ${stored.knownTestKey ? '<strong class="of-alert-error">AOSP 测试密钥</strong>' : ''}`
-                  : ''
-              }
-              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-p1-flags-sign="${index}">选择私钥生成 --flags vbmeta</button>
-              ${
-                flagsOutput
-                  ? `<button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-p1-use="${esc(flagsOutput.vbmeta)}" data-p1-image="${esc(flagsOutput.imagePath)}">使用 --flags vbmeta 并复检 P1</button>
-                <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(flagsOutput.reportDir)}">签名报告</button>
-                ${flagsOutput.key.knownTestKey ? '<strong class="of-alert-error">已知 AOSP 测试密钥</strong>' : ''}`
-                  : ''
-              }
-            </div>
-            ${flagsOutput?.flagsUpdate ? `<p class="of-setting-sub">已回读验证：flags ${esc(describeAVBFlags(flagsOutput.flagsUpdate.before))} → ${esc(describeAVBFlags(flagsOutput.flagsUpdate.after))}（未修改 fstab）。应用后请在导出栏勾选确认跳过 P1 拦截。</p>` : ''}
-          </li>`;
-          })
-          .join('')}</ul>`
-          : ''
-      }
-      <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(result.reportDir)}">打开 P1 预检报告</button>
-    </section>`;
   }
 
   public renderAVBSigning(tasks: TaskSnapshot[], outputRoot: string): string {
@@ -3944,123 +3645,6 @@ export class OmniForgeApp {
       </div>`;
   }
 
-  public renderSuperCard(tasks: TaskSnapshot[]): string {
-    const preview = tasks.find((task) => task.id === this.superPreviewId)?.resultData as SuperLayout | undefined;
-    const exported = tasks.find((task) => task.kind === 'super_extract' && task.resultData)?.resultData as
-      SuperExport | undefined;
-    const repacked = tasks.find((task) => task.kind === 'super_repack' && task.resultData)?.resultData as
-      SuperRepackResult | undefined;
-    const request = this.superCheckRequest?.previewId === this.superPreviewId ? this.superCheckRequest : undefined;
-    const task = request && tasks.find((task) => task.id === request.taskId && task.kind === 'super_precheck');
-    const checked = task?.status === 'succeeded' ? (task.resultData as SuperPrecheckResult) : undefined;
-    const report = request ? checked : repacked?.previewId === this.superPreviewId ? repacked.precheck : undefined;
-    return `
-      <div class="md3-card">
-        <div class="md3-card-header">
-          <div>
-            <h2 class="md3-card-title">super 镜像</h2>
-            <p class="md3-card-desc">预览逻辑分区，按需提取或替换单个分区，沿用原布局重组。</p>
-          </div>
-        </div>
-        <form data-action="preview-super" class="of-super-controls">
-          <label>元数据槽位 <input class="md3-input" data-super-slot type="number" min="0"
-            max="${preview ? preview.geometry.slotCount - 1 : 4294967295}" step="1" required value="${esc(this.superSlot)}"></label>
-          <button type="button" class="md3-btn md3-btn-tonal" data-action="pick-super">选择镜像</button>
-          <button type="submit" class="md3-btn md3-btn-filled" ${this.superSource ? '' : 'disabled'}>读取预览</button>
-        </form>
-        ${this.superSource ? `<p class="md3-mono of-setting-sub" style="overflow-wrap:anywhere">${esc(this.superSource)}</p>` : ''}
-        ${
-          preview
-            ? `
-          <p>${preview.sparse ? 'Android Sparse' : 'Raw'} · 文件 ${formatBytes(preview.fileBytes)} · 逻辑大小 ${formatBytes(preview.logicalBytes)}</p>
-          <p class="of-setting-sub">槽位 ${preview.slot} / 共 ${preview.geometry.slotCount} 槽 ·
-            元数据区 ${preview.geometry.metadataMaxBytes.toLocaleString()} B / 槽 ·
-            逻辑块 ${preview.geometry.logicalBlockSize.toLocaleString()} B
-            ${preview.geometry.backup ? ' · 使用备份几何' : ''}${preview.metadataBackup ? ' · 使用备份元数据' : ''}</p>
-          <details>
-            <summary>分组和物理设备</summary>
-            <ul>${preview.groups.map((group) => `<li>${esc(group.name)} · ${group.maximumBytes ? formatBytes(group.maximumBytes) : '未设组容量限制'}</li>`).join('')}</ul>
-            <ul>${preview.devices.map((device) => `<li>${esc(device.name)} · ${formatBytes(device.sizeBytes)} · 对齐 ${device.alignment.toLocaleString()} B · 偏移 ${device.alignmentOffset.toLocaleString()} B</li>`).join('')}</ul>
-          </details>
-          <div class="of-super-partitions" tabindex="0" aria-label="逻辑分区列表">
-            <table class="of-table">
-              <thead><tr><th scope="col">逻辑分区</th><th scope="col">分组</th><th scope="col">大小</th><th scope="col">操作</th></tr></thead>
-              <tbody>${
-                preview.partitions.length
-                  ? preview.partitions
-                      .map(
-                        (part) => `
-                <tr><td>${esc(part.name)}</td><td>${esc(part.group)}</td><td>${formatBytes(part.sizeBytes)}</td>
-                <td>${
-                  part.unavailable
-                    ? esc(part.unavailable)
-                    : `<div class="of-super-controls">
-                    <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-super-extract="${esc(part.name)}" aria-label="提取 ${esc(part.name)}">提取</button>
-                    <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-super-replacement="${esc(part.name)}" aria-label="选择 ${esc(part.name)} 的替换镜像并预检">选替换镜像并预检</button>
-                   </div>`
-                }</td></tr>`,
-                      )
-                      .join('')
-                  : '<tr><td colspan="4">该槽位没有逻辑分区。</td></tr>'
-              }</tbody>
-            </table>
-          </div>
-          <div class="of-super-controls">
-            <button type="button" class="md3-btn md3-btn-outlined" data-action="precheck-super">检查容量与对齐</button>
-            <button type="button" class="md3-btn md3-btn-outlined" data-action="repack-super">按原分区重组</button>
-          </div>
-          ${report ? renderSuperPrecheck(report) : ''}
-          ${
-            checked?.passed && checked.replacementPartition && checked.replacementPath
-              ? `
-            <button type="button" class="md3-btn md3-btn-filled" data-apply-super-replacement="${esc(checked.replacementPartition)}"
-              data-super-replacement-path="${esc(checked.replacementPath)}">用此镜像重组</button>`
-              : ''
-          }`
-            : ''
-        }
-        ${
-          exported
-            ? `<p>已提取 ${esc(exported.partition.name)} · ${formatBytes(exported.partition.sizeBytes)}</p>
-          <p class="of-setting-sub md3-mono" style="overflow-wrap:anywhere">SHA-256 ${esc(exported.sha256)}</p>
-          <button type="button" class="md3-btn md3-btn-outlined" data-result-dir="${esc(exported.outputDir)}">打开 super 提取目录</button>`
-            : ''
-        }
-        ${
-          repacked
-            ? `<p>重组并验证通过 · ${repacked.sparse ? 'Android Sparse' : 'Raw'} · ${formatBytes(repacked.sizeBytes)} · 已核对 ${Object.keys(repacked.partitionHashes).length} 个分区
-          ${repacked.replacement ? ` · 替换了 ${esc(repacked.replacement)}` : ''}</p>
-          <button type="button" class="md3-btn md3-btn-outlined" data-result-dir="${esc(repacked.outputDir)}">打开重组产物与报告</button>`
-            : ''
-        }
-      </div>`;
-  }
-
-  public async submitSuperPrecheck(previewId: string, partition = '', replacement = ''): Promise<void> {
-    if (!previewId || previewId !== this.superPreviewId) return;
-    const request = { previewId, taskId: '' };
-    this.superCheckRequest = request;
-    this.render();
-    const result = await Backend.precheckSuper(previewId, partition, replacement);
-    if (this.superCheckRequest !== request || this.superPreviewId !== previewId) return;
-    if (result.error) return this.showError(result.error);
-    request.taskId = result.data ?? '';
-    this.render();
-  }
-
-  public async submitSuperPrecheckMulti(previewId: string): Promise<void> {
-    if (!previewId || previewId !== this.superPreviewId) return;
-    const request = { previewId, taskId: '' };
-    this.superCheckRequest = request;
-    this.render();
-    const replacements = Array.from(this.superMultiReplacements, ([partition, path]) => ({ partition, path }));
-    const result = await Backend.precheckSuperMulti(previewId, replacements, this.superAllowResize);
-    if (this.superCheckRequest !== request || this.superPreviewId !== previewId) return;
-    if (result.error) return this.showError(result.error);
-    request.taskId = result.data ?? '';
-    this.render();
-  }
-
   public selectSchemeForEditor(id: string): void {
     this.schemeStepParamDrafts = {};
     const found = this.schemes.find((item) => item.id === id);
@@ -4125,7 +3709,6 @@ export class OmniForgeApp {
       this.studioWorkTreeManual = false;
       this.studioManualFilesystem = '';
       this.studioManualPartition = '';
-      this.ext4ForceExport = false;
       this.propForceSwitch = true;
       if (this.debloatWorkTree !== val) {
         this.debloatWorkTree = val;
@@ -4751,7 +4334,6 @@ export class OmniForgeApp {
         this.studioWorkTreeManual = false;
         this.studioManualFilesystem = '';
         this.studioManualPartition = '';
-        this.ext4ForceExport = false;
         this.projectTab = 'partitions';
         this.highlightedAnchor = 'mod-unpack';
         this.render();
@@ -4876,145 +4458,13 @@ export class OmniForgeApp {
         }
         if (!source || previewId !== this.fastbootPreviewId) return;
         this.fastbootReplacements.set(button.dataset.fastbootPickReplacement!, source);
-        this.fastbootRepackConfirmed = false;
-        this.fastbootForceP1 = false;
         this.render();
       });
     });
     root.querySelectorAll<HTMLButtonElement>('[data-fastboot-remove-replacement]').forEach((button) => {
       button.addEventListener('click', () => {
         this.fastbootReplacements.delete(button.dataset.fastbootRemoveReplacement!);
-        this.fastbootRepackConfirmed = false;
-        this.fastbootForceP1 = false;
         this.render();
-      });
-    });
-    root
-      .querySelector<HTMLInputElement>('[data-action="confirm-fastboot-repack"]')
-      ?.addEventListener('change', (event) => {
-        this.fastbootRepackConfirmed = (event.currentTarget as HTMLInputElement).checked;
-        this.render();
-      });
-    root
-      .querySelector<HTMLInputElement>('[data-action="confirm-fastboot-force-p1"]')
-      ?.addEventListener('change', (event) => {
-        this.fastbootForceP1 = (event.currentTarget as HTMLInputElement).checked;
-        this.render();
-      });
-    const runP1 = async () => {
-      const anchor = this.avbTrustAnchor;
-      if (!anchor) return;
-      const previewId = this.fastbootPreviewId;
-      const replacements = Array.from(this.fastbootReplacements, ([member, source]) => ({ member, source }));
-      const result = await Backend.precheckFastbootReplacements(previewId, replacements, this.unpackOutputRoot, anchor);
-      if (result.error) return this.showError(result.error);
-      if (
-        previewId !== this.fastbootPreviewId ||
-        anchor !== this.avbTrustAnchor ||
-        replacements.length !== this.fastbootReplacements.size ||
-        replacements.some((item) => this.fastbootReplacements.get(item.member) !== item.source)
-      )
-        return;
-      this.fastbootPrecheckId = result.data ?? '';
-      this.render();
-    };
-    root
-      .querySelector<HTMLButtonElement>('[data-action="precheck-fastboot-p1"]')
-      ?.addEventListener('click', async (event) => {
-        (event.currentTarget as HTMLButtonElement).disabled = true;
-        await runP1();
-      });
-    root.querySelectorAll<HTMLButtonElement>('[data-p1-sign]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        const precheckId = this.fastbootPrecheckId;
-        const checked = this.state?.tasks.find((task) => task.id === precheckId)?.resultData as
-          FastbootPrecheckResult | undefined;
-        if (!checked || !this.matchesFastbootPrecheck(checked)) return;
-        const index = Number(button.dataset.p1Sign);
-        const repair = checked.hashRepairs[index];
-        if (!repair) return;
-        let childAnchor = '';
-        if (repair.kind === 'chain') {
-          const picked = await Backend.pickAVBTrustAnchor();
-          if (picked.error) return this.showError(picked.error);
-          if (!picked.data || precheckId !== this.fastbootPrecheckId || !this.matchesFastbootPrecheck(checked)) return;
-          if (picked.data.sha256 !== repair.childSha256) {
-            window.alert('所选子公钥与预检中的子镜像不匹配，已取消签名。');
-            return;
-          }
-          childAnchor = picked.data.path;
-        }
-        let key: AVBSigningKey | undefined | null;
-        if (button.hasAttribute('data-stored')) {
-          key = this.storedAVBKeys.find((item) => item.sha256 === repair.keySha256);
-        } else {
-          const picked = await Backend.pickAVBSigningKey();
-          if (picked.error) return this.showError(picked.error);
-          key = picked.data;
-        }
-        if (!key || precheckId !== this.fastbootPrecheckId || !this.matchesFastbootPrecheck(checked)) return;
-        const result =
-          repair.kind === 'chain'
-            ? await Backend.signFastbootChainRepair(precheckId, index, key, this.unpackOutputRoot, childAnchor)
-            : await Backend.signFastbootHashRepair(precheckId, index, key, this.unpackOutputRoot);
-        if (result.error) this.showError(result.error);
-      });
-    });
-    root.querySelectorAll<HTMLSelectElement>('[data-p1-flags-select]').forEach((select) => {
-      select.addEventListener('change', () => {
-        const vbmeta = select.dataset.p1FlagsSelect!;
-        const value = Number(select.value);
-        if (value === 1 || value === 2 || value === 3) {
-          this.p1FlagsChoice.set(vbmeta, value);
-        }
-      });
-    });
-    root.querySelectorAll<HTMLButtonElement>('[data-p1-flags-sign]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        const precheckId = this.fastbootPrecheckId;
-        const checked = this.state?.tasks.find((task) => task.id === precheckId)?.resultData as
-          FastbootPrecheckResult | undefined;
-        if (!checked || !this.matchesFastbootPrecheck(checked)) return;
-        const index = Number(button.dataset.p1FlagsSign);
-        const repair = checked.flagsRepairs?.[index];
-        if (!repair) return;
-        const flags = this.p1FlagsChoice.get(repair.vbmeta) ?? (repair.recommendedFlags as 1 | 2 | 3);
-        let key: AVBSigningKey | undefined | null;
-        if (button.hasAttribute('data-stored')) {
-          key = this.storedAVBKeys.find((item) => item.sha256 === repair.keySha256) ?? this.storedAVBKeys[0];
-        } else {
-          const picked = await Backend.pickAVBSigningKey();
-          if (picked.error) return this.showError(picked.error);
-          key = picked.data;
-        }
-        if (!key || precheckId !== this.fastbootPrecheckId || !this.matchesFastbootPrecheck(checked)) return;
-        const result = await Backend.signFastbootFlagsRepair(precheckId, index, flags, key, this.unpackOutputRoot);
-        if (result.error) this.showError(result.error);
-      });
-    });
-    root
-      .querySelector<HTMLButtonElement>('[data-action="precheck-fastboot-filesystems"]')
-      ?.addEventListener('click', async (event) => {
-        (event.currentTarget as HTMLButtonElement).disabled = true;
-        const previewId = this.fastbootPreviewId;
-        const replacements = Array.from(this.fastbootReplacements, ([member, source]) => ({ member, source }));
-        const result = await Backend.precheckFastbootFilesystems(previewId, replacements, this.unpackOutputRoot);
-        if (previewId !== this.fastbootPreviewId) return;
-        if (result.error) {
-          this.showError(result.error);
-        } else {
-          this.fastbootFilesystemCheckId = result.data ?? '';
-        }
-        this.render();
-      });
-    root.querySelectorAll<HTMLButtonElement>('[data-p1-use]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        this.fastbootReplacements.set(button.dataset.p1Use!, button.dataset.p1Image!);
-        this.fastbootRepackConfirmed = false;
-        this.fastbootForceP1 = false;
-        this.fastbootPrecheckId = '';
-        this.render();
-        await runP1();
       });
     });
     root.querySelector<HTMLSelectElement>('[data-fastboot-export-format]')?.addEventListener('change', (event) => {
@@ -5026,16 +4476,7 @@ export class OmniForgeApp {
     });
     root.querySelector('[data-action="repack-fastboot"]')?.addEventListener('click', async () => {
       const replacements = Array.from(this.fastbootReplacements, ([member, source]) => ({ member, source }));
-      const confirmed = this.fastbootRepackConfirmed;
-      const checked = this.state?.tasks.find(
-        (task) => task.id === this.fastbootPrecheckId && task.status === 'succeeded',
-      )?.resultData as FastbootPrecheckResult | undefined;
-      const forceP1 =
-        this.fastbootForceP1 &&
-        Boolean(checked && this.matchesFastbootPrecheck(checked) && checked.blocked && this.avbTrustAnchor);
       const exportFormat = this.effectiveFastbootExportFormat();
-      this.fastbootRepackConfirmed = false;
-      this.fastbootForceP1 = false;
       this.render();
       const result =
         exportFormat === 'fastboot_script'
@@ -5043,25 +4484,14 @@ export class OmniForgeApp {
               this.fastbootPreviewId,
               replacements,
               this.unpackOutputRoot,
-              confirmed,
               this.avbTrustAnchor,
-              forceP1,
             )
-          : forceP1
-            ? await Backend.repackFastbootForceP1(
-                this.fastbootPreviewId,
-                replacements,
-                this.unpackOutputRoot,
-                confirmed,
-                this.avbTrustAnchor,
-              )
-            : await Backend.repackFastboot(
-                this.fastbootPreviewId,
-                replacements,
-                this.unpackOutputRoot,
-                confirmed,
-                this.avbTrustAnchor,
-              );
+          : await Backend.repackFastboot(
+              this.fastbootPreviewId,
+              replacements,
+              this.unpackOutputRoot,
+              this.avbTrustAnchor,
+            );
       if (result.error) this.showError(result.error);
     });
     root.querySelector<HTMLInputElement>('[data-browse-filter]')?.addEventListener('input', (ev) => {
@@ -5152,82 +4582,9 @@ export class OmniForgeApp {
       });
     });
     root.querySelector('[data-action="repack-super"]')?.addEventListener('click', async () => {
-      this.superCheckRequest = undefined;
       this.render();
       const result = await Backend.repackSuper(this.superPreviewId);
       if (result.error) this.showError(result.error);
-    });
-    root.querySelector('[data-action="precheck-super"]')?.addEventListener('click', () => {
-      void this.submitSuperPrecheckMulti(this.superPreviewId);
-    });
-    root.querySelectorAll<HTMLButtonElement>('[data-super-replacement]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        const previewId = this.superPreviewId;
-        const part = button.dataset.superReplacement!;
-        const picked = await Backend.pickImageToolFile(false);
-        if (picked.error) return this.showError(picked.error);
-        if (!picked.data) return;
-        await this.submitSuperPrecheck(previewId, part, picked.data);
-      });
-    });
-    root
-      .querySelector<HTMLButtonElement>('[data-apply-super-replacement]')
-      ?.addEventListener('click', async (event) => {
-        const button = event.currentTarget as HTMLButtonElement;
-        this.superCheckRequest = undefined;
-        this.render();
-        const result = await Backend.repackSuper(
-          this.superPreviewId,
-          button.dataset.applySuperReplacement!,
-          button.dataset.superReplacementPath!,
-        );
-        if (result.error) this.showError(result.error);
-      });
-    root.querySelectorAll<HTMLButtonElement>('[data-precheck-partition]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        let dir = button.dataset.precheckPartition ?? '';
-        if (!dir) {
-          const picked = await Backend.pickDirectoryDialog(
-            '选择工程 work 下的解包分区进行 P2/P3 预检',
-            this.state?.settings.paths.projectsDir ?? '',
-          );
-          if (picked.error) return this.showError(picked.error);
-          if (!picked.data) return;
-          dir = picked.data;
-        }
-        const res = await Backend.precheckPartition(dir);
-        if (res.error) return this.showError(res.error);
-        if (res.data) {
-          this.partitionPrecheck = res.data;
-          this.ext4ForceExport = false;
-          this.render();
-        }
-      });
-    });
-    root.querySelectorAll<HTMLButtonElement>('[data-apply-precheck-fixes]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        const pc = this.partitionPrecheck;
-        if (!pc) return;
-        const includeBaseline = button.dataset.applyPrecheckFixes === 'all';
-        const res = await Backend.applyPartitionPrecheckFixes(pc.workTreeDir, true, true, includeBaseline);
-        if (res.error) return this.showError(res.error);
-        if (res.data) {
-          this.partitionPrecheck = res.data.report;
-          this.ext4ForceExport = false;
-          this.showNotice(`已写入推断上下文：P2 ${res.data.appliedP2} 项，P3 ${res.data.appliedP3} 项。`);
-          this.render();
-        }
-      });
-    });
-    root.querySelector<HTMLInputElement>('[data-ext4-force-export]')?.addEventListener('change', (ev) => {
-      this.ext4ForceExport = (ev.target as HTMLInputElement).checked;
-      this.render();
-    });
-    root.querySelector<HTMLButtonElement>('[data-repack-ext4-forced]')?.addEventListener('click', async () => {
-      const pc = this.partitionPrecheck;
-      if (pc?.filesystem !== 'ext4' || !this.ext4ForceExport) return;
-      const task = await Backend.repackExt4WithPrecheck(pc.workTreeDir, true);
-      if (task.error) this.showError(task.error);
     });
     root.querySelectorAll<HTMLButtonElement>('[data-repack-partition]').forEach((button) => {
       button.addEventListener('click', async () => {
@@ -5643,18 +5000,6 @@ export class OmniForgeApp {
         this.batchRemoveScope = '';
         this.batchReplayTargets.clear();
         this.batchExtraTargets = [];
-        this.extPcWorkTree = '';
-        this.extPcBootImage = '';
-        this.extPcKernelVer = '';
-        this.extPcBaseAVB = '';
-        this.extPcCandAVB = '';
-        this.extPcDeviceARB = '';
-        this.extPcSamsungActive = false;
-        this.extPcSamsungBase = '';
-        this.extPcSamsungCand = '';
-        this.extPcSamsungKnox = '';
-        this.extPcOTAZip = '';
-        this.extPcReport = null;
         this.selectedPluginId = '';
         this.pluginTaskType = 'inspect';
         this.pluginInputPath = '';
@@ -5736,8 +5081,6 @@ export class OmniForgeApp {
         this.compositeSelection = { scanId: '', indices: new Set<number>() };
         this.fastbootSource = '';
         this.fastbootPreviewId = '';
-        this.fastbootPrecheckId = '';
-        this.fastbootFilesystemCheckId = '';
         this.fastbootMarks.clear();
         this.fastbootProjects = [];
         this.fastbootProject = null;
@@ -5756,17 +5099,11 @@ export class OmniForgeApp {
         this.removingAVBKey = '';
         this.fastbootTrustResult = null;
         this.fastbootReplacements.clear();
-        this.fastbootRepackConfirmed = false;
-        this.fastbootForceP1 = false;
         this.fastbootExportFormat = null;
-        this.p1FlagsChoice.clear();
-        this.partitionPrecheck = null;
-        this.ext4ForceExport = false;
         this.tarTool = '';
         this.superSource = '';
         this.superSlot = '0';
         this.superPreviewId = '';
-        this.superCheckRequest = undefined;
         this.propEditor = new PropEditor();
         this.reapplyTheme();
         this.showNotice('已恢复出厂设置。');

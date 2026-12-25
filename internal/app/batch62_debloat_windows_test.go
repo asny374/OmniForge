@@ -97,7 +97,7 @@ func TestBatch62DebloatScanChecklistModuleRemoveAndFactoryReset(t *testing.T) {
 
 	// 4. Remove mode requires explicit confirmation, then removes selected app and logs warning for high-risk.
 	unconfirmed := svc.ApplyDebloatRemove(workTree, []string{"data-app/MiBrowser"}, false)
-	if unconfirmed.OK || unconfirmed.Error == nil || unconfirmed.Error.Code != apperr.CodePrecheckBlocked {
+	if unconfirmed.OK || unconfirmed.Error == nil || unconfirmed.Error.Code != apperr.CodeBlocked {
 		t.Fatalf("unconfirmed remove should be blocked: %+v", unconfirmed)
 	}
 

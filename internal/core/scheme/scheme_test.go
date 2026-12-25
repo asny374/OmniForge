@@ -45,7 +45,6 @@ pipeline:
         params:
           cmd: "custom-tool.exe"
           args: "--part ${partition} --model ${model} --out ${output_dir}"
-  - step: precheck
   - step: verify_by_reunpack
 `
 
@@ -54,8 +53,14 @@ func TestParseYAMLValidationAndNoCommandWhitelist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid scheme rejected: %v", err)
 	}
-	if doc.Meta.Name != "小米线刷包通用" || len(doc.Pipeline) != 4 {
+	if doc.Meta.Name != "小米线刷包通用" || len(doc.Pipeline) != 3 {
 		t.Fatalf("unexpected parsed doc: %+v", doc)
+	}
+
+	// Legacy removed step must return explicit error message instead of silently skipping.
+	legacyRemoved := strings.Replace(sampleBuiltinYAML, "- step: verify_by_reunpack", "- step: precheck\n  - step: verify_by_reunpack", 1)
+	if _, err := ParseYAML([]byte(legacyRemoved)); err == nil || !strings.Contains(apperr.ToPublic(err).UserMessage, "已移除，请删除该步骤") {
+		t.Fatalf("expected explicit removed-step error, got: %v", err)
 	}
 
 	// Higher schema_version must return OF-1006 CodeSchemaIncompatible (never silently interpret).
@@ -184,7 +189,7 @@ func TestStoreBuiltinProtectionCopyOnEditAndUpdateNotice(t *testing.T) {
 	}
 
 	// Deleting builtin must be refused.
-	if err := store.DeleteUser("builtin-xiaomi-fastboot"); err == nil || apperr.AsError(err).Code != apperr.CodePrecheckBlocked {
+	if err := store.DeleteUser("builtin-xiaomi-fastboot"); err == nil || apperr.AsError(err).Code != apperr.CodeBlocked {
 		t.Fatalf("builtin deletion should be blocked, got: %v", err)
 	}
 

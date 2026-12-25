@@ -29,7 +29,7 @@ func TestBatch69UserSchemeImportAndEndToEndPipelineRun(t *testing.T) {
 meta:
   name: "用户自建单分区端到端方案"
   author: "OmniForge Tester"
-  description: "自动解包 Sparse ext4 -> 修改 build.prop -> 条件命令 -> 预检 -> 回打包 -> 解回校验 -> 模板导出"
+  description: "自动解包 Sparse ext4 -> 修改 build.prop -> 条件命令 -> 回打包 -> 解回校验 -> 模板导出"
   version: "1.0.0"
 applies_to:
   package_features: ["*.img"]
@@ -57,9 +57,6 @@ pipeline:
       equals: never_match_model
     params:
       cmd: nonexistent_tool_never_called.exe
-  - step: precheck
-    params:
-      rules: ["P2", "P3"]
   - step: repack_image
   - step: verify_by_reunpack
   - step: export
@@ -92,7 +89,7 @@ pipeline:
 		t.Fatalf("RunSchemePipeline failed: %+v", runTask.PublicError)
 	}
 	exp := runTask.ResultData.(SchemeRunExport)
-	if !exp.Passed || exp.SucceededCount != 8 || exp.SkippedCount != 1 || exp.FailedCount != 0 {
+	if !exp.Passed || exp.SucceededCount != 7 || exp.SkippedCount != 1 || exp.FailedCount != 0 {
 		t.Fatalf("unexpected scheme run counts: %+v", exp.RunReport)
 	}
 	if _, err := os.Stat(exp.ReportPath); err != nil {

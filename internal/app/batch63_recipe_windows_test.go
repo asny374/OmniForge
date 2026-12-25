@@ -103,7 +103,7 @@ func TestBatch63RecipeCaptureCompatibilityReplayAndFactoryReset(t *testing.T) {
 
 	// 3. Replay on mismatched target is strictly blocked (OF-4001) and does not modify build.prop.
 	badReplayTask := waitImageTestTask(t, svc, svc.ReplayRecipe(entry.ID, mismatchProj.WorkTree, projectsRoot, false))
-	if badReplayTask.Status != taskqueue.StatusFailed || badReplayTask.PublicError == nil || badReplayTask.PublicError.Code != apperr.CodePrecheckBlocked {
+	if badReplayTask.Status != taskqueue.StatusFailed || badReplayTask.PublicError == nil || badReplayTask.PublicError.Code != apperr.CodeBlocked {
 		t.Fatalf("expected OF-4001 failure on mismatched target, got %+v", badReplayTask)
 	}
 	untouched, err := os.ReadFile(filepath.Join(mismatchProj.WorkTree, "build.prop"))
@@ -143,7 +143,7 @@ func TestBatch63RecipeCaptureCompatibilityReplayAndFactoryReset(t *testing.T) {
 		t.Fatalf("CaptureProjectRecipe remove mode failed: %+v", rmCap.Error)
 	}
 	blockedRemove := svc.ReplayRecipe(rmCap.Data.ID, matchProj.WorkTree, projectsRoot, false)
-	if blockedRemove.OK || blockedRemove.Error == nil || blockedRemove.Error.Code != apperr.CodePrecheckBlocked {
+	if blockedRemove.OK || blockedRemove.Error == nil || blockedRemove.Error.Code != apperr.CodeBlocked {
 		t.Fatalf("expected OF-4001 when confirmRemove is false, got %+v", blockedRemove)
 	}
 	okRemoveTask := waitImageTestTask(t, svc, svc.ReplayRecipe(rmCap.Data.ID, matchProj.WorkTree, projectsRoot, true))

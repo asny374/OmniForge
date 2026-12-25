@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/avb"
 )
 
@@ -37,15 +36,15 @@ func TestRepackComparesTrustedAVBBaseline(t *testing.T) {
 		keepBoot         bool
 		removeHash       bool
 		changeKey        bool
-		rejected         bool
-		digestResult     string
+		wantTrustResult  string
+		wantDigestResult string
 	}{
-		{name: "changed partition no longer matches", rejected: true},
-		{name: "old mismatch remains advisory", existingMismatch: true, digestResult: "preexisting"},
-		{name: "matching replacement metadata", changeVBMeta: true, digestResult: "retained"},
-		{name: "metadata replacement keeps an unchanged boot", changeVBMeta: true, keepBoot: true, digestResult: "retained"},
-		{name: "removal of previously verified descriptor", changeVBMeta: true, keepBoot: true, removeHash: true, rejected: true},
-		{name: "replacement signed by a different root", changeVBMeta: true, changeKey: true, rejected: true},
+		{name: "changed partition reports regression", wantTrustResult: "retained", wantDigestResult: "regression"},
+		{name: "old mismatch remains advisory", existingMismatch: true, wantTrustResult: "retained", wantDigestResult: "preexisting"},
+		{name: "matching replacement metadata", changeVBMeta: true, wantTrustResult: "retained", wantDigestResult: "retained"},
+		{name: "metadata replacement keeps an unchanged boot", changeVBMeta: true, keepBoot: true, wantTrustResult: "retained", wantDigestResult: "retained"},
+		{name: "removal of previously verified descriptor", changeVBMeta: true, keepBoot: true, removeHash: true, wantTrustResult: "retained", wantDigestResult: "regression"},
+		{name: "replacement signed by a different root", changeVBMeta: true, changeKey: true, wantTrustResult: "regression", wantDigestResult: "regression"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -87,34 +86,14 @@ func TestRepackComparesTrustedAVBBaseline(t *testing.T) {
 				writeBaselineFixture(t, metaPath, updated)
 				changes = append(changes, Replacement{Member: vbmeta, Source: metaPath})
 			}
-			checked, err := PrecheckReplacements(ctx, preview, changes, anchor, dir, nil)
-			if err != nil || checked.Blocked != test.rejected || checked.SourceSHA256 != preview.SHA256 {
-				t.Fatalf("preview precheck differs from export expectation: %+v, %v", checked, err)
-			}
-			if got := len(checked.HashRepairs); (test.name == "changed partition no longer matches" && got != 1) ||
-				(test.name != "changed partition no longer matches" && got != 0) {
-				t.Fatalf("unexpected supported repair list: %+v", checked.HashRepairs)
-			}
-			if _, err := os.Stat(output); !os.IsNotExist(err) {
-				t.Fatalf("precheck created an archive: %v", err)
-			}
 			result, err := Repack(ctx, preview, changes, output, 6, &anchor, nil)
-			if test.rejected {
-				if err == nil || apperr.AsError(err).Code != apperr.CodePrecheckBlocked {
-					t.Fatalf("trusted baseline regression not blocked: %v", err)
-				}
-				if _, err := os.Stat(output); !os.IsNotExist(err) {
-					t.Fatalf("rejected repack left an archive: %v", err)
-				}
-			} else {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if result.AVB.SourceHashes == nil || result.AVB.SourceHashes.ArchiveSHA256 != preview.SHA256 ||
-					len(result.AVB.Baseline) != 2 || result.AVB.Baseline[1].Result != test.digestResult ||
-					result.AVB.Baseline[1].Member != boot {
-					t.Fatalf("missing baseline comparison: %+v", result.AVB)
-				}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.AVB.SourceHashes == nil || result.AVB.SourceHashes.ArchiveSHA256 != preview.SHA256 ||
+				len(result.AVB.Baseline) != 2 || result.AVB.Baseline[0].Result != test.wantTrustResult ||
+				result.AVB.Baseline[1].Result != test.wantDigestResult || result.AVB.Baseline[1].Member != boot {
+				t.Fatalf("unexpected baseline comparison: %+v", result.AVB)
 			}
 			if got, err := os.ReadFile(source); err != nil || !bytes.Equal(got, archive) {
 				t.Fatalf("original archive was modified: %v", err)
@@ -132,7 +111,7 @@ func TestCompareHashesKeepsExistingMismatchAcrossDuplicateDescriptors(t *testing
 	after := HashAuditReport{Entries: []PartitionHashAudit{failed}}
 	trust := TrustAudit{Entries: []TrustCheck{{Member: "vbmeta.img", Status: "verified"}}}
 	result := compareHashes(before, after, trust)
-	if len(result) != 1 || result[0].Result != "preexisting" || blockAVBRegressions(result) != nil {
+	if len(result) != 1 || result[0].Result != "preexisting" {
 		t.Fatalf("existing disagreement between descriptors treated as a regression: %+v", result)
 	}
 }
@@ -165,10 +144,6 @@ func TestRepackUsesUpdatedVBMetaPartitionHash(t *testing.T) {
 	}
 	replacement := filepath.Join(fixtures, "boot-expected.img")
 	updates := []Replacement{{Member: "rom/images/boot.img", Source: replacement}}
-	if _, err := Repack(ctx, preview, updates, filepath.Join(dir, "拦截 整包.tgz"), 1, &anchor, nil); err == nil ||
-		apperr.AsError(err).RuleID != "P1" {
-		t.Fatalf("stale top-level digest was not blocked: %v", err)
-	}
 	key := filepath.Join(fixtures, "testkey_rsa2048.pem")
 	updatedRoot := filepath.Join(dir, "重签 vbmeta.img")
 	if _, err := avb.SignWithPartitionHash(ctx, root, "boot", replacement, key, anchor.SHA256, updatedRoot, nil); err != nil {

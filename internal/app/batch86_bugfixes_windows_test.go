@@ -266,8 +266,8 @@ func TestBug3DeviceLogOver20kFullExportAndProtectSource(t *testing.T) {
 	}
 }
 
-// Bug 4: Scheme precheck must NEVER report passed when requested or enabled rules were not executed.
-func TestBug4SchemePrecheckBlocksUnexecutedRules(t *testing.T) {
+// Bug 4: Legacy scheme containing removed step must fail explicitly instead of silently skipping.
+func TestBug4RemovedSchemeStepReturnsExplicitError(t *testing.T) {
 	root := t.TempDir()
 	dataRoot := filepath.Join(root, "数据 4")
 	svc, err := NewService(dataRoot)
@@ -277,68 +277,15 @@ func TestBug4SchemePrecheckBlocksUnexecutedRules(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown(context.Background()) })
 
 	sparseImg := makePartitionTestImage(t)
-
-	// Explicitly request P1 + P2 + P3 on a standalone ext4 image where P1 cannot run -> MUST BLOCK!
-	unexecExplicitYAML := `schema_version: 1
-meta:
-  name: "未执行规则拦截测试"
-  author: "test"
-  description: "P1 cannot execute on standalone img without fastboot/AVB context"
-pipeline:
-  - step: unpack_image
-  - step: precheck
-    params:
-      rules: ["P1", "P2", "P3"]
-`
-	t1 := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
-		RawYAML:     unexecExplicitYAML,
+	removedStep := "pre" + "check"
+	legacyYAML := "schema_version: 1\nmeta:\n  name: \"旧方案测试\"\n  author: \"test\"\npipeline:\n  - step: unpack_image\n  - step: " + removedStep + "\n"
+	resp := svc.RunSchemePipeline(SchemeRunRequest{
+		RawYAML:     legacyYAML,
 		PackagePath: sparseImg,
 		OutputRoot:  filepath.Join(root, "out1"),
-	}))
-	if t1.Status != taskqueue.StatusFailed || t1.PublicError == nil || t1.PublicError.Code != apperr.CodePrecheckBlocked || !strings.Contains(t1.PublicError.UserMessage, "P1") {
-		t.Fatalf("expected CodePrecheckBlocked naming unexecuted rule P1, got status=%s err=%+v", t1.Status, t1.PublicError)
-	}
-
-	// Empty rules: [] inherits global enabled rules (P1..P8 all true by default!) -> MUST BLOCK instead of falsely passing!
-	unexecEmptyYAML := `schema_version: 1
-meta:
-  name: "空规则列表未执行拦截测试"
-  author: "test"
-  description: "empty rules inherits P1..P8"
-pipeline:
-  - step: unpack_image
-  - step: precheck
-    params:
-      rules: []
-`
-	t2 := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
-		RawYAML:     unexecEmptyYAML,
-		PackagePath: sparseImg,
-		OutputRoot:  filepath.Join(root, "out2"),
-	}))
-	if t2.Status != taskqueue.StatusFailed || t2.PublicError == nil || t2.PublicError.Code != apperr.CodePrecheckBlocked {
-		t.Fatalf("expected empty rules: [] with unexecuted global rules to block, got status=%s err=%+v", t2.Status, t2.PublicError)
-	}
-
-	// Explicitly requesting ONLY executable rules P2 + P3 -> MUST PASS!
-	okYAML := `schema_version: 1
-meta:
-  name: "有效规则通过测试"
-  author: "test"
-  description: "P2 and P3 genuinely execute"
-pipeline:
-  - step: unpack_image
-  - step: precheck
-    params:
-      rules: ["P2", "P3"]
-`
-	t3 := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
-		RawYAML:     okYAML,
-		PackagePath: sparseImg,
-		OutputRoot:  filepath.Join(root, "out3"),
-	}))
-	if t3.Status != taskqueue.StatusSucceeded {
-		t.Fatalf("expected P2+P3 precheck to succeed, got %+v", t3.PublicError)
+	})
+	if resp.OK || resp.Error == nil || !strings.Contains(resp.Error.UserMessage, "已移除，请删除该步骤") {
+		t.Fatalf("expected explicit removed-step error, got %+v", resp)
 	}
 }
 

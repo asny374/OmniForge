@@ -561,7 +561,7 @@ func (s *Service) smartUnpackFileList(
 				PartitionName: partName,
 				SizeBytes:     sizeBytes,
 				Status:        "extracted_only",
-				Message:       "AVB 校验头镜像，已保留原文件（请前往「预检与 AVB」体检或重签）",
+				Message:       "AVB 校验头镜像，已保留原文件（请前往「AVB 签名」检查或重签）",
 			})
 			return nil
 		}

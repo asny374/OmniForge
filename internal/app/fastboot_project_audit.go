@@ -11,7 +11,6 @@ import (
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/avb"
 	"omniforge/internal/core/fastboot"
-	"omniforge/internal/core/precheck"
 	"omniforge/internal/core/superimage"
 	"omniforge/internal/core/taskqueue"
 )
@@ -41,11 +40,10 @@ type fastbootSuperBaseline struct {
 }
 
 type fastbootSuperSlot struct {
-	Slot   uint32                        `json:"slot"`
-	Status string                        `json:"status"`
-	Issue  string                        `json:"issue,omitempty"`
-	Layout *superimage.Layout            `json:"layout,omitempty"`
-	P4     *precheck.SuperPrecheckReport `json:"p4,omitempty"`
+	Slot   uint32             `json:"slot"`
+	Status string             `json:"status"`
+	Issue  string             `json:"issue,omitempty"`
+	Layout *superimage.Layout `json:"layout,omitempty"`
 }
 
 type fastbootProjectAuditExport struct {
@@ -106,7 +104,7 @@ func (s *Service) auditFastbootProject(ctx context.Context, rep taskqueue.Report
 	}
 	baseline := fastbootProjectBaseline{SchemaVersion: 1, ProjectID: project.ID, Source: preview.Source,
 		SourceBytes: info.Size(), CheckedAt: time.Now().UTC().Format(time.RFC3339Nano), Images: preview.Images,
-		Metadata: preview.AVB, Content: inspection.Content, NoReference: []string{}, Super: buildFastbootSuperBaseline(ctx, inspection.Super),
+		Metadata: preview.AVB, Content: inspection.Content, NoReference: []string{}, Super: buildFastbootSuperBaseline(inspection.Super),
 		Partitions: inspection.Partitions,
 		Unchecked:  []string{"设备信任的 AVB 公钥", "设备当前回滚值与厂商 ARB", "真机刷入与启动"}}
 	if len(baseline.Super) == 0 {
@@ -141,7 +139,7 @@ func (s *Service) auditFastbootProject(ctx context.Context, rep taskqueue.Report
 	return export, nil
 }
 
-func buildFastbootSuperBaseline(ctx context.Context, supers []fastboot.SuperInspection) []fastbootSuperBaseline {
+func buildFastbootSuperBaseline(supers []fastboot.SuperInspection) []fastbootSuperBaseline {
 	baselines := make([]fastbootSuperBaseline, 0, len(supers))
 	for _, item := range supers {
 		result := fastbootSuperBaseline{Member: item.Member, Shards: item.Shards, Status: "unchecked", Issue: item.Issue, Slots: []fastbootSuperSlot{}}
@@ -149,9 +147,7 @@ func buildFastbootSuperBaseline(ctx context.Context, supers []fastboot.SuperInsp
 		for _, source := range item.Slots {
 			slot := fastbootSuperSlot{Slot: source.Slot, Status: "unchecked", Issue: source.Issue, Layout: source.Layout}
 			if layout := source.Layout; layout != nil {
-				report := precheck.InspectSuper(ctx, precheck.SuperRequest{Layout: *layout, EnableP4: true})
-				slot.P4 = &report
-				slot.Status, slot.Issue = fastbootSuperSlotStatus(*layout, report)
+				slot.Status, slot.Issue = fastbootSuperSlotStatus(*layout)
 				readable++
 				if slot.Status == "complete" {
 					complete++
@@ -170,17 +166,14 @@ func buildFastbootSuperBaseline(ctx context.Context, supers []fastboot.SuperInsp
 	return baselines
 }
 
-func fastbootSuperSlotStatus(layout superimage.Layout, report precheck.SuperPrecheckReport) (status, issue string) {
-	switch {
-	case report.UncomparableCount > 0:
-		return "partial", "布局已读取。物理设备的总容量与对齐无法比较。"
-	case layout.MissingData() > 0:
-		return "partial", "已按元数据计算容量与对齐。部分逻辑分区的数据无法从该镜像读取。"
-	case uint64(layout.LogicalBytes) < report.DeviceSizeBytes:
-		return "partial", "已按元数据计算容量与对齐。镜像未覆盖物理设备声明的完整容量。"
-	default:
-		return "complete", ""
+func fastbootSuperSlotStatus(layout superimage.Layout) (status, issue string) {
+	if layout.MissingData() > 0 {
+		return "partial", "部分逻辑分区的数据无法从该镜像读取。"
 	}
+	if len(layout.Devices) > 0 && uint64(layout.LogicalBytes) < layout.Devices[0].SizeBytes {
+		return "partial", "镜像未覆盖物理设备声明的完整容量。"
+	}
+	return "complete", ""
 }
 
 func (s *Service) fastbootBaselineExport(baseline fastbootProjectBaseline) fastbootProjectAuditExport {

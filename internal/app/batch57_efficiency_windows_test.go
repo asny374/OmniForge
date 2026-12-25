@@ -63,7 +63,7 @@ func TestBatch57ROMLookupNamingTemplateAndWorkspaceStorageSafeDelete(t *testing.
 	changes := []fastboot.Replacement{{Member: "rom/images/cust.img", Source: newCustPath}}
 
 	// 4. Verify naming template is applied to BOTH .tgz and fastboot_script exports.
-	tgzTask := waitImageTestTask(t, svc, svc.RepackFastboot(prevTask.ID, changes, output, true))
+	tgzTask := waitImageTestTask(t, svc, svc.RepackFastboot(prevTask.ID, changes, output))
 	if tgzTask.Status != taskqueue.StatusSucceeded {
 		t.Fatalf("RepackFastboot failed: %+v", tgzTask.PublicError)
 	}
@@ -72,7 +72,7 @@ func TestBatch57ROMLookupNamingTemplateAndWorkspaceStorageSafeDelete(t *testing.
 		t.Fatalf("tgz export did not apply OutputNameTemplate: %s", tgzExport.ArchivePath)
 	}
 
-	scriptTask := waitImageTestTask(t, svc, svc.ExportFastbootScriptPackage(prevTask.ID, changes, output, true, nil, false))
+	scriptTask := waitImageTestTask(t, svc, svc.ExportFastbootScriptPackage(prevTask.ID, changes, output, nil))
 	if scriptTask.Status != taskqueue.StatusSucceeded {
 		t.Fatalf("ExportFastbootScriptPackage failed: %+v", scriptTask.PublicError)
 	}
@@ -105,7 +105,7 @@ func TestBatch57ROMLookupNamingTemplateAndWorkspaceStorageSafeDelete(t *testing.
 		t.Fatal(err)
 	}
 	blocked := svc.DeleteWorkspaceItem(externalDir)
-	if blocked.OK || blocked.Error == nil || blocked.Error.Code != apperr.CodePrecheckBlocked {
+	if blocked.OK || blocked.Error == nil || blocked.Error.Code != apperr.CodeBlocked {
 		t.Fatalf("expected external directory deletion to be blocked: %+v", blocked)
 	}
 	if _, err := os.Stat(externalDir); err != nil {

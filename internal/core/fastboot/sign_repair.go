@@ -8,21 +8,145 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/avb"
 )
 
-// SignHashRepair pins both inputs to those evaluated by P1 and uses the
-// same public key as the selected trusted vbmeta template.
+type HashRepair struct {
+	ChildSHA    string `json:"childSha256,omitempty"`
+	OldChildSHA string `json:"oldChildSha256,omitempty"`
+	Kind        string `json:"kind"`
+	Member      string `json:"member"`
+	VBMeta      string `json:"vbmeta"`
+	Partition   string `json:"partition"`
+	KeySHA256   string `json:"keySha256"`
+	Payload     string `json:"payload"`
+	PayloadSHA  string `json:"payloadSha256"`
+	Template    string `json:"template,omitempty"`
+	TemplateSHA string `json:"templateSha256,omitempty"`
+}
+
+type FlagsRepair struct {
+	VBMeta           string   `json:"vbmeta"`
+	KeySHA256        string   `json:"keySha256"`
+	CurrentFlags     uint32   `json:"currentFlags"`
+	RecommendedFlags uint32   `json:"recommendedFlags"`
+	AffectedMembers  []string `json:"affectedMembers"`
+	Template         string   `json:"template,omitempty"`
+	TemplateSHA      string   `json:"templateSha256,omitempty"`
+}
+
+// ResolveHashRepair builds a direct hash/hashtree/chain AVB signing plan from a fastboot preview
+// and proposed replacements without requiring any prior validation report.
+func ResolveHashRepair(ctx context.Context, preview Preview, replacements []Replacement, member, vbmetaMember, kind, childSHA, keySHA256 string) (HashRepair, error) {
+	updates, err := prepareReplacements(ctx, preview, replacements, nil)
+	if err != nil {
+		return HashRepair{}, err
+	}
+	defer closePreparedReplacements(updates)
+
+	paths := make(map[string]string, len(replacements))
+	for _, r := range replacements {
+		paths[r.Member] = r.Source
+	}
+
+	var matchedRef *AVBReference
+	for i := range preview.AVB.References {
+		ref := &preview.AVB.References[i]
+		if member != "" && ref.Member != member {
+			continue
+		}
+		if vbmetaMember != "" && ref.VBMetaMember != vbmetaMember {
+			continue
+		}
+		if kind != "" && ref.Kind != kind {
+			continue
+		}
+		if _, replaced := updates[ref.Member]; !replaced {
+			continue
+		}
+		matchedRef = ref
+		break
+	}
+	if matchedRef == nil {
+		return HashRepair{}, apperr.New(apperr.CodeInvalidPath, "在当前线刷包和替换列表中未找到匹配的 AVB 分区引用。", member)
+	}
+
+	plan := HashRepair{
+		Kind:       matchedRef.Kind,
+		ChildSHA:   strings.TrimSpace(childSHA),
+		Member:     matchedRef.Member,
+		VBMeta:     matchedRef.VBMetaMember,
+		Partition:  matchedRef.partition,
+		KeySHA256:  strings.TrimSpace(keySHA256),
+		Payload:    paths[matchedRef.Member],
+		PayloadSHA: updates[matchedRef.Member].change.SHA256,
+	}
+	if tpl, ok := updates[matchedRef.VBMetaMember]; ok {
+		plan.Template = paths[matchedRef.VBMetaMember]
+		plan.TemplateSHA = tpl.change.SHA256
+	}
+	if plan.Kind == "chain" && plan.ChildSHA == "" {
+		if m := updates[matchedRef.Member].metadata.Metadata; m != nil {
+			plan.ChildSHA = m.PublicKeySHA256
+		}
+	}
+	return plan, nil
+}
+
+// ResolveFlagsRepair locates the top-level vbmeta template for standalone --flags re-signing directly
+// from a fastboot preview and optional replacements.
+func ResolveFlagsRepair(ctx context.Context, preview Preview, replacements []Replacement, vbmetaMember, keySHA256 string) (FlagsRepair, error) {
+	var updates map[string]preparedReplacement
+	paths := make(map[string]string, len(replacements))
+	if len(replacements) > 0 {
+		var err error
+		updates, err = prepareReplacements(ctx, preview, replacements, nil)
+		if err != nil {
+			return FlagsRepair{}, err
+		}
+		defer closePreparedReplacements(updates)
+		for _, r := range replacements {
+			paths[r.Member] = r.Source
+		}
+	}
+
+	target := strings.TrimSpace(vbmetaMember)
+	if target == "" {
+		for _, entry := range preview.AVB.VBMeta {
+			if entry.Kind == "vbmeta" && isRootVBMeta(entry.Member) {
+				target = entry.Member
+				break
+			}
+		}
+	}
+	if target == "" {
+		return FlagsRepair{}, apperr.New(apperr.CodeInvalidPath, "线刷包中未找到可重签的顶层 vbmeta 镜像。", "")
+	}
+
+	plan := FlagsRepair{
+		VBMeta:    target,
+		KeySHA256: strings.TrimSpace(keySHA256),
+	}
+	if tpl, ok := updates[target]; ok {
+		plan.Template = paths[target]
+		plan.TemplateSHA = tpl.change.SHA256
+	}
+	return plan, nil
+}
+
+// SignHashRepair updates a vbmeta partition hash, hashtree descriptor, or chained public key
+// using the selected RSA private key.
 func SignHashRepair(ctx context.Context, preview Preview, plan HashRepair, keyPath, output string, report func(float64, string)) (avb.SignResult, error) {
 	if report == nil {
 		report = func(float64, string) {}
 	}
 	if plan.KeySHA256 == "" || plan.PayloadSHA == "" || plan.Partition == "" {
-		return avb.SignResult{}, apperr.New(apperr.CodeInvalidPath, "签名建议缺少输入指纹，请重新运行 P1 预检。", plan.Member)
+		return avb.SignResult{}, apperr.New(apperr.CodeInvalidPath, "AVB 重签参数不完整，请提供目标分区、替换镜像及私钥指纹。", plan.Member)
 	}
-	scratch, err := os.MkdirTemp(filepath.Dir(output), ".p1-sign-")
+	scratch, err := os.MkdirTemp(filepath.Dir(output), ".avb-sign-")
 	if err != nil {
 		return avb.SignResult{}, err
 	}
@@ -47,19 +171,19 @@ func SignHashRepair(ctx context.Context, preview Preview, plan HashRepair, keyPa
 }
 
 // SignFlagsRepair applies AVB header flags (1=hashtree disabled, 2=verification disabled,
-// 3=both disabled) to the pinned top-level vbmeta template without modifying any fstab.
+// 3=both disabled) to the selected top-level vbmeta template without modifying any fstab.
 func SignFlagsRepair(ctx context.Context, preview Preview, plan FlagsRepair, flags uint32, keyPath, keySHA256, output string, report func(float64, string)) (avb.SignResult, error) {
 	if report == nil {
 		report = func(float64, string) {}
 	}
 	if flags < avb.FlagHashtreeDisabled || flags > avb.FlagDisableAll {
 		return avb.SignResult{}, apperr.New(apperr.CodeAVBDescriptorFailed,
-			"P1 的 --flags 方案仅支持 1（禁用 hashtree）、2（禁用 verification）或 3（同时禁用）。", plan.VBMeta)
+			"AVB --flags 仅支持 1（禁用 hashtree）、2（禁用 verification）或 3（同时禁用）。", plan.VBMeta)
 	}
 	if plan.VBMeta == "" || keyPath == "" || keySHA256 == "" {
 		return avb.SignResult{}, apperr.New(apperr.CodeInvalidPath, "缺少目标 vbmeta 或签名私钥。", plan.VBMeta)
 	}
-	scratch, err := os.MkdirTemp(filepath.Dir(output), ".p1-flags-")
+	scratch, err := os.MkdirTemp(filepath.Dir(output), ".avb-flags-")
 	if err != nil {
 		return avb.SignResult{}, err
 	}
@@ -79,7 +203,7 @@ func stageVBMetaTemplate(ctx context.Context, preview Preview, vbmetaMember, tem
 	if templatePath == "" {
 		idx := slices.IndexFunc(preview.Images, func(image Image) bool { return image.Member == vbmetaMember })
 		if idx < 0 {
-			return "", apperr.New(apperr.CodeInvalidPath, "原包中找不到预检选中的 vbmeta 模板。", vbmetaMember)
+			return "", apperr.New(apperr.CodeInvalidPath, "原包中找不到指定的 vbmeta 模板。", vbmetaMember)
 		}
 		file, err := os.OpenFile(template, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -143,7 +267,7 @@ func stagePinnedImage(ctx context.Context, source, fingerprint, output string, p
 		return closeErr
 	}
 	if hex.EncodeToString(h.Sum(nil)) != fingerprint {
-		return apperr.New(apperr.CodeCorruptedInput, "签名输入与预检时的指纹不一致，请重新运行 P1 预检。", source)
+		return apperr.New(apperr.CodeCorruptedInput, "签名输入文件在读取期间发生变化。", source)
 	}
 	return nil
 }

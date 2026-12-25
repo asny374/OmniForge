@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/avb"
 	"omniforge/internal/core/sparse"
 )
@@ -87,9 +86,9 @@ func TestChainedFooterInArchiveAndP1(t *testing.T) {
 			malformed := footerFixture(edited, signedEditMeta)
 			binary.BigEndian.PutUint64(malformed[len(malformed)-44:], ^uint64(0))
 			for _, item := range []struct {
-				name  string
-				img   []byte
-				block bool
+				name       string
+				img        []byte
+				regression bool
 			}{
 				{"内容被改", footerFixture(edited, originalMeta), true},
 				{"尾部移除", make([]byte, 4*4096), true},
@@ -101,19 +100,26 @@ func TestChainedFooterInArchiveAndP1(t *testing.T) {
 					replacement := encode(item.img, item.name)
 					out := filepath.Join(dir, item.name+".tgz")
 					report, err := Repack(ctx, preview, []Replacement{{Member: member, Source: replacement}}, out, 1, &anchor, nil)
-					if item.block {
-						if err == nil || apperr.AsError(err).RuleID != "P1" {
-							t.Fatalf("expected P1 block, got %v", err)
+					if err != nil {
+						t.Fatalf("Repack failed: %v", err)
+					}
+					hasRegression := false
+					for _, b := range report.AVB.Baseline {
+						if b.Result == "regression" {
+							hasRegression = true
+							break
 						}
-						if _, err := os.Stat(out); !os.IsNotExist(err) {
-							t.Fatalf("blocked repack left output: %v", err)
+					}
+					if item.regression {
+						if !hasRegression {
+							t.Fatalf("expected AVB baseline regression to be reported, got %+v", report.AVB.Baseline)
 						}
 						return
 					}
-					if err != nil || report.AVB.SourceHashes == nil || len(report.AVB.Hashes.Entries) != 1 ||
+					if hasRegression || report.AVB.SourceHashes == nil || len(report.AVB.Hashes.Entries) != 1 ||
 						report.AVB.Hashes.Entries[0].Status != "match" || report.AVB.AfterTrust == nil ||
 						report.AVB.AfterTrust.Entries[1].Status != "verified" {
-						t.Fatalf("correctly signed replacement did not verify: %+v (%v)", report, err)
+						t.Fatalf("correctly signed replacement did not verify: %+v", report)
 					}
 				})
 			}
@@ -179,15 +185,18 @@ func TestRepackFindsNewlyReferencedUnchangedFooter(t *testing.T) {
 			}
 			out := filepath.Join(dir, "repacked.tgz")
 			report, err := Repack(ctx, preview, []Replacement{{Member: root, Source: rootPath}}, out, 1, &anchor, nil)
+			if err != nil {
+				t.Fatalf("Repack failed: %v", err)
+			}
 			if item.name == "mismatch" {
-				if err == nil || apperr.AsError(err).RuleID != "P1" {
-					t.Fatalf("expected P1 block for new mismatch: %v", err)
+				if len(report.AVB.Hashes.Entries) != 1 || report.AVB.Hashes.Entries[0].Status != "mismatch" {
+					t.Fatalf("expected mismatch in AVB hash audit: %+v", report.AVB.Hashes)
 				}
 				return
 			}
-			if err != nil || len(report.AVB.After.VBMeta) != 2 || report.AVB.After.VBMeta[0].Footer == nil ||
+			if len(report.AVB.After.VBMeta) != 2 || report.AVB.After.VBMeta[0].Footer == nil ||
 				len(report.AVB.Hashes.Entries) != 1 || report.AVB.Hashes.Entries[0].Status != "match" {
-				t.Fatalf("unchanged footer was not checked: %+v (%v)", report, err)
+				t.Fatalf("unchanged footer was not checked: %+v", report)
 			}
 		})
 	}

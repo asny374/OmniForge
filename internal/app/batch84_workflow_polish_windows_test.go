@@ -26,14 +26,14 @@ func TestBatch84PropAutoListImageReplaceAndSchemeYAMLFormat(t *testing.T) {
 	}
 	t.Cleanup(func() { svc.Shutdown(context.Background()) })
 
-	// 1. FormatSchemeDocumentYAML -> ValidateSchemeYAML round-trip with P1-P8 overrides & pipeline steps
+	// 1. FormatSchemeDocumentYAML -> ValidateSchemeYAML round-trip with pipeline steps
 	doc := scheme.Document{
 		SchemaVersion: scheme.CurrentSchemaVersion,
 		Meta:          scheme.Meta{Name: "测试同步方案", Author: "tester", Description: "表单同步测试"},
 		AppliesTo:     scheme.AppliesTo{PackageFeatures: []string{"images/"}, Models: []string{"polaris"}},
 		Pipeline: []scheme.PipelineStep{
 			{Step: "unpack_package", Params: map[string]any{"format": "auto"}},
-			{Step: "precheck", Params: map[string]any{"rules": []string{"P1", "P2", "P3"}}},
+			{Step: "verify_by_reunpack"},
 		},
 	}
 	fmtRes := svc.FormatSchemeDocumentYAML(doc)

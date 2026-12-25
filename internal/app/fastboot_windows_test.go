@@ -75,7 +75,7 @@ func TestFastbootPreviewExtractAndUnpack(t *testing.T) {
 	}
 	unsafe := partitionTestTask(t, svc, svc.RepackFastboot(task.ID, []fastboot.Replacement{
 		{Member: preview.Images[1].Member, Source: result.ImagePath},
-	}, output, true))
+	}, output))
 	if unsafe.Status != taskqueue.StatusFailed {
 		t.Fatalf("archive containing an unsafe path was repacked: %+v", unsafe)
 	}
@@ -197,10 +197,7 @@ func TestFastbootRepackUsesEditedExt4AndPreservesArchive(t *testing.T) {
 	changes := []fastboot.Replacement{
 		{Member: vendor, Source: partition.ImagePath}, {Member: boot, Source: raw}, {Member: system, Source: systemCopy},
 	}
-	if result := svc.RepackFastboot(preview.ID, changes, output, false); result.OK {
-		t.Fatal("repack accepted an unconfirmed check")
-	}
-	bad := partitionTestTask(t, svc, svc.RepackFastboot(preview.ID, []fastboot.Replacement{{Member: vendor, Source: raw}}, output, true))
+	bad := partitionTestTask(t, svc, svc.RepackFastboot(preview.ID, []fastboot.Replacement{{Member: vendor, Source: raw}}, output))
 	if bad.Status != taskqueue.StatusFailed {
 		t.Fatalf("repack accepted a Raw replacement for Sparse ext4: %+v", bad)
 	}
@@ -209,15 +206,18 @@ func TestFastbootRepackUsesEditedExt4AndPreservesArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	vbmetaReplacement := fastboot.Replacement{Member: vbmeta, Source: vbmetaImage}
-	rollback := partitionTestTask(t, svc, svc.RepackFastboot(preview.ID, []fastboot.Replacement{vbmetaReplacement}, output, true))
-	if rollback.Status != taskqueue.StatusFailed {
-		t.Fatalf("repack accepted a lower rollback index: %+v", rollback)
+	rollback := partitionTestTask(t, svc, svc.RepackFastboot(preview.ID, []fastboot.Replacement{vbmetaReplacement}, output))
+	if rollback.Status != taskqueue.StatusSucceeded {
+		t.Fatalf("repack with lower rollback index failed: %+v", rollback)
+	}
+	if rb := rollback.ResultData.(fastbootRepackExport).AVB.Rollback; len(rb) != 1 || rb[0].Result != "decreased" {
+		t.Fatalf("expected rollback decrease to be reported advisably: %+v", rb)
 	}
 	if err := os.WriteFile(vbmetaImage, fixtureVBMeta(t, 5, image), 0644); err != nil {
 		t.Fatal(err)
 	}
 	changes = append(changes, vbmetaReplacement)
-	final := partitionTestTask(t, svc, svc.RepackFastbootWithTrust(preview.ID, changes, output, true, &anchor))
+	final := partitionTestTask(t, svc, svc.RepackFastbootWithTrust(preview.ID, changes, output, &anchor))
 	exported, ok := final.ResultData.(fastbootRepackExport)
 	if !ok || len(exported.Changes) != 4 || exported.PreservedScripts != 3 ||
 		len(exported.ChecksumUpdates) != 3 || exported.VerifiedMembers != exported.UnchangedMembers+6 {

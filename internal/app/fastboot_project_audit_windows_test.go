@@ -18,7 +18,6 @@ import (
 	"omniforge/internal/core/avb"
 	"omniforge/internal/core/executil"
 	"omniforge/internal/core/fastboot"
-	"omniforge/internal/core/precheck"
 	"omniforge/internal/core/sparse"
 	"omniforge/internal/core/taskqueue"
 )
@@ -76,10 +75,9 @@ func TestFastbootProjectAuditPersistsAndRejectsChangedSource(t *testing.T) {
 		t.Fatalf("missing original rollback index: %+v", first.Metadata)
 	}
 	if !slices.ContainsFunc(first.Partitions, func(entry fastboot.PartitionInspection) bool {
-		return entry.Member == vendor && entry.Filesystem == "ext4" && entry.Checks != nil &&
-			hasOriginalMissingLabel(entry.Checks, "/build.prop") && entry.Checks.Rules[1].Status == precheck.RuleStatusPassed
+		return entry.Member == vendor && entry.Filesystem == "ext4"
 	}) || !slices.ContainsFunc(first.Partitions, func(entry fastboot.PartitionInspection) bool {
-		return entry.Member == boot && entry.Checks == nil && entry.Issue != ""
+		return entry.Member == boot && entry.Filesystem == "" && entry.Issue != ""
 	}) {
 		t.Fatalf("wrong original filesystem results: %+v", first.Partitions)
 	}
@@ -260,12 +258,9 @@ func TestFastbootProjectAuditSuperLayouts(t *testing.T) {
 			}
 			slot := report.Slots[0]
 			if slot.Status != test.state || slot.Layout == nil || slot.Layout.SourcePath != member ||
-				slot.P4 == nil || slot.P4.SourcePath != member || slot.P4.AlignmentBytes != 4096 ||
-				slot.P4.ABHalfLimitBytes != 8<<20 || slot.P4.TotalLogicalBytes != uint64(system.Size()) ||
-				!slices.ContainsFunc(slot.P4.Findings, func(f precheck.SuperFinding) bool {
-					return f.Code == precheck.CodeSuperAlignmentNot1MiB && f.Category == precheck.CategoryBaselineExisting
-				}) {
-				t.Fatalf("missing observed P4 result: %+v", slot)
+				len(slot.Layout.Devices) == 0 || slot.Layout.Devices[0].Alignment != 4096 ||
+				slot.Layout.Partitions[0].SizeBytes != system.Size() {
+				t.Fatalf("missing observed super layout result: %+v", slot)
 			}
 			if test.state == "complete" {
 				if !slot.Layout.Sparse || report.Slots[1].Status != "complete" || !slices.ContainsFunc(result.Content.Entries, func(entry fastboot.PartitionHashAudit) bool {
@@ -275,13 +270,12 @@ func TestFastbootProjectAuditSuperLayouts(t *testing.T) {
 				}
 				if !slices.ContainsFunc(result.Partitions, func(entry fastboot.PartitionInspection) bool {
 					return entry.Member == member && entry.Slot != nil && *entry.Slot == 0 && entry.Partition == "system_a" &&
-						entry.Filesystem == "erofs" && entry.Checks != nil && hasOriginalMissingLabel(entry.Checks, "/build.prop") &&
-						entry.Checks.Rules[1].Status == precheck.RuleStatusPassed
+						entry.Filesystem == "erofs"
 				}) {
-					t.Fatalf("compressed EROFS inside super not checked: %+v", result.Partitions)
+					t.Fatalf("compressed EROFS inside super not inspected: %+v", result.Partitions)
 				}
 			} else if slot.Issue == "" || slot.Layout.Sparse || slot.Layout.MissingData() == 0 || report.Slots[1].Status != "unchecked" ||
-				report.Slots[1].Issue == "" || report.Slots[1].P4 != nil {
+				report.Slots[1].Issue == "" {
 				t.Fatalf("incomplete data or unreadable slot marked as checked: %+v", report.Slots)
 			}
 			if files, err := filepath.Glob(filepath.Join(project.Directory, ".fastboot-original-*")); err != nil || len(files) != 0 {
@@ -361,18 +355,17 @@ func testFastbootProjectSuperShards(t *testing.T, svc *Service, root string, raw
 			}
 			switch test.status {
 			case "complete":
-				if len(super.Slots) != 2 || super.Slots[0].P4 == nil ||
+				if len(super.Slots) != 2 || super.Slots[0].Layout == nil ||
 					super.Slots[0].Layout.FileBytes != int64(len(lead)+len(test.data)) ||
 					!slices.ContainsFunc(report.Partitions, func(entry fastboot.PartitionInspection) bool {
-						return entry.Member == groupMember && entry.Partition == "system_a" &&
-							entry.Checks != nil && hasOriginalMissingLabel(entry.Checks, "/build.prop")
+						return entry.Member == groupMember && entry.Partition == "system_a" && entry.Filesystem == "erofs"
 					}) {
 					t.Fatalf("merged shard layout or EROFS result missing: %+v, %+v", super, report.Partitions)
 				}
 			case "partial":
-				if len(super.Slots) != 2 || super.Slots[0].P4 == nil ||
+				if len(super.Slots) != 2 || super.Slots[0].Layout == nil ||
 					!slices.ContainsFunc(report.Partitions, func(entry fastboot.PartitionInspection) bool {
-						return entry.Partition == "system_a" && entry.Checks == nil && strings.Contains(entry.Issue, test.issue)
+						return entry.Partition == "system_a" && entry.Filesystem == "" && strings.Contains(entry.Issue, test.issue)
 					}) {
 					t.Fatalf("uncovered partition data accepted: %+v, %+v", super, report.Partitions)
 				}
@@ -427,13 +420,6 @@ func testSuperSparseShard(t *testing.T, raw []byte, start, end int) []byte {
 		writeChunk(sparse.ChunkTypeDontCare, len(raw)-end, nil)
 	}
 	return encoded.Bytes()
-}
-
-func hasOriginalMissingLabel(report *precheck.PartitionPrecheckReport, name string) bool {
-	return report.BlockingCount == 0 && slices.ContainsFunc(report.Rules[0].Findings, func(f precheck.Finding) bool {
-		return f.DisplayPath == name && f.Code == precheck.CodeMissingSELinuxLabel &&
-			f.Category == precheck.CategoryBaselineExisting && f.Severity == precheck.SeverityWarning
-	})
 }
 
 func runFastbootProjectAuditTest(t *testing.T, svc *Service, projectID string, anchor *avb.TrustAnchor) fastbootProjectAuditExport {

@@ -23,7 +23,7 @@ func TestBatch56ConfigurableSchemeLifecyclePersistenceAndReset(t *testing.T) {
 
 	// 1. Catalog metadata & initial builtin schemes.
 	meta := svc.GetSchemeCatalogMeta()
-	if !meta.OK || meta.Data.SchemaVersion != 1 || len(meta.Data.Steps) != 15 || len(meta.Data.Variables) != 5 {
+	if !meta.OK || meta.Data.SchemaVersion != 1 || len(meta.Data.Steps) != 14 || len(meta.Data.Variables) != 5 {
 		t.Fatalf("unexpected scheme catalog meta: %+v", meta)
 	}
 	list := svc.ListSchemes()

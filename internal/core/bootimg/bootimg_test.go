@@ -285,7 +285,7 @@ func TestBootV2AndV4ParseMagiskKernelSUAPatchAndGuards(t *testing.T) {
 		PreserveSize:   true,
 	}, nil); err == nil {
 		t.Fatalf("expected partition overflow error")
-	} else if pub := apperr.ToPublic(err); pub.Code != apperr.CodePrecheckBlocked {
+	} else if pub := apperr.ToPublic(err); pub.Code != apperr.CodeBlocked {
 		t.Fatalf("expected OF-4001 on partition overflow, got %+v", pub)
 	}
 }

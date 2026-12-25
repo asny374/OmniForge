@@ -109,7 +109,7 @@ func TestBatch65BatchReplayInventoryReportsAndFactoryReset(t *testing.T) {
 		t.Fatalf("CaptureProjectRecipe remove failed: %+v", rmCap.Error)
 	}
 	unconfirmed := svc.ReplayRecipeBatch(rmCap.Data.ID, []string{targetA.WorkTree}, projectsRoot, false)
-	if unconfirmed.OK || unconfirmed.Error == nil || unconfirmed.Error.Code != apperr.CodePrecheckBlocked {
+	if unconfirmed.OK || unconfirmed.Error == nil || unconfirmed.Error.Code != apperr.CodeBlocked {
 		t.Fatalf("expected OF-4001 on unconfirmed batch remove, got %+v", unconfirmed)
 	}
 

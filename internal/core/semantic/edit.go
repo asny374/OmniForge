@@ -787,8 +787,8 @@ func StripRedundantOdex(workTree string, relPaths []string) (*OdexStripResult, e
 			return nil, apperr.New(apperr.CodeFileNotFound, fmt.Sprintf("工作树中不存在所选 Odex 项：%s", rel), rel)
 		}
 		if !item.SafeToStrip {
-			return nil, apperr.NewPrecheckError(
-				"DEODEX",
+			return nil, apperr.New(
+				apperr.CodeBlocked,
 				fmt.Sprintf("已拦截删除 %s：%s", rel, item.Reason),
 				rel,
 			)

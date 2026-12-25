@@ -95,7 +95,7 @@ func TestFactoryFastbootWholeArchive(t *testing.T) {
 			t.Fatal(result.Error)
 		}
 		export := wait("sync and verify factory checksums", svc.RepackFastboot(previewTask.ID,
-			[]fastboot.Replacement{{Member: member, Source: replacement}}, out, true)).ResultData.(fastbootRepackExport)
+			[]fastboot.Replacement{{Member: member, Source: replacement}}, out)).ResultData.(fastbootRepackExport)
 		if len(export.ChecksumUpdates) != 3 || len(export.Changes) != 1 ||
 			export.VerifiedMembers != export.UnchangedMembers+3 || export.PreservedScripts < 3 {
 			t.Fatalf("expected image CRC32, image MD5 and CRC list MD5: %+v", export.ChecksumUpdates)
@@ -143,13 +143,8 @@ func TestFactoryFastbootWholeArchive(t *testing.T) {
 	}
 	image := wait("repack cust filesystem", svc.RepackExt4(tree.WorkTreeDir)).ResultData.(ext4Export)
 	replacements := []fastboot.Replacement{{Member: member, Source: image.ImagePath}}
-	precheck := wait("precheck P2–P4", svc.PrecheckFastbootFilesystems(previewTask.ID, replacements, out)).
-		ResultData.(fastbootFilesystemExport)
-	if precheck.Blocked || len(precheck.Checks) == 0 {
-		t.Fatalf("factory replacement did not pass filesystem precheck: %+v", precheck.Checks)
-	}
-	t.Logf("property=%s before=%s after=%s precheck=%s", relativeProp, before.Data.SHA256, edited.Data.SHA256, precheck.ReportPath)
-	export := wait("export and verify whole archive", svc.RepackFastboot(previewTask.ID, replacements, out, true)).
+	t.Logf("property=%s before=%s after=%s", relativeProp, before.Data.SHA256, edited.Data.SHA256)
+	export := wait("export and verify whole archive", svc.RepackFastboot(previewTask.ID, replacements, out)).
 		ResultData.(fastbootRepackExport)
 	if len(export.Changes) != 1 || export.Changes[0].Member != member || export.PreservedScripts < 3 ||
 		export.SourceSHA256 != preview.SHA256 || export.ArchivePath == "" {

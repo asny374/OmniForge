@@ -57,7 +57,7 @@ func TestInvalidCodeNormalizesToInternal(t *testing.T) {
 	}
 }
 
-func TestToolErrorAndPrecheckError(t *testing.T) {
+func TestToolErrorAndBlockedError(t *testing.T) {
 	exit := 127
 	te := NewToolError(CodeToolNonZeroExit, "mkfs.erofs.exe", &exit, "EROFS 镜像打包失败（外部工具返回错误）", "cannot stat symlink", nil)
 	if te.Code != CodeToolNonZeroExit {
@@ -67,9 +67,9 @@ func TestToolErrorAndPrecheckError(t *testing.T) {
 		t.Fatalf("missing tool metadata in LogSummary: %s", te.LogSummary())
 	}
 
-	pe := NewPrecheckError("P1", "修改过的分区位于 vbmeta 验证链内但未配置重签策略", "partition=system")
-	if pe.Public().RuleID != "P1" {
-		t.Fatalf("expected RuleID P1, got %q", pe.Public().RuleID)
+	be := New(CodeBlocked, "操作被拦截", "target=system")
+	if be.Public().Code != CodeBlocked {
+		t.Fatalf("expected code %s, got %q", CodeBlocked, be.Public().Code)
 	}
 }
 

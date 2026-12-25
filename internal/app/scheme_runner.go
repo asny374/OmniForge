@@ -27,7 +27,6 @@ import (
 	"omniforge/internal/core/fastboot"
 	"omniforge/internal/core/fsctx"
 	"omniforge/internal/core/imgengine"
-	"omniforge/internal/core/precheck"
 	"omniforge/internal/core/propedit"
 	"omniforge/internal/core/rommeta"
 	"omniforge/internal/core/scheme"
@@ -77,7 +76,7 @@ func (s *Service) PickSchemeInputFile() Response[string] {
 }
 
 // RunSchemePipeline executes a saved or inline YAML scheme's pipeline asynchronously via taskqueue,
-// invoking real OmniForge engines (unpack, propedit, debloat, unrestricted run_command, precheck,
+// invoking real OmniForge engines (unpack, propedit, debloat, unrestricted run_command,
 // ext4/EROFS repack, reunpack verification, and templated export).
 func (s *Service) RunSchemePipeline(req SchemeRunRequest) Response[string] {
 	return s.runSchemePipelineWithCheckpoint(req, "", 0)
@@ -516,8 +515,6 @@ func (s *Service) buildSchemeStepHandler(cfg settings.GlobalSettings, doc scheme
 			return s.execSchemeDebloat(ctx, sctx, runOutDir)
 		case "run_command":
 			return s.execSchemeRunCommand(ctx, sctx, runOutDir)
-		case "precheck":
-			return s.execSchemePrecheck(ctx, doc, sctx)
 		case "repack_image":
 			return s.execSchemeRepackImage(ctx, cfg, sctx, runOutDir)
 		case "repack_package":
@@ -861,307 +858,6 @@ func (s *Service) execSchemeRunCommand(ctx context.Context, sctx *scheme.StepCon
 	return fmt.Sprintf("命令 %s 执行成功（退出码 %d，耗时 %d ms）", filepath.Base(cmdPath), res.ExitCode, res.Elapsed.Milliseconds()), nil, nil
 }
 
-func (s *Service) effectiveRuleForScheme(doc scheme.Document, ruleID string) bool {
-	if doc.Overrides != nil && doc.Overrides.PrecheckRules != nil {
-		if v, ok := doc.Overrides.PrecheckRules[ruleID]; ok {
-			return v
-		}
-	}
-	return s.effectivePrecheckRule(ruleID)
-}
-
-func (s *Service) execSchemePrecheck(ctx context.Context, doc scheme.Document, sctx *scheme.StepContext) (string, []string, error) {
-	rulesFilter := toStringSlice(sctx.RawParams["rules"], sctx.Vars)
-	wantRule := make(map[string]bool, len(settings.AllPrecheckRuleIDs))
-	validRule := make(map[string]bool, len(settings.AllPrecheckRuleIDs))
-	for _, id := range settings.AllPrecheckRuleIDs {
-		validRule[id] = true
-	}
-	if len(rulesFilter) > 0 {
-		for _, r := range rulesFilter {
-			id := strings.ToUpper(strings.TrimSpace(r))
-			if id == "" {
-				continue
-			}
-			if !validRule[id] {
-				return "", nil, apperr.New(apperr.CodeConfigParseFailed, fmt.Sprintf("方案预检包含未知规则编号：%s（仅支持 P1–P8）。", r), r)
-			}
-			wantRule[id] = true
-		}
-	} else {
-		for _, id := range settings.AllPrecheckRuleIDs {
-			if s.effectiveRuleForScheme(doc, id) {
-				wantRule[id] = true
-			}
-		}
-	}
-
-	if len(wantRule) == 0 {
-		return "当前未启用任何预检规则，跳过预检", nil, nil
-	}
-
-	// Collect target unpacked slots: single slot inside a partition loop, or ALL unpacked slots at top level.
-	var targetSlots []scheme.PartitionSlot
-	if strings.TrimSpace(sctx.Partition) != "" || strings.TrimSpace(sctx.ResolvedParams["partition"]) != "" {
-		slot, err := resolveActiveSlot(sctx)
-		if err == nil {
-			targetSlots = []scheme.PartitionSlot{slot}
-		}
-	} else {
-		targetSlots = collectUniquePartitionSlots(sctx.State, false)
-	}
-
-	var executed []string
-	var unexecuted []string
-	totalNodes := 0
-	totalWarnings := 0
-
-	// P2 & P3: Partition SELinux & fs_config baseline inspection across every target slot.
-	if wantRule[precheck.RuleP2] || wantRule[precheck.RuleP3] {
-		if len(targetSlots) == 0 {
-			if wantRule[precheck.RuleP2] {
-				unexecuted = append(unexecuted, "P2（缺少已解包分区工作树）")
-			}
-			if wantRule[precheck.RuleP3] {
-				unexecuted = append(unexecuted, "P3（缺少已解包分区工作树）")
-			}
-		} else {
-			for _, slot := range targetSlots {
-				rep, err := precheck.InspectPartition(ctx, precheck.PartitionRequest{
-					WorkTreeDir: slot.WorkTree,
-					ContextDir:  slot.ContextDir,
-					EnableP2:    wantRule[precheck.RuleP2],
-					EnableP3:    wantRule[precheck.RuleP3],
-				})
-				if err != nil {
-					return "", nil, err
-				}
-				if bErr := rep.BlockingError(); bErr != nil {
-					return "", nil, bErr
-				}
-				totalNodes += rep.NodesScanned
-				totalWarnings += rep.WarningCount
-			}
-			if wantRule[precheck.RuleP2] {
-				executed = append(executed, precheck.RuleP2)
-			}
-			if wantRule[precheck.RuleP3] {
-				executed = append(executed, precheck.RuleP3)
-			}
-		}
-	}
-
-	// P1 & P4: Fastboot AVB/filesystem precheck when fastboot package + repacked images are available.
-	if wantRule["P1"] || wantRule[precheck.RuleP4] {
-		repackedSlots := collectUniquePartitionSlots(sctx.State, true)
-		pkgPath := strings.TrimSpace(sctx.Vars["package_path"])
-		canRunFastboot := sctx.State.PackageFormat == "xiaomi_tgz" && pkgPath != "" && len(repackedSlots) > 0
-		if !canRunFastboot {
-			if wantRule["P1"] {
-				unexecuted = append(unexecuted, "P1（尚未生成替换镜像或缺少线刷包/AVB 信任根上下文）")
-			}
-			if wantRule[precheck.RuleP4] {
-				unexecuted = append(unexecuted, "P4（尚未生成替换镜像或缺少原包/super 容量对比上下文）")
-			}
-		} else {
-			preview, pErr := fastboot.InspectWithScratch(ctx, pkgPath, s.dataRoot, nil)
-			if pErr != nil {
-				return "", nil, pErr
-			}
-			repls, rErr := buildFastbootReplacementsFromSlots(preview, sctx.State, repackedSlots)
-			if rErr != nil {
-				return "", nil, rErr
-			}
-			if wantRule[precheck.RuleP4] {
-				fsRes, fErr := fastboot.PrecheckFilesystems(ctx, preview, repls, s.dataRoot, fastboot.FilesystemRules{
-					P2: false,
-					P3: false,
-					P4: true,
-				}, nil)
-				if fErr != nil {
-					return "", nil, fErr
-				}
-				if fsRes.Blocked {
-					return "", nil, apperr.New(apperr.CodePrecheckBlocked, "P4 文件系统与容量预检拦截：存在阻塞问题，请查看替换镜像容量与格式。", precheck.RuleP4)
-				}
-				executed = append(executed, precheck.RuleP4)
-			}
-			if wantRule["P1"] {
-				anchorPath := strings.TrimSpace(sctx.ResolvedParams["trust_anchor"])
-				if anchorPath == "" {
-					unexecuted = append(unexecuted, "P1（未提供 AVB 信任根公钥参数 trust_anchor，无法执行完整签名链验证）")
-				} else {
-					anchor, aErr := avb.ReadTrustAnchor(anchorPath)
-					if aErr != nil {
-						return "", nil, aErr
-					}
-					avbRes, vErr := fastboot.PrecheckReplacements(ctx, preview, repls, anchor, s.dataRoot, nil)
-					if vErr != nil {
-						return "", nil, vErr
-					}
-					if avbRes.Blocked {
-						for _, b := range avbRes.Checks {
-							if b.Result == "regression" {
-								return "", nil, apperr.New(apperr.CodePrecheckBlocked, fmt.Sprintf("P1 AVB 信任链预检拦截：%s（%s: %s -> %s）", b.Member, b.Kind, b.Before, b.After), "P1")
-							}
-						}
-						return "", nil, apperr.New(apperr.CodePrecheckBlocked, "P1 AVB 信任链预检拦截：存在签名或哈希链退化。", "P1")
-					}
-					executed = append(executed, "P1")
-				}
-			}
-		}
-	}
-
-	// P5: EROFS compression & big pcluster compatibility against boot/kernel version.
-	if wantRule[precheck.RuleP5] {
-		if len(targetSlots) == 0 {
-			unexecuted = append(unexecuted, "P5（缺少已解包分区工作树）")
-		} else {
-			p5MissingKernel := false
-			for _, slot := range targetSlots {
-				if !strings.EqualFold(slot.Filesystem, "erofs") {
-					continue
-				}
-				bundle, bErr := fsctx.Load(slot.ContextDir)
-				if bErr != nil {
-					return "", nil, bErr
-				}
-				bootImg := strings.TrimSpace(sctx.ResolvedParams["boot_image"])
-				if bootImg == "" {
-					for _, k := range []string{"boot", "vendor_boot", "init_boot"} {
-						if p, ok := sctx.State.PackageImages[k]; ok && p != "" {
-							bootImg = p
-							break
-						}
-					}
-				}
-				kernelVer := strings.TrimSpace(sctx.ResolvedParams["kernel_version"])
-				if bootImg == "" && kernelVer == "" {
-					p5MissingKernel = true
-					continue
-				}
-				extRep, eErr := precheck.EvaluateExtended(ctx, precheck.ExtendedRequest{
-					EnableP5: true,
-					P5: &precheck.P5Request{
-						Partition:           bundle.Meta.PartitionName,
-						Filesystem:          bundle.Meta.FilesystemType,
-						Compressor:          bundle.Meta.Compressor,
-						PClusterBytes:       bundle.Meta.PClusterBytes,
-						BootImagePath:       bootImg,
-						TargetKernelVersion: kernelVer,
-					},
-				})
-				if eErr != nil {
-					return "", nil, eErr
-				}
-				if bErr := extRep.BlockingError(); bErr != nil {
-					return "", nil, bErr
-				}
-				if extRep.P5 != nil && !extRep.P5.Kernel.Found {
-					p5MissingKernel = true
-				}
-				totalWarnings += extRep.WarningCount
-			}
-			if p5MissingKernel {
-				unexecuted = append(unexecuted, "P5（EROFS 分区未读到目标内核版本，缺少 boot_image 或 kernel_version 参数）")
-			} else {
-				executed = append(executed, precheck.RuleP5)
-			}
-		}
-	}
-
-	// P6: AVB ARB / Rollback index verification.
-	if wantRule[precheck.RuleP6] {
-		baseAVB := strings.TrimSpace(sctx.ResolvedParams["baseline_avb"])
-		candAVB := strings.TrimSpace(sctx.ResolvedParams["candidate_avb"])
-		if baseAVB == "" && candAVB == "" {
-			unexecuted = append(unexecuted, "P6（缺少基线/候选 AVB 镜像参数 baseline_avb / candidate_avb）")
-		} else {
-			extRep, eErr := precheck.EvaluateExtended(ctx, precheck.ExtendedRequest{
-				EnableP6: true,
-				P6: &precheck.P6Request{
-					BaselineImagePath:  baseAVB,
-					CandidateImagePath: candAVB,
-				},
-			})
-			if eErr != nil {
-				return "", nil, eErr
-			}
-			if bErr := extRep.BlockingError(); bErr != nil {
-				return "", nil, bErr
-			}
-			totalWarnings += extRep.WarningCount
-			executed = append(executed, precheck.RuleP6)
-		}
-	}
-
-	// P7: Samsung Binary bit & Knox confirmation.
-	if wantRule[precheck.RuleP7] {
-		baseVer := strings.TrimSpace(sctx.ResolvedParams["samsung_baseline"])
-		candVer := strings.TrimSpace(sctx.ResolvedParams["samsung_candidate"])
-		knox := strings.TrimSpace(sctx.ResolvedParams["samsung_knox_confirm"])
-		if baseVer == "" && candVer == "" {
-			unexecuted = append(unexecuted, "P7（缺少三星版本号参数 samsung_baseline / samsung_candidate）")
-		} else {
-			extRep, eErr := precheck.EvaluateExtended(ctx, precheck.ExtendedRequest{
-				EnableP7: true,
-				P7: &precheck.P7Request{
-					Active:           true,
-					BaselineVersion:  baseVer,
-					CandidateVersion: candVer,
-					KnoxConfirmation: knox,
-				},
-			})
-			if eErr != nil {
-				return "", nil, eErr
-			}
-			if bErr := extRep.BlockingError(); bErr != nil {
-				return "", nil, bErr
-			}
-			totalWarnings += extRep.WarningCount
-			executed = append(executed, precheck.RuleP7)
-		}
-	}
-
-	// P8: OTA ZIP testkey certificate verification.
-	if wantRule[precheck.RuleP8] {
-		otaZip := strings.TrimSpace(sctx.ResolvedParams["ota_zip"])
-		if otaZip == "" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(sctx.Vars["package_path"])), ".zip") {
-			otaZip = strings.TrimSpace(sctx.Vars["package_path"])
-		}
-		if otaZip == "" {
-			unexecuted = append(unexecuted, "P8（输入不是 OTA ZIP 且未提供 ota_zip 参数）")
-		} else {
-			extRep, eErr := precheck.EvaluateExtended(ctx, precheck.ExtendedRequest{
-				EnableP8: true,
-				P8:       &precheck.P8Request{ZipPath: otaZip},
-			})
-			if eErr != nil {
-				return "", nil, eErr
-			}
-			if bErr := extRep.BlockingError(); bErr != nil {
-				return "", nil, bErr
-			}
-			totalWarnings += extRep.WarningCount
-			executed = append(executed, precheck.RuleP8)
-		}
-	}
-
-	// Never report "预检通过" when any requested/enabled rule could not be executed!
-	if len(unexecuted) > 0 {
-		return "", nil, apperr.New(
-			apperr.CodePrecheckBlocked,
-			fmt.Sprintf("方案预检未完成：以下已请求/启用的规则未能执行：%s（已执行：%s）。请补全参数或在方案 rules/overrides 中仅启用适用规则。",
-				strings.Join(unexecuted, "；"), emptyOrList(executed)),
-			strings.Join(unexecuted, "; "),
-		)
-	}
-
-	return fmt.Sprintf("预检通过（已执行 %s · 覆盖 %d 分区 · 扫描 %d 节点 · 警告 %d 项）",
-		strings.Join(executed, "/"), len(targetSlots), totalNodes, totalWarnings), nil, nil
-}
-
 func (s *Service) execSchemeRepackImage(ctx context.Context, cfg settings.GlobalSettings, sctx *scheme.StepContext, runOutDir string) (string, []string, error) {
 	slot, err := resolveActiveSlot(sctx)
 	if err != nil {
@@ -1277,15 +973,6 @@ func (s *Service) execSchemeRepackPackage(ctx context.Context, cfg settings.Glob
 		}
 		anchor = &loaded
 	}
-	forceP1 := strings.EqualFold(strings.TrimSpace(sctx.ResolvedParams["force_p1"]), "true")
-	opts := fastboot.RepackOptions{
-		Rules: fastboot.FilesystemRules{
-			P2: s.effectiveRuleForScheme(doc, precheck.RuleP2),
-			P3: s.effectiveRuleForScheme(doc, precheck.RuleP3),
-			P4: s.effectiveRuleForScheme(doc, precheck.RuleP4),
-		},
-		ForceP1: forceP1,
-	}
 
 	pkgBaseDir := filepath.Join(runOutDir, "repacked-package")
 	if err := os.MkdirAll(pkgBaseDir, 0755); err != nil {
@@ -1316,7 +1003,7 @@ func (s *Service) execSchemeRepackPackage(ctx context.Context, cfg settings.Glob
 		pkgDir := allocateUniquePath(pkgBaseDir, stem, "")
 		stageDir := pkgDir + ".stage"
 		_ = os.RemoveAll(stageDir)
-		res, rErr := fastboot.ExportScriptPackage(ctx, preview, replacements, stageDir, anchor, opts, nil)
+		res, rErr := fastboot.ExportScriptPackage(ctx, preview, replacements, stageDir, anchor, nil)
 		if rErr != nil {
 			_ = os.RemoveAll(stageDir)
 			return "", nil, rErr
@@ -1341,7 +1028,7 @@ func (s *Service) execSchemeRepackPackage(ctx context.Context, cfg settings.Glob
 		outTgz := allocateUniquePath(pkgBaseDir, stem, ".tgz")
 		stageTgz := outTgz + ".tmp"
 		_ = os.Remove(stageTgz)
-		res, rErr := fastboot.RepackWithOptions(ctx, preview, replacements, stageTgz, compression, anchor, opts, nil)
+		res, rErr := fastboot.Repack(ctx, preview, replacements, stageTgz, compression, anchor, nil)
 		if rErr != nil {
 			_ = os.Remove(stageTgz)
 			return "", nil, rErr
@@ -1837,17 +1524,6 @@ func (s *Service) execSchemeRepackSuper(ctx context.Context, cfg settings.Global
 		return strings.Compare(a.Partition, b.Partition)
 	})
 
-	// Run P4 capacity & alignment precheck before invoking lpmake.
-	p4Report := precheck.InspectSuper(ctx, precheck.SuperRequest{
-		Layout:       superImg.Layout,
-		Replacements: replacements,
-		AllowResize:  allowResize,
-		EnableP4:     s.effectiveRuleForScheme(doc, precheck.RuleP4),
-	})
-	if bErr := p4Report.BlockingError(); bErr != nil {
-		return "", nil, bErr
-	}
-
 	tools, err := s.tools.EnsurePartitionTools(cfg.Paths.ToolsWorkDir)
 	if err != nil {
 		return "", nil, err
@@ -1884,7 +1560,7 @@ func (s *Service) execSchemeRepackSuper(ctx context.Context, cfg settings.Global
 	sctx.State.LastPartition = "super"
 	sctx.State.LastRepackedImage = built.ImagePath
 
-	return fmt.Sprintf("super.img 重组并通过 P4 预检与回读校验（替换 %d 分区 · %d 字节 · sparse=%t）",
+	return fmt.Sprintf("super.img 重组并通过回读校验（替换 %d 分区 · %d 字节 · sparse=%t）",
 		len(replacements), built.SizeBytes, built.Sparse), []string{built.ImagePath}, nil
 }
 

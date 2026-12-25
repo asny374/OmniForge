@@ -95,24 +95,16 @@ type PathsConfig struct {
 type GlobalSettings struct {
 	SchemaVersion  int              `yaml:"schema_version" json:"schemaVersion"`
 	Appearance     AppearanceConfig `yaml:"appearance" json:"appearance"`
-	PrecheckRules  map[string]bool  `yaml:"precheck_rules" json:"precheckRules"`
 	RepackDefaults RepackDefaults   `yaml:"repack_defaults" json:"repackDefaults"`
 	Logging        LoggingConfig    `yaml:"logging" json:"logging"`
 	Paths          PathsConfig      `yaml:"paths" json:"paths"`
 }
-
-// AllPrecheckRuleIDs defines the canonical P1-P8 rules from Spec Section 6.
-var AllPrecheckRuleIDs = []string{"P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"}
 
 var hexColorRegex = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
 // DefaultSettings returns a clean default GlobalSettings anchored under baseDataDir.
 func DefaultSettings(baseDataDir string) GlobalSettings {
 	cleanBase := sysinfo.ExpandLongPath(baseDataDir)
-	rules := make(map[string]bool, len(AllPrecheckRuleIDs))
-	for _, id := range AllPrecheckRuleIDs {
-		rules[id] = true
-	}
 	return GlobalSettings{
 		SchemaVersion: CurrentSchemaVersion,
 		Appearance: AppearanceConfig{
@@ -120,7 +112,6 @@ func DefaultSettings(baseDataDir string) GlobalSettings {
 			SeedColorSource: SeedFromSystem,
 			CustomSeedHex:   DefaultFallbackSeedHex,
 		},
-		PrecheckRules: rules,
 		RepackDefaults: RepackDefaults{
 			CompressionLevel:  6,
 			OutputFormat:      "fastboot_tgz",
@@ -172,15 +163,6 @@ func ValidateAndNormalize(s *GlobalSettings, baseDataDir string) error {
 		s.Appearance.CustomSeedHex = strings.ToUpper(strings.TrimSpace(s.Appearance.CustomSeedHex))
 	}
 
-	if s.PrecheckRules == nil {
-		s.PrecheckRules = make(map[string]bool, len(AllPrecheckRuleIDs))
-	}
-	for _, id := range AllPrecheckRuleIDs {
-		if _, exists := s.PrecheckRules[id]; !exists {
-			s.PrecheckRules[id] = true
-		}
-	}
-
 	if s.RepackDefaults.CompressionLevel < 0 || s.RepackDefaults.CompressionLevel > 9 {
 		return apperr.New(apperr.CodeConfigParseFailed, "打包压缩等级必须在 0 到 9 之间。", fmt.Sprintf("compression_level=%d", s.RepackDefaults.CompressionLevel))
 	}
@@ -230,11 +212,10 @@ func ValidateAndNormalize(s *GlobalSettings, baseDataDir string) error {
 
 // LayerOverrides represents optional parameter overrides from either a Scheme or a Project.
 type LayerOverrides struct {
-	LayerName         string          `json:"layerName,omitempty" yaml:"layer_name"`
-	CompressionLevel  *int            `json:"compressionLevel,omitempty" yaml:"compression_level"`
-	OutputFormat      *string         `json:"outputFormat,omitempty" yaml:"output_format"`
-	VerifyAfterRepack *bool           `json:"verifyAfterRepack,omitempty" yaml:"verify_after_repack"`
-	PrecheckRules     map[string]bool `json:"precheckRules,omitempty" yaml:"precheck_rules"`
+	LayerName         string  `json:"layerName,omitempty" yaml:"layer_name"`
+	CompressionLevel  *int    `json:"compressionLevel,omitempty" yaml:"compression_level"`
+	OutputFormat      *string `json:"outputFormat,omitempty" yaml:"output_format"`
+	VerifyAfterRepack *bool   `json:"verifyAfterRepack,omitempty" yaml:"verify_after_repack"`
 }
 
 // SourcedInt pairs an int value with the configuration tier it came from.
@@ -260,10 +241,9 @@ type SourcedBool struct {
 
 // EffectiveConfig is the resolved configuration with explicit tier provenance on every item.
 type EffectiveConfig struct {
-	CompressionLevel  SourcedInt             `json:"compressionLevel"`
-	OutputFormat      SourcedString          `json:"outputFormat"`
-	VerifyAfterRepack SourcedBool            `json:"verifyAfterRepack"`
-	PrecheckRules     map[string]SourcedBool `json:"precheckRules"`
+	CompressionLevel  SourcedInt    `json:"compressionLevel"`
+	OutputFormat      SourcedString `json:"outputFormat"`
+	VerifyAfterRepack SourcedBool   `json:"verifyAfterRepack"`
 }
 
 // ResolveEffective evaluates Project Override > Active Scheme > Global Settings.
@@ -284,19 +264,6 @@ func ResolveEffective(global GlobalSettings, scheme *LayerOverrides, project *La
 			Source:      SourceGlobal,
 			SourceLabel: SourceLabel(SourceGlobal),
 		},
-		PrecheckRules: make(map[string]SourcedBool, len(AllPrecheckRuleIDs)),
-	}
-
-	for _, id := range AllPrecheckRuleIDs {
-		enabled := true
-		if v, ok := global.PrecheckRules[id]; ok {
-			enabled = v
-		}
-		eff.PrecheckRules[id] = SourcedBool{
-			Value:       enabled,
-			Source:      SourceGlobal,
-			SourceLabel: SourceLabel(SourceGlobal),
-		}
 	}
 
 	if scheme != nil {
@@ -309,9 +276,6 @@ func ResolveEffective(global GlobalSettings, scheme *LayerOverrides, project *La
 		if scheme.VerifyAfterRepack != nil {
 			eff.VerifyAfterRepack = SourcedBool{Value: *scheme.VerifyAfterRepack, Source: SourceScheme, SourceLabel: SourceLabel(SourceScheme)}
 		}
-		for id, v := range scheme.PrecheckRules {
-			eff.PrecheckRules[id] = SourcedBool{Value: v, Source: SourceScheme, SourceLabel: SourceLabel(SourceScheme)}
-		}
 	}
 
 	if project != nil {
@@ -323,9 +287,6 @@ func ResolveEffective(global GlobalSettings, scheme *LayerOverrides, project *La
 		}
 		if project.VerifyAfterRepack != nil {
 			eff.VerifyAfterRepack = SourcedBool{Value: *project.VerifyAfterRepack, Source: SourceProject, SourceLabel: SourceLabel(SourceProject)}
-		}
-		for id, v := range project.PrecheckRules {
-			eff.PrecheckRules[id] = SourcedBool{Value: v, Source: SourceProject, SourceLabel: SourceLabel(SourceProject)}
 		}
 	}
 
@@ -469,12 +430,7 @@ func (m *Manager) saveLocked() error {
 }
 
 func cloneSettings(in GlobalSettings) GlobalSettings {
-	out := in
-	out.PrecheckRules = make(map[string]bool, len(in.PrecheckRules))
-	for k, v := range in.PrecheckRules {
-		out.PrecheckRules[k] = v
-	}
-	return out
+	return in
 }
 
 func cloneLayerOverrides(in *LayerOverrides) *LayerOverrides {
@@ -495,12 +451,6 @@ func cloneLayerOverrides(in *LayerOverrides) *LayerOverrides {
 	if in.VerifyAfterRepack != nil {
 		v := *in.VerifyAfterRepack
 		out.VerifyAfterRepack = &v
-	}
-	if in.PrecheckRules != nil {
-		out.PrecheckRules = make(map[string]bool, len(in.PrecheckRules))
-		for k, v := range in.PrecheckRules {
-			out.PrecheckRules[k] = v
-		}
 	}
 	return out
 }

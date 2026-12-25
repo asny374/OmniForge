@@ -1,7 +1,7 @@
 import { Backend } from '../bridge/backend';
 import type { OmniForgeApp } from '../main';
 import type { ThemeMode } from '../types/models';
-import { PRECHECK_RULES_META, SEED_PRESETS } from '../ui/catalog';
+import { SEED_PRESETS } from '../ui/catalog';
 import { esc, pathRowHtml, sourceBadgeHtml, swatchRowHtml } from '../ui/format';
 
 export function renderSettingsZone(app: OmniForgeApp): string {
@@ -93,34 +93,7 @@ export function renderSettingsZone(app: OmniForgeApp): string {
       </div>
     </div>
 
-    <!-- 2. Precheck Rules P1-P8 -->
-    <div class="md3-card">
-      <div class="md3-card-header">
-        <h2 class="md3-card-title">预检规则开关（P1–P8）</h2>
-      </div>
-      ${PRECHECK_RULES_META.map((rule) => {
-        const checked = cfg.precheckRules[rule.id] !== false;
-        const sourced = eff.precheckRules[rule.id];
-        return `
-          <div class="of-setting-row">
-            <div>
-              <div class="of-setting-label">
-                <span class="md3-mono"><strong>${esc(rule.id)}</strong></span>
-                <span>${esc(rule.title)}</span>
-                ${sourceBadgeHtml(sourced)}
-              </div>
-              <div class="of-setting-sub">${esc(rule.behavior)}</div>
-            </div>
-            <label class="md3-switch" title="切换 ${esc(rule.id)} 全局默认开关">
-              <input type="checkbox" data-precheck-rule="${esc(rule.id)}" ${checked ? 'checked' : ''} />
-              <span class="md3-switch-track"></span>
-              <span class="md3-switch-thumb"></span>
-            </label>
-          </div>`;
-      }).join('')}
-    </div>
-
-    <!-- 3. Repack Default Parameters -->
+    <!-- 2. Repack Default Parameters -->
     <div class="md3-card">
       <div class="md3-card-header">
         <h2 class="md3-card-title">打包默认参数</h2>
@@ -298,16 +271,6 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
     void app.saveSettings((d) => {
       d.appearance.seedColorSource = 'custom';
       d.appearance.customSeedHex = val.toUpperCase();
-    });
-  });
-
-  root.querySelectorAll<HTMLInputElement>('[data-precheck-rule]').forEach((chk) => {
-    chk.addEventListener('change', () => {
-      const ruleId = chk.dataset.precheckRule;
-      if (!ruleId) return;
-      void app.saveSettings((d) => {
-        d.precheckRules[ruleId] = chk.checked;
-      });
     });
   });
 

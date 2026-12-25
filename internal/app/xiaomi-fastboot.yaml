@@ -14,8 +14,6 @@ overrides:
   layer_name: 小米线刷包通用
   compression_level: 4
   output_format: fastboot_script
-  precheck_rules:
-    P5: false
 pipeline:
   - step: unpack_package
     params:
@@ -24,9 +22,6 @@ pipeline:
     steps:
       - step: unpack_image
       - step: extract_context
-  - step: precheck
-    params:
-      rules: ["P2", "P3"]
   - step: for_each_partition
     steps:
       - step: repack_image

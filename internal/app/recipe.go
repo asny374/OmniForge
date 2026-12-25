@@ -130,7 +130,7 @@ func (s *Service) CaptureProjectRecipe(req RecipeCaptureRequest) Response[Recipe
 			reasons = append(reasons, issue.Message)
 		}
 		return errResp[RecipeCaptureResult](s.logger, "recipe", apperr.New(
-			apperr.CodePrecheckBlocked,
+			apperr.CodeBlocked,
 			fmt.Sprintf("配方引用的文件或应用目录在当前分区中不完整（共 %d 项），无法保存。", len(compat.Issues)),
 			strings.Join(reasons, " | "),
 		))
@@ -309,7 +309,7 @@ func (s *Service) ReplayRecipe(id, targetWorkTree, outputRoot string, confirmRem
 	}
 	if entry.Document.Debloat != nil && entry.Document.Debloat.Mode == debloat.ModeRemove && !confirmRemove {
 		return errResp[string](s.logger, "recipe", apperr.New(
-			apperr.CodePrecheckBlocked,
+			apperr.CodeBlocked,
 			"该配方包含删本体精简（remove）步骤，重放前请勾选二次确认。",
 			entry.ID,
 		))
@@ -345,10 +345,10 @@ func (s *Service) ReplayRecipe(id, targetWorkTree, outputRoot string, confirmRem
 			for _, issue := range compat.Issues {
 				reasons = append(reasons, issue.Message)
 			}
-			s.logger.Warn("recipe", apperr.CodePrecheckBlocked, "配方重放因目标布局不兼容被拦截",
+			s.logger.Warn("recipe", apperr.CodeBlocked, "配方重放因目标布局不兼容被拦截",
 				fmt.Sprintf("id=%s target=%s issues=%s", recipeID, proj.WorkTree, strings.Join(reasons, " | ")))
 			return nil, apperr.New(
-				apperr.CodePrecheckBlocked,
+				apperr.CodeBlocked,
 				fmt.Sprintf("目标包布局与配方不兼容（共 %d 项不匹配），已拦截重放且未修改任何文件。", len(compat.Issues)),
 				strings.Join(reasons, " | "),
 			)
@@ -427,7 +427,7 @@ func (s *Service) ReplayRecipe(id, targetWorkTree, outputRoot string, confirmRem
 			recipeID, proj.WorkTree, res.PropEditsApplied, len(res.PropFilesTouched),
 			res.DebloatModule != nil, res.DebloatRemove != nil, reportPath)
 		if res.DebloatRemove != nil && res.DebloatRemove.HighRiskCount > 0 {
-			s.logger.Warn("recipe", apperr.CodePrecheckBlocked, "配方重放完成（包含用户确认的高危删本体操作）", detail)
+			s.logger.Warn("recipe", apperr.CodeBlocked, "配方重放完成（包含用户确认的高危删本体操作）", detail)
 		} else {
 			s.logger.Info("recipe", "修改配方重放完成", detail)
 		}

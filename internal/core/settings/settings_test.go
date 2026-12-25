@@ -21,16 +21,12 @@ func TestLoadUpdateResetWithChineseSpacePath(t *testing.T) {
 	if initial.Appearance.ThemeMode != ThemeSystem {
 		t.Fatalf("expected default theme system, got %s", initial.Appearance.ThemeMode)
 	}
-	if !initial.PrecheckRules["P1"] || !initial.PrecheckRules["P8"] {
-		t.Fatalf("expected P1..P8 enabled by default")
-	}
 
 	// Update settings
 	modified := initial
 	modified.Appearance.ThemeMode = ThemeDark
 	modified.Appearance.SeedColorSource = SeedFromCustom
 	modified.Appearance.CustomSeedHex = "#00897b"
-	modified.PrecheckRules["P7"] = false
 	modified.RepackDefaults.CompressionLevel = 9
 
 	saved, err := mgr.Update(modified)
@@ -47,7 +43,7 @@ func TestLoadUpdateResetWithChineseSpacePath(t *testing.T) {
 		t.Fatalf("Reload failed: %v", err)
 	}
 	reloaded := mgr2.Get()
-	if reloaded.Appearance.ThemeMode != ThemeDark || reloaded.PrecheckRules["P7"] != false || reloaded.RepackDefaults.CompressionLevel != 9 {
+	if reloaded.Appearance.ThemeMode != ThemeDark || reloaded.RepackDefaults.CompressionLevel != 9 {
 		t.Fatalf("persisted values mismatch: %+v", reloaded)
 	}
 
@@ -56,7 +52,7 @@ func TestLoadUpdateResetWithChineseSpacePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResetDefaults failed: %v", err)
 	}
-	if resetVal.Appearance.ThemeMode != ThemeSystem || resetVal.PrecheckRules["P7"] != true {
+	if resetVal.Appearance.ThemeMode != ThemeSystem || resetVal.RepackDefaults.CompressionLevel != 6 {
 		t.Fatalf("ResetDefaults did not restore defaults: %+v", resetVal)
 	}
 }
@@ -72,14 +68,12 @@ func TestThreeTierPriorityResolution(t *testing.T) {
 		LayerName:        "小米线刷包通用",
 		CompressionLevel: &schemeLevel,
 		OutputFormat:     &schemeFmt,
-		PrecheckRules:    map[string]bool{"P5": false},
 	}
 
 	projLevel := 1
 	project := &LayerOverrides{
 		LayerName:        "测试工程A",
 		CompressionLevel: &projLevel,
-		PrecheckRules:    map[string]bool{"P5": true, "P8": false},
 	}
 
 	eff := ResolveEffective(global, scheme, project)
@@ -96,13 +90,21 @@ func TestThreeTierPriorityResolution(t *testing.T) {
 	if !eff.VerifyAfterRepack.Value || eff.VerifyAfterRepack.Source != SourceGlobal {
 		t.Fatalf("expected global default (true, global), got %+v", eff.VerifyAfterRepack)
 	}
-	// P5 overridden by scheme=false then project=true -> project wins
-	if !eff.PrecheckRules["P5"].Value || eff.PrecheckRules["P5"].Source != SourceProject {
-		t.Fatalf("expected P5 project=true, got %+v", eff.PrecheckRules["P5"])
+}
+
+func TestLegacyUnknownFieldsIgnoredOnLoad(t *testing.T) {
+	root := t.TempDir()
+	cfgPath := filepath.Join(root, "settings.yaml")
+	legacyYAML := "schema_version: 1\nlegacy_removed_flags:\n  P1: true\n  P8: false\nrepack_defaults:\n  compression_level: 7\n"
+	if err := os.WriteFile(cfgPath, []byte(legacyYAML), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	// P1 untouched -> global wins
-	if !eff.PrecheckRules["P1"].Value || eff.PrecheckRules["P1"].Source != SourceGlobal {
-		t.Fatalf("expected P1 global=true, got %+v", eff.PrecheckRules["P1"])
+	mgr, err := LoadOrCreate(cfgPath, root)
+	if err != nil {
+		t.Fatalf("legacy settings with unknown keys should load cleanly, got: %v", err)
+	}
+	if got := mgr.Get().RepackDefaults.CompressionLevel; got != 7 {
+		t.Fatalf("expected compression_level=7, got %d", got)
 	}
 }
 

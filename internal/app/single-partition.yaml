@@ -13,15 +13,9 @@ overrides:
   layer_name: 单分区镜像通用
   compression_level: 6
   output_format: single_img
-  precheck_rules:
-    P2: true
-    P3: true
 pipeline:
   - step: unpack_image
   - step: extract_context
-  - step: precheck
-    params:
-      rules: ["P2", "P3"]
   - step: repack_image
     params:
       partition: "${partition}"

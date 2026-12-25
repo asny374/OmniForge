@@ -311,7 +311,7 @@ func (s *Store) DeleteUser(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.isBuiltinID(id) {
-		return apperr.New(apperr.CodePrecheckBlocked, "内置方案受只读保护，不可删除。", id)
+		return apperr.New(apperr.CodeBlocked, "内置方案受只读保护，不可删除。", id)
 	}
 	if !safeIDRe.MatchString(id) {
 		return apperr.New(apperr.CodeInvalidPath, "无效的用户方案标识。", id)

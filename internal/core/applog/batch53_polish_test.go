@@ -12,7 +12,7 @@ func TestBatch53QueryCaseInsensitiveRegexAndOnlyIDs(t *testing.T) {
 	}
 	defer l.Close()
 
-	l.Warn("precheck", "OF-4001", "P2 拦截项", "path=/etc/a.prop")
+	l.Warn("guard", "OF-4001", "操作拦截项", "path=/etc/a.prop")
 	l.Info("boot", "系统已启动", "")
 
 	matched, err := l.Query(Filter{MinLevel: LevelDebug, Keyword: "of-4001", UseRegex: true})

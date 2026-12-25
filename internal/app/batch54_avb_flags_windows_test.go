@@ -13,16 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
-	"omniforge/internal/core/applog"
 	"omniforge/internal/core/avb"
 	"omniforge/internal/core/fastboot"
 	"omniforge/internal/core/taskqueue"
 )
 
-func TestBatch54StandaloneVBMetaFlagsAndFastbootP1FlagsEndToEnd(t *testing.T) {
+func TestBatch54StandaloneVBMetaFlagsAndFastbootFlagsEndToEnd(t *testing.T) {
 	root := t.TempDir()
 	dataRoot := filepath.Join(root, "程序 数据")
 	output := filepath.Join(root, "自选 工程目录")
@@ -128,48 +126,28 @@ func TestBatch54StandaloneVBMetaFlagsAndFastbootP1FlagsEndToEnd(t *testing.T) {
 		{Member: custMember, Source: newCust},
 	}
 
-	precheckID, checked := runP1Test(t, svc, previewTask.ID, changes, output, anchor)
-	if !checked.Blocked || len(checked.HashRepairs) != 1 || len(checked.FlagsRepairs) != 1 ||
-		!slices.Equal(checked.UnchainedMembers, []string{custMember}) {
-		t.Fatalf("unexpected P1 precheck result: %+v", checked)
-	}
-	if checked.FlagsRepairs[0].VBMeta != vbmetaMember || checked.FlagsRepairs[0].RecommendedFlags != avb.FlagVerificationDisabled {
-		t.Fatalf("unexpected FlagsRepairs[0]: %+v", checked.FlagsRepairs[0])
-	}
-
-	// Sign --flags 2 via P1 flags repair endpoint.
-	if resp := svc.SignFastbootFlagsRepair(precheckID, 0, avb.FlagNone, keyPath, keyInfo.SHA256, output); resp.OK {
+	// Sign --flags 2 via standalone fastboot flags repair endpoint.
+	if resp := svc.SignFastbootFlagsRepair(previewTask.ID, changes, vbmetaMember, avb.FlagNone, keyPath, keyInfo.SHA256, output); resp.OK {
 		t.Fatal("SignFastbootFlagsRepair accepted flags=0")
 	}
-	p1FlagsTask := waitImageTestTask(t, svc, svc.SignFastbootFlagsRepair(precheckID, 0, avb.FlagVerificationDisabled, keyPath, keyInfo.SHA256, output))
-	if p1FlagsTask.Status != taskqueue.StatusSucceeded {
-		t.Fatalf("SignFastbootFlagsRepair failed: %+v", p1FlagsTask.PublicError)
+	flagsSignTask := waitImageTestTask(t, svc, svc.SignFastbootFlagsRepair(previewTask.ID, changes, vbmetaMember, avb.FlagVerificationDisabled, keyPath, keyInfo.SHA256, output))
+	if flagsSignTask.Status != taskqueue.StatusSucceeded {
+		t.Fatalf("SignFastbootFlagsRepair failed: %+v", flagsSignTask.PublicError)
 	}
-	p1FlagsExport := p1FlagsTask.ResultData.(avbSignExport)
-	if p1FlagsExport.VBMeta != vbmetaMember || p1FlagsExport.After.Flags != avb.FlagVerificationDisabled {
-		t.Fatalf("unexpected P1 flags export: %+v", p1FlagsExport)
-	}
-
-	withFlags := append(slices.Clone(changes), fastboot.Replacement{Member: vbmetaMember, Source: p1FlagsExport.ImagePath})
-
-	// Normal RepackFastbootWithTrust must still block P1 regression.
-	blockedRepack := waitImageTestTask(t, svc, svc.RepackFastbootWithTrust(previewTask.ID, withFlags, output, true, &anchor))
-	if blockedRepack.Status != taskqueue.StatusFailed || blockedRepack.PublicError == nil || blockedRepack.PublicError.RuleID != "P1" {
-		t.Fatalf("expected P1 block on normal repack, got status=%s err=%+v", blockedRepack.Status, blockedRepack.PublicError)
+	flagsSignExport := flagsSignTask.ResultData.(avbSignExport)
+	if flagsSignExport.VBMeta != vbmetaMember || flagsSignExport.After.Flags != avb.FlagVerificationDisabled {
+		t.Fatalf("unexpected fastboot flags export: %+v", flagsSignExport)
 	}
 
-	// RepackFastbootForceP1 must succeed, record skippedP1Checks, and emit an audit warning log.
-	forcedRepack := waitImageTestTask(t, svc, svc.RepackFastbootForceP1(previewTask.ID, withFlags, output, true, &anchor))
-	if forcedRepack.Status != taskqueue.StatusSucceeded {
-		t.Fatalf("RepackFastbootForceP1 failed: %+v", forcedRepack.PublicError)
-	}
-	repackExport := forcedRepack.ResultData.(fastbootRepackExport)
-	if !repackExport.AVB.ForcedP1Export || len(repackExport.AVB.SkippedP1Checks) == 0 {
-		t.Fatalf("expected ForcedP1Export and SkippedP1Checks in repack report: %+v", repackExport.AVB)
-	}
+	withFlags := append(slices.Clone(changes), fastboot.Replacement{Member: vbmetaMember, Source: flagsSignExport.ImagePath})
 
-	logsResp := svc.QueryAppLogs(applog.Filter{Keyword: "跳过 P1 拦截项", Limit: 20})
-	if !logsResp.OK || len(logsResp.Data) == 0 || !strings.Contains(logsResp.Data[0].Message, "跳过 P1 拦截项") {
-		t.Fatalf("expected forced-P1 audit warning in app logs, got: %+v", logsResp)
+	// RepackFastbootWithTrust succeeds directly and records AVB baseline info.
+	repackTask := waitImageTestTask(t, svc, svc.RepackFastbootWithTrust(previewTask.ID, withFlags, output, &anchor))
+	if repackTask.Status != taskqueue.StatusSucceeded {
+		t.Fatalf("RepackFastbootWithTrust failed: %+v", repackTask.PublicError)
+	}
+	repackExport := repackTask.ResultData.(fastbootRepackExport)
+	if len(repackExport.AVB.Baseline) == 0 {
+		t.Fatalf("expected AVB baseline report in repack result: %+v", repackExport.AVB)
 	}
 }

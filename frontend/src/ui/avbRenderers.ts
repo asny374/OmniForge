@@ -1,69 +1,12 @@
 import type {
   AVBOverview,
   AVBTrustAudit,
-  FastbootFilesystemPrecheck,
   FastbootProjectBaseline,
   FastbootRepackResult,
   FastbootSuperBaseline,
-  FastbootSuperReplacementCheck,
   HashAuditReport,
-  SuperPrecheckReport,
 } from '../types/models';
 import { describeAVBFlags, esc, formatBytes } from './format';
-
-export function renderSuperPrecheck(report: SuperPrecheckReport, original = false): string {
-  const labels = {
-    passed: original ? '元数据规则通过' : '通过',
-    warning: '有警告',
-    blocked: original ? '无法完整比较' : '拦截',
-    disabled: '已关闭',
-  };
-  const categories = { baseline_existing: '原包已有', new_issue: '替换后新增', uncomparable: '无法比较' };
-  return `<details open>
-    <summary>P4 容量与对齐 · ${labels[report.status]} · 槽位 ${report.slot}</summary>
-    <p class="of-setting-sub">总分区容量 ${formatBytes(report.totalLogicalBytes)}
-      ${report.projectedLogicalBytes !== report.totalLogicalBytes ? ` → ${formatBytes(report.projectedLogicalBytes)}` : ''}
-      ${
-        report.deviceSizeBytes
-          ? ` · super ${formatBytes(report.deviceSizeBytes)}
-        ${report.abHalfLimitBytes ? ` · 多槽位限额 ${formatBytes(report.abHalfLimitBytes)}` : ''}
-        · 对齐 ${formatBytes(report.alignmentBytes)} · 偏移 ${formatBytes(report.alignmentOffset)}`
-          : ` · 物理设备 ${report.deviceCount} 个`
-      }</p>
-    ${
-      report.replacementPath
-        ? `<p class="of-setting-sub of-prop-path">${esc(report.replacementPartition ?? '')} ·
-      ${esc(report.replacementPath)}${
-        report.replacementBytes
-          ? ` · ${report.replacementSparse ? 'Android Sparse' : 'Raw'}
-        ${formatBytes(report.replacementBytes)} / 容量 ${formatBytes(report.replacementCapacity ?? 0)}`
-          : ''
-      }</p>`
-        : ''
-    }
-    ${
-      report.groups.length
-        ? `<ul>${report.groups
-            .map(
-              (group) => `<li>${esc(group.name)} · ${formatBytes(group.usedBytes)}
-      ${group.projectedUsedBytes !== group.usedBytes ? ` → ${formatBytes(group.projectedUsedBytes)}` : ''}
-      · ${group.maximumBytes ? `上限 ${formatBytes(group.maximumBytes)}` : '未设分组上限'}</li>`,
-            )
-            .join('')}</ul>`
-        : ''
-    }
-    ${
-      report.findings.length
-        ? `<ul>${report.findings
-            .map(
-              (item) => `<li class="${!original && item.severity === 'blocking' ? 'of-alert-error' : ''}">
-      ${categories[item.category]} · ${esc(item.message)}</li>`,
-            )
-            .join('')}</ul>`
-        : ''
-    }
-  </details>`;
-}
 
 export function renderFastbootBaseline(checks: NonNullable<FastbootRepackResult['avb']['baseline']>): string {
   const regressions = checks.filter((check) => check.result === 'regression').length;
@@ -195,51 +138,23 @@ export function renderAVBOverview(audit: AVBOverview, title = 'AVB 体检'): str
 }
 
 export function renderFastbootPartitionBaseline(partitions: FastbootProjectBaseline['partitions']): string {
-  if (partitions == null) return '<p class="of-setting-sub">此报告生成时未检查 P2/P3。重新体检可补齐。</p>';
-  const checked = partitions.filter((item) => item.checks).length;
-  const displayLimit = 40;
+  if (!partitions?.length) return '';
   return `<details>
-    <summary>原包 P2/P3 · ${checked} 个分区已检 · ${partitions.length - checked} 项未检</summary>
-    ${partitions
+    <summary>原包文件系统分区 · ${partitions.length} 项</summary>
+    <ul>${partitions
       .map((item) => {
-        const checks = item.checks;
         const name =
           item.slot === undefined
             ? item.member
             : `${item.member} · 槽位 ${item.slot}${item.partition ? ` · ${item.partition}` : ''}`;
-        const state = checks ? `${checks.nodesScanned} 个节点 · ${checks.warningCount} 项原包告警` : '未检';
-        return `<details>
-        <summary class="of-prop-path">${esc(name)} · ${esc(item.filesystem ?? '')}${item.filesystem ? ' · ' : ''}${state}</summary>
-        ${item.issue ? `<p class="of-setting-sub">${esc(item.issue)}</p>` : ''}
-        ${
-          checks?.rules
-            .map(
-              (rule) => `<details>
-          <summary>${esc(rule.ruleId)} ${esc(rule.name)} · ${rule.warningCount ? `${rule.warningCount} 项原包告警` : '通过'}</summary>
-          ${
-            rule.findings.length
-              ? `<ul>${rule.findings
-                  .slice(0, displayLimit)
-                  .map(
-                    (finding) => `<li class="of-prop-path">
-            <strong>${esc(finding.displayPath)}</strong> · ${esc(finding.message)}</li>`,
-                  )
-                  .join('')}</ul>`
-              : ''
-          }
-          ${rule.findings.length > displayLimit ? `<p class="of-setting-sub">显示前 ${displayLimit} 项，完整清单见报告文件。</p>` : ''}
-        </details>`,
-            )
-            .join('') ?? ''
-        }
-      </details>`;
+        return `<li class="of-prop-path">${esc(name)}${item.filesystem ? ` · ${esc(item.filesystem)}` : ''}${item.issue ? ` · ${esc(item.issue)}` : ''}</li>`;
       })
-      .join('')}
+      .join('')}</ul>
   </details>`;
 }
 
 export function renderFastbootSuperBaseline(supers: FastbootProjectBaseline['super']): string {
-  if (supers == null) return '<p class="of-setting-sub">此报告生成时未检查 super 布局和 P4。重新体检即可补齐。</p>';
+  if (supers == null) return '<p class="of-setting-sub">此报告生成时未检查 super 布局。重新体检即可补齐。</p>';
   if (!supers.length) return '';
   const states: Record<FastbootSuperBaseline['status'], string> = {
     complete: '布局已检查',
@@ -247,7 +162,7 @@ export function renderFastbootSuperBaseline(supers: FastbootProjectBaseline['sup
     unchecked: '未检',
   };
   return `<details>
-    <summary>原包 super 布局与 P4 · ${supers.length} 个镜像</summary>
+    <summary>原包 super 布局 · ${supers.length} 个镜像</summary>
     ${supers
       .map(
         (item) => `<details>
@@ -258,7 +173,7 @@ export function renderFastbootSuperBaseline(supers: FastbootProjectBaseline['sup
         .map((slot) => {
           const layout = slot.layout;
           return `<details>
-          <summary>槽位 ${slot.slot} · ${states[slot.status]}${slot.p4?.warningCount ? ` · ${slot.p4.warningCount} 项 P4 警告` : ''}</summary>
+          <summary>槽位 ${slot.slot} · ${states[slot.status]}</summary>
           ${slot.issue ? `<p class="of-setting-sub">${esc(slot.issue)}</p>` : ''}
           ${
             layout
@@ -277,7 +192,6 @@ export function renderFastbootSuperBaseline(supers: FastbootProjectBaseline['sup
           </div>`
               : ''
           }
-          ${slot.p4 ? renderSuperPrecheck(slot.p4, true) : ''}
         </details>`;
         })
         .join('')}
@@ -315,116 +229,5 @@ export function renderFastbootProjectBaseline(baseline: FastbootProjectBaseline)
     ${renderFastbootPartitionBaseline(baseline.partitions)}
     <p class="of-setting-sub">未检项目 · ${baseline.unchecked.map(esc).join('、')}</p>
     <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(baseline.reportDir)}">打开体检报告目录</button>
-  </details>`;
-}
-
-export function renderFastbootSuperReplacementCheck(item: FastbootSuperReplacementCheck): string {
-  const states = {
-    passed: '通过',
-    warning: '原包已有告警',
-    blocked: '拦截',
-    unchecked: '未检',
-    disabled: '规则已关闭',
-  };
-  const findings = (entries: SuperPrecheckReport['findings']) =>
-    entries.length
-      ? `<ul>${entries
-          .map(
-            (finding) =>
-              `<li class="${finding.severity === 'blocking' ? 'of-alert-error' : ''}">${esc(finding.target)} · ${esc(finding.message)}</li>`,
-          )
-          .join('')}</ul>`
-      : '';
-  const geometry = (report: SuperPrecheckReport | undefined) =>
-    report
-      ? `super ${report.deviceSizeBytes ? formatBytes(report.deviceSizeBytes) : `${report.deviceCount} 个物理设备`}
-    · 已用 ${formatBytes(report.totalLogicalBytes)}
-    ${report.abHalfLimitBytes ? ` · 多槽位限额 ${formatBytes(report.abHalfLimitBytes)}` : ''}
-    · 对齐 ${formatBytes(report.alignmentBytes)} · 偏移 ${formatBytes(report.alignmentOffset)}`
-      : '布局未读到';
-  const replacements = new Map(item.replacedShards?.map((shard) => [shard.member, shard.sha256]));
-  return `<details ${item.status === 'blocked' ? 'open' : ''}>
-    <summary class="of-prop-path">P4 · ${esc(item.member)}${item.shards?.length ? ` · ${item.shards.length} 个分片` : ''} · ${states[item.status]}</summary>
-    ${item.issue ? `<p class="of-setting-sub">${esc(item.issue)}</p>` : ''}
-    ${
-      item.shards?.length
-        ? `<ul>${item.shards
-            .map(
-              (member) => `<li class="of-prop-path">${esc(member)} ·
-      ${replacements.has(member) ? '已选替换' : '沿用原包'}</li>`,
-            )
-            .join('')}</ul>`
-        : ''
-    }
-    ${findings(item.findings)}
-    ${item.slots
-      .map(
-        (slot) => `<details ${slot.status === 'blocked' ? 'open' : ''}>
-      <summary>槽位 ${slot.slot} · ${states[slot.status]}</summary>
-      <p class="of-setting-sub">原包 · ${geometry(slot.original)}</p>
-      <p class="of-setting-sub">替换镜像 · ${geometry(slot.replacement)}</p>
-      ${slot.issue ? `<p class="of-setting-sub">${esc(slot.issue)}</p>` : ''}
-      ${findings(slot.findings)}
-    </details>`,
-      )
-      .join('')}
-  </details>`;
-}
-
-export function renderFastbootFilesystemPrecheck(
-  result: FastbootFilesystemPrecheck,
-  title: string,
-  reportDir?: string,
-): string {
-  const states = {
-    passed: '通过',
-    warning: '原包已有告警',
-    blocked: '拦截',
-    unchecked: '未检',
-    disabled: '规则已关闭',
-  };
-  const categories = { baseline_existing: '原包已有', new_issue: '替换后新增', uncomparable: '无法比较' };
-  const rules = [result.rules.p2 ? 'P2' : '', result.rules.p3 ? 'P3' : '', result.rules.p4 ? 'P4' : '']
-    .filter(Boolean)
-    .join(' / ');
-  const blocked = [...result.checks, ...(result.superChecks ?? [])].filter((item) => item.status === 'blocked').length;
-  const replacementCount = new Set([
-    ...result.checks.filter((item) => item.replacementSha256).map((item) => item.member),
-    ...(result.superChecks ?? []).flatMap((item) => item.replacedShards?.map((shard) => shard.member) ?? [item.member]),
-  ]).size;
-  const limit = 40;
-  return `<details ${result.blocked ? 'open' : ''}>
-    <summary>${esc(title)} · ${replacementCount} 项替换 · ${blocked} 项拦截</summary>
-    <p class="of-setting-sub">${rules ? `启用规则 ${rules}` : 'P2–P4 均已关闭'}${reportDir ? ' · 导出时会重新复核' : ''}</p>
-    ${(result.superChecks ?? []).map((item) => renderFastbootSuperReplacementCheck(item)).join('')}
-    ${result.checks
-      .map(
-        (item) => `<details ${item.status === 'blocked' ? 'open' : ''}>
-      <summary class="of-prop-path">P2/P3 · ${esc(item.member)}${item.slot !== undefined ? ` · 槽位 ${item.slot}` : ''}
-        ${item.partition ? ` · ${esc(item.partition)}` : ''}${item.filesystem ? ` · ${esc(item.filesystem)}` : ''} · ${states[item.status]}</summary>
-      ${item.issue ? `<p class="of-setting-sub">${esc(item.issue)}</p>` : ''}
-      ${
-        item.originalNodes || item.replacementNodes || item.newPartition
-          ? `<p class="of-setting-sub">
-        ${item.newPartition ? '原包无此非空分区' : `原包 ${item.originalNodes ? `${item.originalNodes} 个节点` : '未读到'}`}
-        ${item.replacementNodes ? ` · 替换镜像 ${item.replacementNodes} 个节点` : ''}</p>`
-          : ''
-      }
-      ${
-        item.findings.length
-          ? `<ul>${item.findings
-              .slice(0, limit)
-              .map(
-                (finding) => `<li class="of-prop-path">
-        <strong>${esc(finding.ruleId)} · ${esc(finding.displayPath)}</strong> · ${categories[finding.category]} · ${esc(finding.message)}</li>`,
-              )
-              .join('')}</ul>`
-          : ''
-      }
-      ${item.findings.length > limit ? `<p class="of-setting-sub">显示前 ${limit} 项，完整明细见报告。</p>` : ''}
-    </details>`,
-      )
-      .join('')}
-    ${reportDir ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(reportDir)}">打开预检报告目录</button>` : ''}
   </details>`;
 }

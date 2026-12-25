@@ -19,7 +19,7 @@ func TestVerifyCompletedStepsIncludesEmptyOutputPathAndAtomicSave(t *testing.T) 
 		Kind:  KindSchemeRun,
 		Title: "Scheme with no-file step",
 		Steps: []StepRecord{
-			{Key: "step-01-precheck", Label: "Precheck", Status: StepCompleted, OutputPath: ""},
+			{Key: "step-01-verify", Label: "Verify", Status: StepCompleted, OutputPath: ""},
 			{Key: "step-02-extract", Label: "Extract", Status: StepCompleted, OutputPath: artifactPath, BytesWritten: 4},
 			{Key: "step-03-repack", Label: "Repack", Status: StepPending},
 		},
@@ -33,7 +33,7 @@ func TestVerifyCompletedStepsIncludesEmptyOutputPathAndAtomicSave(t *testing.T) 
 	}
 
 	skipKeys, remaining := VerifyCompletedSteps(cp, false)
-	if _, ok := skipKeys["step-01-precheck"]; !ok {
+	if _, ok := skipKeys["step-01-verify"]; !ok {
 		t.Fatalf("expected completed no-file step in skipKeys, got %+v", skipKeys)
 	}
 	if _, ok := skipKeys["step-02-extract"]; !ok {

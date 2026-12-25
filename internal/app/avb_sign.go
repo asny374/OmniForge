@@ -29,7 +29,6 @@ type avbSignExport struct {
 	ReportDir   string `json:"reportDir"`
 	ReportPath  string `json:"reportPath"`
 	PreviewID   string `json:"previewId,omitempty"`
-	PrecheckID  string `json:"precheckId,omitempty"`
 	VBMeta      string `json:"vbmeta,omitempty"`
 }
 

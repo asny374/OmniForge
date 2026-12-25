@@ -43,7 +43,6 @@ export interface PathsConfig {
 export interface GlobalSettings {
   schemaVersion: number;
   appearance: AppearanceConfig;
-  precheckRules: Record<string, boolean>;
   repackDefaults: RepackDefaults;
   logging: LoggingConfig;
   paths: PathsConfig;
@@ -59,7 +58,6 @@ export interface EffectiveConfig {
   compressionLevel: SourcedValue<number>;
   outputFormat: SourcedValue<string>;
   verifyAfterRepack: SourcedValue<boolean>;
-  precheckRules: Record<string, SourcedValue<boolean>>;
 }
 
 export interface LayerOverrides {
@@ -67,7 +65,6 @@ export interface LayerOverrides {
   compressionLevel?: number;
   outputFormat?: string;
   verifyAfterRepack?: boolean;
-  precheckRules?: Record<string, boolean>;
 }
 
 export interface SystemThemeInfo {
@@ -272,7 +269,6 @@ export interface Ext4RepackOptions {
   autoMarginMiB: number;
   customSizeMiB: number;
   outputFileName: string;
-  forceExport: boolean;
 }
 
 export interface ErofsRepackOptions {
@@ -348,59 +344,6 @@ export interface FsConfigEntry {
   capabilities: number;
 }
 
-export interface PartitionPrecheckFinding {
-  ruleId: 'P2' | 'P3';
-  relPath: string;
-  displayPath: string;
-  nodeType: 'dir' | 'file' | 'symlink' | 'other';
-  category: 'new_issue' | 'baseline_existing' | 'uncomparable';
-  severity: 'blocking' | 'warning';
-  code: string;
-  message: string;
-  fixable: boolean;
-  inferredLabel?: string;
-  inferredLabelReason?: string;
-  inferredFsConfig?: FsConfigEntry;
-  inferredFsConfigReason?: string;
-}
-
-export interface PartitionPrecheckRule {
-  ruleId: string;
-  name: string;
-  enabled: boolean;
-  status: 'passed' | 'warning' | 'blocked' | 'disabled';
-  blockingCount: number;
-  warningCount: number;
-  uncomparableCount: number;
-  fixableCount: number;
-  findings: PartitionPrecheckFinding[];
-}
-
-export interface PartitionPrecheckReport {
-  workTreeDir: string;
-  partition: string;
-  filesystem: string;
-  checkedAt: string;
-  nodesScanned: number;
-  hasFsBaseline: boolean;
-  hasLabelBaseline: boolean;
-  blockingCount: number;
-  warningCount: number;
-  uncomparableCount: number;
-  fixableBlocking: number;
-  fixableWarnings: number;
-  passed: boolean;
-  forcedExport?: boolean;
-  skippedBlocking?: PartitionPrecheckFinding[];
-  rules: PartitionPrecheckRule[];
-}
-
-export interface PartitionPrecheckApplyResult {
-  appliedP2: number;
-  appliedP3: number;
-  report: PartitionPrecheckReport;
-}
-
 export interface Ext4RepackResult {
   imagePath: string;
   outputDir: string;
@@ -415,7 +358,6 @@ export interface Ext4RepackResult {
   labelledNodes: number;
   unlabelledNodes: number;
   capabilityNodes: number;
-  precheck?: PartitionPrecheckReport;
 }
 
 export interface ErofsRepackResult {
@@ -690,7 +632,6 @@ export interface FastbootPartitionBaseline {
   partition?: string;
   filesystem?: 'ext4' | 'erofs';
   issue?: string;
-  checks?: PartitionPrecheckReport;
 }
 
 export interface FastbootSuperBaseline {
@@ -703,87 +644,11 @@ export interface FastbootSuperBaseline {
     status: FastbootSuperBaseline['status'];
     issue?: string;
     layout?: SuperLayout;
-    p4?: SuperPrecheckReport;
   }[];
-}
-
-export interface FastbootFlagsRepair {
-  vbmeta: string;
-  keySha256: string;
-  currentFlags: number;
-  recommendedFlags: number;
-  affectedMembers: string[];
-  template?: string;
-  templateSha256?: string;
-}
-
-export interface FastbootPrecheckResult {
-  previewId: string;
-  anchorSha256: string;
-  replacements: FastbootReplacement[];
-  blocked: boolean;
-  checks: NonNullable<FastbootRepackResult['avb']['baseline']>;
-  hashRepairs: {
-    kind: 'hash' | 'hashtree' | 'chain';
-    childSha256?: string;
-    oldChildSha256?: string;
-    member: string;
-    vbmeta: string;
-    partition: string;
-    keySha256: string;
-  }[];
-  flagsRepairs?: FastbootFlagsRepair[];
-  unchainedMembers?: string[];
-  reportDir: string;
-}
-
-export interface FastbootFilesystemPrecheck {
-  sourceSha256: string;
-  rules: { p2: boolean; p3: boolean; p4?: boolean };
-  blocked: boolean;
-  superChecks?: FastbootSuperReplacementCheck[];
-  checks: {
-    member: string;
-    slot?: number;
-    partition?: string;
-    newPartition?: boolean;
-    replacementSha256?: string;
-    filesystem?: string;
-    status: 'passed' | 'warning' | 'blocked' | 'unchecked' | 'disabled';
-    issue?: string;
-    originalNodes: number;
-    replacementNodes: number;
-    findings: PartitionPrecheckFinding[];
-  }[];
-}
-
-export interface FastbootSuperReplacementCheck {
-  member: string;
-  replacementSha256?: string;
-  shards?: string[];
-  replacedShards?: { member: string; sha256: string }[];
-  status: 'passed' | 'warning' | 'blocked' | 'unchecked' | 'disabled';
-  issue?: string;
-  findings: SuperPrecheckReport['findings'];
-  slots: {
-    slot: number;
-    status: 'passed' | 'warning' | 'blocked' | 'unchecked';
-    issue?: string;
-    original?: SuperPrecheckReport;
-    replacement?: SuperPrecheckReport;
-    findings: SuperPrecheckReport['findings'];
-  }[];
-}
-
-export interface FastbootFilesystemPrecheckResult extends FastbootFilesystemPrecheck {
-  previewId: string;
-  replacements: FastbootReplacement[];
-  reportDir: string;
 }
 
 export interface FastbootHashRepairResult extends AVBSignResult {
   previewId: string;
-  precheckId: string;
   vbmeta: string;
 }
 
@@ -819,7 +684,6 @@ export interface FastbootRepackResult {
     expected?: string;
     actual?: string;
   }[];
-  filesystemChecks?: FastbootFilesystemPrecheck;
   unchecked: string[];
   avb: {
     after: AVBOverview;
@@ -843,8 +707,6 @@ export interface FastbootRepackResult {
       location?: number;
       result: 'no_baseline' | 'location_unknown' | 'location_changed' | 'not_decreased';
     }[];
-    forcedP1Export?: boolean;
-    skippedP1Checks?: NonNullable<FastbootRepackResult['avb']['baseline']>;
   };
 }
 
@@ -857,44 +719,6 @@ export interface SuperRepackResult {
   sparse: boolean;
   sizeBytes: number;
   partitionHashes: Record<string, string>;
-  precheck: SuperPrecheckReport;
-}
-
-export interface SuperPrecheckReport {
-  status: 'passed' | 'warning' | 'blocked' | 'disabled';
-  slot: number;
-  slotCount: number;
-  deviceCount: number;
-  deviceSizeBytes: number;
-  alignmentBytes: number;
-  alignmentOffset: number;
-  totalLogicalBytes: number;
-  projectedLogicalBytes: number;
-  abHalfLimitBytes: number;
-  replacementPartition?: string;
-  replacementPath?: string;
-  replacementBytes?: number;
-  replacementCapacity?: number;
-  replacementSparse?: boolean;
-  warningCount: number;
-  groups: {
-    name: string;
-    usedBytes: number;
-    projectedUsedBytes: number;
-    maximumBytes: number;
-    overLimit: boolean;
-  }[];
-  findings: {
-    target: string;
-    category: 'baseline_existing' | 'new_issue' | 'uncomparable';
-    severity: 'blocking' | 'warning';
-    message: string;
-  }[];
-  passed: boolean;
-}
-
-export interface SuperPrecheckResult extends SuperPrecheckReport {
-  previewId: string;
 }
 
 export interface PropRow {
@@ -1282,70 +1106,6 @@ export interface RecipeReplayExport {
   };
   replayedAt: string;
   moduleOutputDir?: string;
-  reportDir: string;
-  reportPath: string;
-}
-
-export interface ExtendedPrecheckRequest {
-  workTree?: string;
-  bootImagePath?: string;
-  targetKernelVersion?: string;
-  baselineAvbImagePath?: string;
-  candidateAvbImagePath?: string;
-  deviceRollbackText?: string;
-  samsungActive?: boolean;
-  samsungBaselineVersion?: string;
-  samsungCandidateVersion?: string;
-  samsungKnoxConfirmation?: string;
-  otaZipPath?: string;
-}
-
-export interface ExtendedPrecheckExport {
-  checkedAt: string;
-  passed: boolean;
-  blockingCount: number;
-  warningCount: number;
-  uncomparableCount: number;
-  rules: PartitionPrecheckRule[];
-  p5?: {
-    partition?: string;
-    filesystem?: string;
-    compressor?: string;
-    pclusterBytes?: number;
-    kernel: {
-      found: boolean;
-      versionString: string;
-      rawBanner?: string;
-      source?: string;
-    };
-  };
-  p6?: {
-    baselineRollback: string;
-    candidateRollback: string;
-    deviceRollback: string;
-    deviceStatus: 'unchecked' | 'passed' | 'blocked';
-    baselineLocation?: string;
-    candidateLocation?: string;
-  };
-  p7?: {
-    baseline: { found: boolean; versionCode?: string; binaryChar?: string; binaryLevel?: number };
-    candidate: { found: boolean; versionCode?: string; binaryChar?: string; binaryLevel?: number };
-    knoxConfirmed: boolean;
-    requiredText: string;
-  };
-  p8?: {
-    zipPath?: string;
-    isOtaZip: boolean;
-    otaMarkers?: string[];
-    testKeyDetected: boolean;
-    certificates?: {
-      source: string;
-      subject: string;
-      issuer: string;
-      sha256: string;
-      isTestKey: boolean;
-    }[];
-  };
   reportDir: string;
   reportPath: string;
 }

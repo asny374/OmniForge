@@ -156,7 +156,7 @@ func TestScanBootAnimFontGAppsAndSafeOdexStrip(t *testing.T) {
 	// 5. Safe Odex strip: unsafe odex MUST be blocked with OF-4001; safe odex MUST succeed.
 	if _, err := StripRedundantOdex(workTree, []string{"priv-app/UnsafeApp/oat/arm64/UnsafeApp.odex"}); err == nil {
 		t.Fatalf("expected unsafe dex-less odex removal to be blocked")
-	} else if pub := apperr.ToPublic(err); pub.Code != apperr.CodePrecheckBlocked {
+	} else if pub := apperr.ToPublic(err); pub.Code != apperr.CodeBlocked {
 		t.Fatalf("expected OF-4001 for unsafe odex, got %+v", pub)
 	}
 	stripRes, err := StripRedundantOdex(workTree, []string{"priv-app/SafeApp/oat/arm64/SafeApp.odex"})

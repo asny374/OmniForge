@@ -17,12 +17,11 @@ import type {
   SuperBatchExport,
   SuperExport,
   SuperLayout,
-  SuperPrecheckResult,
   SuperRepackResult,
   TaskSnapshot,
   VendorBootRepackResult,
 } from '../types/models';
-import { renderAVBOverview, renderSuperPrecheck } from '../ui/avbRenderers';
+import { renderAVBOverview } from '../ui/avbRenderers';
 import { esc, formatBytes } from '../ui/format';
 
 const STUDIO_TASK_KINDS = new Set([
@@ -36,7 +35,6 @@ const STUDIO_TASK_KINDS = new Set([
   'super_preview',
   'super_extract',
   'super_extract_batch',
-  'super_precheck',
   'super_repack',
   'boot_unpack',
   'boot_repack',
@@ -185,26 +183,13 @@ export function renderPartitionStudioCard(
   const selected = resolveSelectedWorkTree(app);
   const activeWorkTree = app.studioWorkTree || selected?.workTree || lastUnpack?.workTreeDir || '';
   const matchingUnpack = lastUnpack?.workTreeDir === activeWorkTree ? lastUnpack : undefined;
-  const matchingPrecheck = app.partitionPrecheck?.workTreeDir === activeWorkTree ? app.partitionPrecheck : undefined;
   const activeFs =
-    selected?.filesystem ||
-    (app.studioWorkTree ? app.studioManualFilesystem : '') ||
-    matchingPrecheck?.filesystem ||
-    matchingUnpack?.filesystem ||
-    '';
+    selected?.filesystem || (app.studioWorkTree ? app.studioManualFilesystem : '') || matchingUnpack?.filesystem || '';
   const activePart =
-    selected?.partition ||
-    (app.studioWorkTree ? app.studioManualPartition : '') ||
-    matchingPrecheck?.partition ||
-    matchingUnpack?.partitionName ||
-    '';
+    selected?.partition || (app.studioWorkTree ? app.studioManualPartition : '') || matchingUnpack?.partitionName || '';
   const targetFSChoice = app.repackTargetFS || 'keep';
   const effectiveTargetFs = targetFSChoice === 'keep' ? activeFs : targetFSChoice;
   const isCrossFS = Boolean(activeFs && effectiveTargetFs && effectiveTargetFs !== activeFs);
-  const pcMatches = Boolean(
-    app.partitionPrecheck && activeWorkTree && app.partitionPrecheck.workTreeDir === activeWorkTree,
-  );
-  const pcPassed = pcMatches && app.partitionPrecheck!.blockingCount === 0;
   const hasRepacked = Boolean(
     (lastExt4 && activePart && lastExt4.partition === activePart) ||
     (lastErofs && activePart && lastErofs.partition === activePart),
@@ -504,7 +489,7 @@ export function renderPartitionStudioCard(
     <div class="md3-card" id="mod-repack">
       <div class="md3-card-header">
         <div>
-          <h2 class="md3-card-title">自定义回打包与 P2/P3 预检</h2>
+          <h2 class="md3-card-title">自定义回打包</h2>
           <p class="md3-card-desc">锁定上下文 · 支持 EROFS ↔ ext4 互转</p>
         </div>
         ${
@@ -518,7 +503,7 @@ export function renderPartitionStudioCard(
         }
       </div>
 
-      <div class="of-stepper" aria-label="解打包四步流水线">
+      <div class="of-stepper" aria-label="解打包三步流水线">
         <div class="of-step-node ${activeWorkTree ? 'done' : 'active'}">
           <span class="of-step-num">1</span>
           <div>
@@ -533,24 +518,16 @@ export function renderPartitionStudioCard(
             <div class="of-setting-sub">文件增删 / Prop / 精简 / 动画</div>
           </div>
         </div>
-        <div class="of-step-node ${pcPassed ? 'done' : activeWorkTree ? 'active' : ''}">
+        <div class="of-step-node ${hasRepacked ? 'done' : activeWorkTree ? 'active' : ''}">
           <span class="of-step-num">3</span>
           <div>
-            <div style="font-weight:600; font-size:13px;">P2/P3 权限与标签预检</div>
-            <div class="of-setting-sub">${pcMatches ? (pcPassed ? '预检通过，无拦截' : `待处理 ${app.partitionPrecheck!.blockingCount} 项拦截`) : '点击右侧预检核对新增文件'}</div>
-          </div>
-        </div>
-        <div class="of-step-node ${hasRepacked ? 'done' : pcPassed ? 'active' : ''}">
-          <span class="of-step-num">4</span>
-          <div>
             <div style="font-weight:600; font-size:13px;">自定义回打包与回读验证</div>
-            <div class="of-setting-sub">${hasRepacked ? '已生成并回读校验通过' : '配置格式/容量/压缩后打包'}</div>
+            <div class="of-setting-sub">${hasRepacked ? '已生成并回读校验通过' : '缺失权限与标签将自动补齐默认值'}</div>
           </div>
         </div>
       </div>
 
-      <div class="of-bento-split of-bento-split-60" style="margin-top:12px;">
-        <div>
+      <div style="margin-top:12px;">
           ${
             activeWorkTree
               ? `
@@ -560,7 +537,6 @@ export function renderPartitionStudioCard(
                 <div class="of-super-controls">
                   <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(activeWorkTree)}">打开文件目录</button>
                   ${selected?.contextDir ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(selected.contextDir)}">查看锁定上下文</button>` : ''}
-                  <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-precheck-partition="${esc(activeWorkTree)}">运行 P2/P3 预检</button>
                 </div>
               </div>
 
@@ -662,9 +638,9 @@ export function renderPartitionStudioCard(
                   : ''
               }
 
-              ${pclusterBig ? `<p class="of-setting-sub" style="color:var(--md-sys-color-error); margin:4px 0 8px;">注意：已设置 big pcluster（${app.erofsPCluster} B），旧版 5.10/5.4 内核可能无法挂载，打包前建议在「预检与签名」中运行 P5 核对目标内核版本。</p>` : ''}
+              ${pclusterBig ? `<p class="of-setting-sub" style="color:var(--md-sys-color-error); margin:4px 0 8px;">注意：已设置 big pcluster（${app.erofsPCluster} B），旧版 5.10/5.4 内核可能无法挂载，请自行确认目标设备内核支持。</p>` : ''}
 
-              ${!effectiveTargetFs ? `<p class="of-setting-sub" style="color:var(--md-sys-color-error); margin:4px 0 8px;">未能识别当前手动目录的文件系统类型（ext4 / EROFS），请先运行 P2/P3 预检或确认所选目录为有效的已解包分区工作树。</p>` : ''}
+              ${!effectiveTargetFs ? `<p class="of-setting-sub" style="color:var(--md-sys-color-error); margin:4px 0 8px;">未能识别当前手动目录的文件系统类型，请在上方「目标文件系统」下拉框中选择 ext4 或 EROFS，或确认所选目录为有效的已解包分区工作树。</p>` : ''}
 
               <div class="of-super-controls" style="margin-top:8px;">
                 <button type="button" class="md3-btn md3-btn-filled" data-action="studio-repack-run" ${isBusy ? 'disabled' : ''}>
@@ -674,7 +650,6 @@ export function renderPartitionStudioCard(
                       : `按以上参数回打包 ${effectiveTargetFs === 'erofs' ? 'EROFS' : effectiveTargetFs === 'ext4' ? 'ext4' : '（待识别文件系统）'}`
                   }
                 </button>
-                <button type="button" class="md3-btn md3-btn-outlined" data-precheck-partition="">选择其他目录预检 P2/P3</button>
               </div>
             </div>
           `
@@ -682,7 +657,6 @@ export function renderPartitionStudioCard(
             <div class="md3-card-filled" style="padding:16px;">
               <p class="of-setting-sub" style="margin:0 0 10px;">请先选中已解包工程，或手动选择目录。</p>
               <div class="of-super-controls">
-                <button type="button" class="md3-btn md3-btn-outlined" data-precheck-partition="">选择目录预检 P2/P3</button>
                 <button type="button" class="md3-btn md3-btn-outlined" data-repack-partition="" data-filesystem="ext4">选择 ext4 目录直接打包</button>
                 <button type="button" class="md3-btn md3-btn-outlined" data-repack-partition="" data-filesystem="erofs">选择 EROFS 目录直接打包</button>
               </div>
@@ -715,7 +689,6 @@ export function renderPartitionStudioCard(
                 <div>
                   <span class="of-badge of-badge-scheme">${lastExt4.sparse ? 'Android Sparse' : 'Raw'}</span>
                   <span class="of-badge of-badge-global">${formatBytes(lastExt4.imageBytes)}</span>
-                  ${lastExt4.precheck?.forcedExport ? `<span class="of-badge of-badge-project">强制导出</span>` : ''}
                 </div>
               </div>
               <p class="of-setting-sub of-prop-path" style="margin:4px 0;">成品：${esc(lastExt4.imagePath)}</p>
@@ -759,25 +732,6 @@ export function renderPartitionStudioCard(
           `
               : ''
           }
-        </div>
-
-        <div class="of-bento-sticky">
-          ${
-            app.partitionPrecheck
-              ? app.renderPartitionPrecheckHtml()
-              : `
-            <div class="md3-card-filled">
-              <div style="font-weight:700; font-size:14px; margin-bottom:6px;">P2 / P3 预检与上下文推断</div>
-              <p class="of-setting-sub" style="margin:0 0 10px;">核查 SELinux 标签 (P2) 与权限 (P3)，自动推断新增项。</p>
-              ${
-                activeWorkTree
-                  ? `<button type="button" class="md3-btn md3-btn-tonal" style="width:100%;" data-precheck-partition="${esc(activeWorkTree)}">立即运行 P2/P3 预检</button>`
-                  : `<button type="button" class="md3-btn md3-btn-outlined" style="width:100%;" data-precheck-partition="">选择目录运行 P2/P3 预检</button>`
-              }
-            </div>
-          `
-          }
-        </div>
       </div>
     </div>`;
 
@@ -795,10 +749,6 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
   )?.resultData as SuperBatchExport | undefined;
   const repacked = tasks.find((task) => task.kind === 'super_repack' && task.status === 'succeeded' && task.resultData)
     ?.resultData as SuperRepackResult | undefined;
-  const request = app.superCheckRequest?.previewId === app.superPreviewId ? app.superCheckRequest : undefined;
-  const task = request && tasks.find((task) => task.id === request.taskId && task.kind === 'super_precheck');
-  const checked = task?.status === 'succeeded' ? (task.resultData as SuperPrecheckResult) : undefined;
-  const report = request ? checked : repacked?.previewId === app.superPreviewId ? repacked.precheck : undefined;
   const superBusy = tasks.some(
     (t) =>
       (t.kind === 'super_extract' || t.kind === 'super_extract_batch' || t.kind === 'super_repack') &&
@@ -884,7 +834,7 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
       <div class="md3-card-header">
         <div>
           <h2 class="md3-card-title">Super 动态分区</h2>
-          <p class="md3-card-desc">批量提取 · 多分区替换 · P4 预检</p>
+          <p class="md3-card-desc">批量提取 · 多分区替换 · 重新封装</p>
         </div>
         <form data-action="preview-super" class="of-super-controls">
           <label style="font-size:12.5px;">槽位 <input class="md3-input" style="width:68px; height:34px;" data-super-slot type="number" min="0"
@@ -957,7 +907,7 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
           <div class="of-bento-sticky">
             <div class="md3-card-filled">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-                <strong style="font-size:14px;">重组队列与 P4 实时预检</strong>
+                <strong style="font-size:14px;">重组队列与导出配置</strong>
                 ${app.superMultiReplacements.size > 0 ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="super-clear-replacements">清空 (${app.superMultiReplacements.size})</button>` : ''}
               </div>
               ${
@@ -992,18 +942,16 @@ export function renderSuperStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], 
 
               <label style="display:flex; align-items:flex-start; gap:7px; cursor:pointer; font-size:12.5px; margin-bottom:12px;">
                 <input type="checkbox" style="margin-top:3px;" data-super-opt="allowResize" ${app.superAllowResize ? 'checked' : ''} />
-                <span>允许动态调整分区大小（遵守 P4 限额）</span>
+                <span>允许动态调整分区大小</span>
               </label>
 
               <div style="display:flex; flex-direction:column; gap:8px;">
-                <button type="button" class="md3-btn md3-btn-outlined" style="width:100%;" data-action="precheck-super">检查容量与对齐 (P4)</button>
                 <button type="button" class="md3-btn md3-btn-filled" style="width:100%;" data-action="super-repack-studio" ${superBusy ? 'disabled' : ''}>
                   ${app.superMultiReplacements.size ? `开始重组 super（替换 ${app.superMultiReplacements.size} 个分区）` : '按原分区重组 super.img'}
                 </button>
               </div>
               <div class="of-setting-sub of-prop-path" style="margin-top:8px; font-size:11.5px;">输出目录：${esc(outRoot)}</div>
             </div>
-            ${report ? renderSuperPrecheck(report) : ''}
           </div>
         </div>
       `
@@ -1610,22 +1558,10 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     const dir = picked.data;
     app.studioWorkTree = dir;
     app.repackOutName = '';
-    app.ext4ForceExport = false;
     app.studioManualFilesystem = '';
     app.studioManualPartition = '';
     const sel = resolveSelectedWorkTree(app);
     app.studioWorkTreeManual = !sel;
-    if (!sel) {
-      const probe = await Backend.precheckPartition(dir);
-      if (app.studioWorkTree !== dir) return;
-      if (probe.ok && probe.data) {
-        app.studioManualFilesystem = probe.data.filesystem || '';
-        app.studioManualPartition = probe.data.partition || '';
-        app.partitionPrecheck = probe.data;
-      } else if (probe.error) {
-        app.showError(probe.error);
-      }
-    }
     app.render();
   });
 
@@ -1637,7 +1573,6 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       app.studioManualFilesystem = '';
       app.studioManualPartition = '';
       app.repackOutName = '';
-      app.ext4ForceExport = false;
       app.render();
     });
   });
@@ -1650,7 +1585,6 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       app.studioManualFilesystem = '';
       app.studioManualPartition = '';
       app.repackOutName = '';
-      app.ext4ForceExport = false;
       app.projectTab = 'partitions';
       app.highlightedAnchor = 'mod-repack';
       app.render();
@@ -1666,7 +1600,6 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
         app.studioWorkTreeManual = false;
         app.studioManualFilesystem = '';
         app.studioManualPartition = '';
-        app.ext4ForceExport = false;
       }
       if (target === 'prop') app.propForceSwitch = true;
       if (target === 'debloat' && app.debloatWorkTree !== wt) {
@@ -1731,11 +1664,8 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     const sel = resolveSelectedWorkTree(app);
     const workTree = app.studioWorkTree || sel?.workTree || '';
     if (!workTree) return;
-    const matchingPrecheck = app.partitionPrecheck?.workTreeDir === workTree ? app.partitionPrecheck : undefined;
-    const fs =
-      sel?.filesystem || (app.studioWorkTree ? app.studioManualFilesystem : '') || matchingPrecheck?.filesystem || '';
-    const part =
-      sel?.partition || (app.studioWorkTree ? app.studioManualPartition : '') || matchingPrecheck?.partition || '';
+    const fs = sel?.filesystem || (app.studioWorkTree ? app.studioManualFilesystem : '') || '';
+    const part = sel?.partition || (app.studioWorkTree ? app.studioManualPartition : '') || '';
     const outName = app.repackOutName.trim() || (part ? `${part}.img` : 'partition.img');
     const targetFSChoice = app.repackTargetFS || 'keep';
     const ext4Req = {
@@ -1745,7 +1675,6 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       autoMarginMiB: app.ext4AutoMarginMiB,
       customSizeMiB: app.ext4CustomSizeMiB,
       outputFileName: outName,
-      forceExport: Boolean(app.ext4ForceExport && app.partitionPrecheck?.workTreeDir === workTree),
     };
     const erofsReq = {
       workTree,
@@ -1774,7 +1703,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       app.showError({
         code: 'OF-1005',
         userMessage:
-          '未能识别当前目录的文件系统类型（ext4 / EROFS），请先点击「运行 P2/P3 预检」或确认所选目录包含有效的解包上下文。',
+          '未能识别当前目录的文件系统类型，请在上方「目标文件系统」中选择 ext4 或 EROFS，或确认所选目录包含有效的解包上下文。',
       });
     }
   });
@@ -1820,7 +1749,6 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       if (picked.error) return app.showError(picked.error);
       if (!picked.data) return;
       app.superMultiReplacements.set(part, picked.data);
-      app.superCheckRequest = undefined;
       app.render();
     });
   });
@@ -1830,7 +1758,6 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       const part = btn.dataset.superQueueBuilt!;
       const path = btn.dataset.builtPath!;
       app.superMultiReplacements.set(part, path);
-      app.superCheckRequest = undefined;
       app.render();
     });
   });
@@ -1838,14 +1765,12 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
   root.querySelectorAll<HTMLButtonElement>('[data-super-queue-remove]').forEach((btn) => {
     btn.addEventListener('click', () => {
       app.superMultiReplacements.delete(btn.dataset.superQueueRemove!);
-      app.superCheckRequest = undefined;
       app.render();
     });
   });
 
   root.querySelector('[data-action="super-clear-replacements"]')?.addEventListener('click', () => {
     app.superMultiReplacements.clear();
-    app.superCheckRequest = undefined;
     app.render();
   });
 
@@ -1855,7 +1780,6 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       if (k === 'sparseMode') app.superSparseMode = el.value as 'keep' | 'raw' | 'sparse';
       else if (k === 'allowResize') {
         app.superAllowResize = (el as HTMLInputElement).checked;
-        app.superCheckRequest = undefined;
       }
     });
   });

@@ -15,16 +15,14 @@ import (
 	"omniforge/internal/core/erofslab"
 	"omniforge/internal/core/fsctx"
 	"omniforge/internal/core/imgengine"
-	"omniforge/internal/core/precheck"
 	"omniforge/internal/core/taskqueue"
 )
 
 type erofsExport struct {
 	erofslab.ProjectRepackResult
-	OutputDir  string                           `json:"outputDir"`
-	ReportDir  string                           `json:"reportDir"`
-	ReportPath string                           `json:"reportPath"`
-	Precheck   precheck.PartitionPrecheckReport `json:"precheck"`
+	OutputDir  string `json:"outputDir"`
+	ReportDir  string `json:"reportDir"`
+	ReportPath string `json:"reportPath"`
 }
 
 type ErofsRepackOptions struct {
@@ -91,32 +89,19 @@ func (s *Service) repackErofsInternal(req ErofsRepackOptions) Response[string] {
 		return errResp[string](s.logger, "erofs", err)
 	}
 	cfg := s.settingsMgr.Get()
-	enableP2 := s.effectivePrecheckRule(precheck.RuleP2)
-	enableP3 := s.effectivePrecheckRule(precheck.RuleP3)
 	id, err := s.queue.Submit("erofs_repack", "回打包 EROFS · "+filepath.Base(project.Dir), func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
 		unlock := s.lockProject(project.WorkTree)
 		defer unlock()
-		rep.Report(2, "正在执行 P2/P3 上下文基线预检")
-		pc, err := precheck.InspectPartition(ctx, precheck.PartitionRequest{
-			WorkTreeDir: project.WorkTree, ContextDir: project.ContextDir,
-			EnableP2: enableP2,
-			EnableP3: enableP3,
-		})
+		rep.Report(2, "正在加载分区上下文")
+		bundle, err := fsctx.Load(project.ContextDir)
 		if err != nil {
 			return nil, err
 		}
-		if pc.Filesystem != "erofs" && !req.AllowCrossFS {
+		if bundle.Meta.FilesystemType != "erofs" && !req.AllowCrossFS {
 			return nil, apperr.New(apperr.CodeUnsupportedFormat, "请选择 EROFS 解包工程。", project.WorkTree)
 		}
-		if err := pc.BlockingError(); err != nil {
-			return nil, err
-		}
 		effectiveCtxDir := project.ContextDir
-		if pc.Filesystem != "erofs" && req.AllowCrossFS {
-			bundle, bErr := fsctx.Load(project.ContextDir)
-			if bErr != nil {
-				return nil, bErr
-			}
+		if bundle.Meta.FilesystemType != "erofs" && req.AllowCrossFS {
 			origFS := bundle.Meta.FilesystemType
 			tmpCtxDir, tErr := os.MkdirTemp("", "omniforge-crossfs-erofs-*")
 			if tErr != nil {
@@ -140,7 +125,7 @@ func (s *Service) repackErofsInternal(req ErofsRepackOptions) Response[string] {
 		if err != nil {
 			return nil, err
 		}
-		fileName := sanitizeOutputImgName(req.OutputFileName, pc.Partition)
+		fileName := sanitizeOutputImgName(req.OutputFileName, bundle.Meta.PartitionName)
 		output := filepath.Join(dir, fileName)
 		reportPath := filepath.Join(reportDir, "erofs-repack-report.json")
 		complete := false
@@ -168,7 +153,7 @@ func (s *Service) repackErofsInternal(req ErofsRepackOptions) Response[string] {
 			return nil, err
 		}
 		export := erofsExport{
-			ProjectRepackResult: result, OutputDir: dir, ReportDir: reportDir, ReportPath: reportPath, Precheck: pc,
+			ProjectRepackResult: result, OutputDir: dir, ReportDir: reportDir, ReportPath: reportPath,
 		}
 		data, err := json.MarshalIndent(export, "", "  ")
 		if err != nil {

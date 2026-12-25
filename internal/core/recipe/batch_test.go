@@ -63,7 +63,7 @@ func TestReplayBatchMixedCompatibility(t *testing.T) {
 	if rep.Items[0].Status != BatchStatusSucceeded || rep.Items[1].Status != BatchStatusBlocked || rep.Items[2].Status != BatchStatusSucceeded {
 		t.Fatalf("unexpected item statuses: %+v", rep.Items)
 	}
-	if rep.Items[1].ErrorCode != apperr.CodePrecheckBlocked {
+	if rep.Items[1].ErrorCode != apperr.CodeBlocked {
 		t.Fatalf("expected OF-4001 on blocked item, got %+v", rep.Items[1])
 	}
 

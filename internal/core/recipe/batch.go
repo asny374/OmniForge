@@ -112,7 +112,7 @@ func ReplayBatch(
 				reasons = append(reasons, issue.Message)
 			}
 			item.Status = BatchStatusBlocked
-			item.ErrorCode = apperr.CodePrecheckBlocked
+			item.ErrorCode = apperr.CodeBlocked
 			item.ErrorMessage = fmt.Sprintf("布局不兼容（%d 项）：%s", len(compat.Issues), strings.Join(reasons, "；"))
 			report.BlockedCount++
 			report.Items = append(report.Items, item)

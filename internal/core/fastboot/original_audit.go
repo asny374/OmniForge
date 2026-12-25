@@ -11,7 +11,6 @@ import (
 
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/imgengine"
-	"omniforge/internal/core/precheck"
 	"omniforge/internal/core/sparse"
 	"omniforge/internal/core/superimage"
 	"omniforge/internal/core/sysinfo"
@@ -31,12 +30,12 @@ type SuperInspection struct {
 }
 
 type PartitionInspection struct {
-	Member     string                            `json:"member"`
-	Slot       *uint32                           `json:"slot,omitempty"`
-	Partition  string                            `json:"partition,omitempty"`
-	Filesystem string                            `json:"filesystem,omitempty"`
-	Issue      string                            `json:"issue,omitempty"`
-	Checks     *precheck.PartitionPrecheckReport `json:"checks,omitempty"`
+	Member     string  `json:"member"`
+	Slot       *uint32 `json:"slot,omitempty"`
+	Partition  string  `json:"partition,omitempty"`
+	Filesystem string  `json:"filesystem,omitempty"`
+	NodesCount int     `json:"nodesCount,omitempty"`
+	Issue      string  `json:"issue,omitempty"`
 }
 
 // AuditOriginal collects AVB, super and filesystem metadata in the same
@@ -245,8 +244,7 @@ func inspectOriginalPartition(ctx context.Context, entry PartitionInspection, da
 	case entry.Filesystem == "":
 		entry.Issue = "未识别到 ext4 或 EROFS 文件系统。"
 	default:
-		checks := precheck.InspectOriginalPartition(&metadata.Context, metadata.Inventory)
-		entry.Checks = &checks
+		entry.NodesCount = len(metadata.Inventory)
 	}
 	return entry
 }

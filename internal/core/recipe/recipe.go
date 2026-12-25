@@ -1,5 +1,5 @@
 // Package recipe implements Spec Section 3 & Section 5 Modification Recipe
-// save, validation, target-layout compatibility precheck, and replay.
+// save, validation, target-layout check, and replay.
 //
 // This package is pure Go with zero GUI/Wails imports.
 package recipe

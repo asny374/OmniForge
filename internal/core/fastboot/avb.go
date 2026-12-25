@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/avb"
 )
 
@@ -46,17 +45,15 @@ type RollbackCheck struct {
 }
 
 type AVBReport struct {
-	Before          AVBOverview      `json:"before"`
-	After           AVBOverview      `json:"after"`
-	Affected        []AVBReference   `json:"affected"`
-	Rollback        []RollbackCheck  `json:"rollback"`
-	Hashes          HashAuditReport  `json:"hashes"`
-	BeforeTrust     *TrustAudit      `json:"beforeTrust,omitempty"`
-	AfterTrust      *TrustAudit      `json:"afterTrust,omitempty"`
-	Baseline        []BaselineCheck  `json:"baseline,omitempty"`
-	SourceHashes    *HashAuditReport `json:"sourceHashes,omitempty"`
-	ForcedP1Export  bool             `json:"forcedP1Export,omitempty"`
-	SkippedP1Checks []BaselineCheck  `json:"skippedP1Checks,omitempty"`
+	Before       AVBOverview      `json:"before"`
+	After        AVBOverview      `json:"after"`
+	Affected     []AVBReference   `json:"affected"`
+	Rollback     []RollbackCheck  `json:"rollback"`
+	Hashes       HashAuditReport  `json:"hashes"`
+	BeforeTrust  *TrustAudit      `json:"beforeTrust,omitempty"`
+	AfterTrust   *TrustAudit      `json:"afterTrust,omitempty"`
+	Baseline     []BaselineCheck  `json:"baseline,omitempty"`
+	SourceHashes *HashAuditReport `json:"sourceHashes,omitempty"`
 }
 
 func isVBMetaName(name string) bool {
@@ -201,17 +198,11 @@ func auditReplacements(ctx context.Context, preview Preview, updates map[string]
 		}
 		target := updated.metadata
 		if target.Metadata == nil {
-			if entry.Metadata != nil && (entry.Metadata.SignatureStatus == "valid" || entry.Metadata.RollbackIndex > 0) {
-				return AVBReport{}, apperr.NewPrecheckError("P1", "原包镜像包含有效的 AVB 元数据，替换镜像缺少或损坏了 AVB 元数据，已拦截导出。", entry.Member)
-			}
 			continue
 		}
 		check := RollbackCheck{Member: entry.Member, After: target.Metadata.RollbackIndex, Result: "no_baseline"}
 		if entry.Metadata != nil {
 			check.Before = &entry.Metadata.RollbackIndex
-			if entry.Metadata.SignatureStatus == "valid" && target.Metadata.SignatureStatus != "valid" {
-				return AVBReport{}, apperr.NewPrecheckError("P1", "原包 AVB 元数据的内置公钥验签通过，替换镜像未达到同等验签状态。", entry.Member)
-			}
 			oldLocation, oldOK := effectiveLocation(report.Before, entry)
 			newLocation, newOK := effectiveLocation(report.After, target)
 			switch {
@@ -220,7 +211,8 @@ func auditReplacements(ctx context.Context, preview Preview, updates map[string]
 			case oldLocation != newLocation:
 				check.Result = "location_changed"
 			case *check.Before > check.After:
-				return AVBReport{}, apperr.NewPrecheckError("P1", "同一回滚位置的 vbmeta 索引低于原包，已拦截导出。", entry.Member)
+				check.Location = &newLocation
+				check.Result = "decreased"
 			default:
 				check.Location = &newLocation
 				check.Result = "not_decreased"

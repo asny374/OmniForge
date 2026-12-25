@@ -78,7 +78,6 @@ func (s *Service) GetProjectAuditEntries() Response[[]applog.Entry] {
 		{comparisonReports, "compare"},
 		{debloatReportsDir, "debloat"},
 		{recipeReportsDir, "recipe"},
-		{extendedPrecheckReportsDir, "precheck"},
 		{pluginReportsDir, "plugin"},
 		{schemeReportsDir, "scheme"},
 		{rootInjectReportsDir, "root"},

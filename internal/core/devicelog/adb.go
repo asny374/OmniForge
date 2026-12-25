@@ -690,7 +690,7 @@ func parseLogcatFilterArgs(s string) ([]string, error) {
 			}
 			args = append(args, "-e", expr)
 		case strings.HasPrefix(tok, "-"):
-			return nil, apperr.New(apperr.CodePrecheckBlocked, fmt.Sprintf("ADB 日志抓取严格遵循只读模式，已拦截禁止的 logcat 标志：%s", tok), tok)
+			return nil, apperr.New(apperr.CodeBlocked, fmt.Sprintf("ADB 日志抓取严格遵循只读模式，已拦截禁止的 logcat 标志：%s", tok), tok)
 		default:
 			if !isValidLogcatTagSpec(tok) {
 				return nil, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("无效的 logcat 过滤表达式：%s（应为 Tag:V|D|I|W|E|F|S 或 *:Level）。", tok), tok)

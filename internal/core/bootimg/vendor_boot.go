@@ -453,8 +453,8 @@ func (pv *ParsedVendorBoot) Build(padToSize int64) ([]byte, error) {
 	out := buf.Bytes()
 	if padToSize > 0 {
 		if int64(len(out)) > padToSize {
-			return nil, apperr.NewPrecheckError(
-				"P4",
+			return nil, apperr.New(
+				apperr.CodeBlocked,
 				fmt.Sprintf("重打包后的 vendor_boot 体积（%d 字节）超出原镜像容量（%d 字节），已拦截防止越界刷写。", len(out), padToSize),
 				fmt.Sprintf("built=%d max=%d", len(out), padToSize),
 			)

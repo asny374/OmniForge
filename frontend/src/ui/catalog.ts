@@ -18,7 +18,7 @@ export const PROJECT_SUBTABS: { id: ProjectSubTab; label: string; desc: string }
   { id: 'packages', label: '整包与 OTA', desc: '线刷包 · OTA · sdat · 对比' },
   { id: 'partitions', label: '分区与 Super', desc: '解包 · 回打包 · Super · Boot' },
   { id: 'edit', label: '改包与注入', desc: 'Prop · 精简 · 模块 · Root · 配方' },
-  { id: 'verify', label: '预检与 AVB', desc: 'AVB 重签 · P5–P8 预检' },
+  { id: 'verify', label: 'AVB 签名', desc: 'AVB 离线重签与信任锚' },
   { id: 'plugins', label: '厂商插件', desc: '三星 · 华为 · OPPO 插件' },
 ];
 
@@ -50,10 +50,7 @@ export const SECTION_TOOLS: Record<Exclude<ProjectSubTab, 'overview'>, SectionTo
     { id: 'mod-semantic', label: '开机动画 / 字体' },
     { id: 'mod-recipe', label: '修改配方' },
   ],
-  verify: [
-    { id: 'mod-avb', label: 'AVB 离线重签' },
-    { id: 'mod-precheck-ext', label: '扩展预检 P5–P8' },
-  ],
+  verify: [{ id: 'mod-avb', label: 'AVB 离线重签' }],
   plugins: [
     { id: 'mod-plugins', label: '三星 / 华为 / OPPO' },
     { id: 'mod-erofs-lab', label: 'EROFS 验证实验' },
@@ -126,12 +123,12 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
   },
   {
     id: 'repack',
-    title: '分区自定义回打包与 P2/P3 预检',
+    title: '分区自定义回打包',
     groupLabel: '分区与镜像',
     zone: 'projects',
     tab: 'partitions',
     anchor: 'mod-repack',
-    keywords: 'repack ext4 erofs p2 p3 selinux fs_config 回打包 预检 打包 压缩 扩容 sparse raw',
+    keywords: 'repack ext4 erofs selinux fs_config 回打包 打包 压缩 扩容 sparse raw',
   },
   {
     id: 'cross-fs',
@@ -149,7 +146,7 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     zone: 'projects',
     tab: 'partitions',
     anchor: 'mod-super',
-    keywords: 'super lpmake lpunpack p4 动态分区 拆合 重组 批量 多分区',
+    keywords: 'super lpmake lpunpack 动态分区 拆合 重组 批量 多分区',
   },
   {
     id: 'boot-studio',
@@ -253,20 +250,11 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
   {
     id: 'avb',
     title: 'AVB 离线重签与信任锚',
-    groupLabel: '预检与签名',
+    groupLabel: 'AVB 签名',
     zone: 'projects',
     tab: 'verify',
     anchor: 'mod-avb',
-    keywords: 'avb vbmeta sign rsa key 签名 重签 密钥 信任锚 p1',
-  },
-  {
-    id: 'precheck-ext',
-    title: '扩展预检套件 (P5–P8)',
-    groupLabel: '预检与签名',
-    zone: 'projects',
-    tab: 'verify',
-    anchor: 'mod-precheck-ext',
-    keywords: 'precheck p5 p6 p7 p8 arb rollback knox testkey 预检 三星 内核',
+    keywords: 'avb vbmeta sign rsa key 签名 重签 密钥 信任锚',
   },
   {
     id: 'plugins',
@@ -342,23 +330,6 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
   },
 ];
 
-export interface PrecheckRuleMeta {
-  id: string;
-  title: string;
-  behavior: string;
-}
-
-export const PRECHECK_RULES_META: PrecheckRuleMeta[] = [
-  { id: 'P1', title: 'AVB 链完整性', behavior: '核查签名链与分区摘要（新增拦截）' },
-  { id: 'P2', title: 'SELinux 上下文完整性', behavior: '核查 SELinux 标签与推断值（新增拦截）' },
-  { id: 'P3', title: 'fs_config 完整性', behavior: '核查 uid / gid / mode / capabilities（新增拦截）' },
-  { id: 'P4', title: 'super 容量与 1 MiB 对齐', behavior: '组容量、A/B 半容量与 1 MiB 对齐（新增拦截）' },
-  { id: 'P5', title: 'EROFS 内核兼容性', behavior: '压缩算法与 pcluster 核对内核版本（警告）' },
-  { id: 'P6', title: 'ARB / Rollback Index', behavior: '低于基线拦截；设备值未读到标「未检」' },
-  { id: 'P7', title: '三星专项 (Binary / Knox)', behavior: 'Binary 位对比与 Knox 熔断确认（未确认拦截）' },
-  { id: 'P8', title: 'OTA 签名密钥检查', behavior: '检测 testkey 签名（警告）' },
-];
-
 export const BUILTIN_STEPS_DICT: Array<{ step: string; params: string; desc: string }> = [
   { step: 'unpack_package', params: 'format (auto = 自动识别)', desc: '整包拆为分区镜像组' },
   { step: 'for_each_partition', params: 'steps, filter', desc: '对每个或指定分区依次执行子步骤' },
@@ -372,7 +343,6 @@ export const BUILTIN_STEPS_DICT: Array<{ step: string; params: string; desc: str
   { step: 'repack_super', params: '—（布局抄原包 lpdump）', desc: '逻辑分区重新合成为 super.img' },
   { step: 'sign_avb', params: 'key, mode (footer | vbmeta | flags)', desc: 'AVB 重签或重建 vbmeta' },
   { step: 'repack_package', params: 'format', desc: '分区镜像组合成整包（线刷包 / 脚本包等）' },
-  { step: 'precheck', params: 'rules（空 = 全部）', desc: '执行 P1–P8 预检规则并与原包基线对比' },
   { step: 'verify_by_reunpack', params: '—', desc: '成品解回只读校验确保镜像不坏' },
   { step: 'export', params: 'dest, name_template', desc: '按命名模板输出成品到指定目录' },
 ];

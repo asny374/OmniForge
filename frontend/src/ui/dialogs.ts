@@ -59,7 +59,7 @@ export function renderResetDialogHtml(): string {
     <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="reset-dlg-title">
       <div class="md3-dialog">
         <h3 id="reset-dlg-title">确认恢复默认设置？</h3>
-        <p>此操作会将莫奈取色、深色模式、预检规则开关、默认打包参数及目录配置全部重置为默认值并立即写入配置文件。已有日志与工程文件不受影响。</p>
+        <p>此操作会将莫奈取色、深色模式、默认打包参数及目录配置全部重置为默认值并立即写入配置文件。已有日志与工程文件不受影响。</p>
         <div class="md3-dialog-actions">
           <button type="button" class="md3-btn md3-btn-outlined" data-action="cancel-reset">取消</button>
           <button type="button" class="md3-btn md3-btn-danger" data-action="confirm-reset">确认恢复默认</button>

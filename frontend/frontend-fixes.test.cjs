@@ -372,20 +372,10 @@ async function testPartitionsStudioManualPick() {
   const calls = [];
   const api = {
     pickDirectoryDialog: async () => ({ ok: true, data: '/wt/manual_erofs' }),
-    precheckPartition: async (dir) => ({
-      ok: true,
-      data: {
-        workTreeDir: dir,
-        partition: 'vendor',
-        filesystem: 'erofs',
-        blockingCount: 0,
-        warningCount: 0,
-        uncomparableCount: 0,
-        fixableBlocking: 0,
-        fixableWarnings: 0,
-        rules: [],
-      },
-    }),
+    convertPartitionFilesystem: async (wt, target, ext4Req, erofsReq) => {
+      calls.push(['convert', wt, target, ext4Req, erofsReq]);
+      return { ok: true, data: 't0' };
+    },
     repackErofsWithOptions: async (req) => {
       calls.push(['erofs', req]);
       return { ok: true, data: 't1' };
@@ -397,7 +387,7 @@ async function testPartitionsStudioManualPick() {
   };
   const mod = loadTs('src/zones/partitionsStudio.ts', {
     '../bridge/backend': { Backend: api },
-    '../ui/avbRenderers': { renderAVBOverview: () => '', renderSuperPrecheck: () => '' },
+    '../ui/avbRenderers': { renderAVBOverview: () => '' },
     '../ui/format': { esc, formatBytes: (n) => `${n}B` },
   });
 
@@ -415,13 +405,7 @@ async function testPartitionsStudioManualPick() {
         wasSparse: false,
       },
     ],
-    partitionPrecheck: {
-      workTreeDir: '/wt/registered_ext4',
-      partition: 'system',
-      filesystem: 'ext4',
-      blockingCount: 1,
-    },
-    ext4ForceExport: true,
+    repackTargetFS: 'keep',
     repackSparseMode: 'keep',
     ext4SizeMode: 'keep',
     ext4AutoMarginMiB: 32,
@@ -436,8 +420,12 @@ async function testPartitionsStudioManualPick() {
     debloatLastChecklist: { mode: 'remove' },
     state: { settings: { paths: { projectsDir: '/p' } }, tasks: [] },
     errors: [],
+    notices: [],
     showError(e) {
       this.errors.push(e);
+    },
+    showNotice(n) {
+      this.notices.push(n);
     },
     render() {},
   };
@@ -461,22 +449,21 @@ async function testPartitionsStudioManualPick() {
 
   await evs['[data-action="studio-pick-wt"]:click']();
   assert.equal(app.studioWorkTree, '/wt/manual_erofs');
-  assert.equal(app.studioManualFilesystem, 'erofs');
-  assert.equal(app.ext4ForceExport, false, 'switching workTree must reset ext4ForceExport');
+  assert.equal(app.studioWorkTreeManual, true);
 
+  app.repackTargetFS = 'erofs';
   await evs['[data-action="studio-repack-run"]:click']();
   assert.equal(calls.length, 1);
-  assert.equal(calls[0][0], 'erofs', 'manually picked EROFS dir must repack as EROFS, never ext4');
-  assert.equal(calls[0][1].workTree, '/wt/manual_erofs');
+  assert.equal(calls[0][0], 'convert');
+  assert.equal(calls[0][1], '/wt/manual_erofs');
+  assert.equal(calls[0][2], 'erofs');
 
-  // Force export must NOT leak when partitionPrecheck is for a different workTree
   app.studioWorkTree = '/wt/registered_ext4';
   app.studioWorkTreeManual = false;
-  app.ext4ForceExport = true;
-  app.partitionPrecheck = { workTreeDir: '/wt/DIFFERENT', partition: 'system', filesystem: 'ext4', blockingCount: 1 };
+  app.repackTargetFS = 'keep';
   await evs['[data-action="studio-repack-run"]:click']();
   assert.equal(calls[1][0], 'ext4');
-  assert.equal(calls[1][1].forceExport, false);
+  assert.equal(calls[1][1].workTree, '/wt/registered_ext4');
 
   // Jump to debloat clears stale debloat state
   const prevRaf = global.requestAnimationFrame;
@@ -529,7 +516,7 @@ async function testSchemesFixes() {
   };
   const mod = loadTs('src/zones/schemes.ts', {
     '../bridge/backend': { Backend: api },
-    '../ui/catalog': { BUILTIN_STEPS_DICT: [], PRECHECK_RULES_META: [] },
+    '../ui/catalog': { BUILTIN_STEPS_DICT: [] },
     '../ui/format': { esc, outputFormatLabel: (s) => s, renderLiveTaskBanner: () => '', sourceBadgeHtml: () => '' },
   });
 
@@ -543,7 +530,7 @@ async function testSchemesFixes() {
       meta: { name: 'Orig', author: 'user', description: '' },
       appliesTo: { packageFeatures: [], models: [], versionRange: '' },
       overrides: { layerName: 'Orig', verifyAfterRepack: true },
-      pipeline: [{ step: 'precheck', params: { ok: 1 } }],
+      pipeline: [{ step: 'repack_image', params: { ok: 1 } }],
     },
     schemeValidationError: '',
     schemeValidationNotice: '',
@@ -1197,7 +1184,7 @@ async function testUserPerspectiveAuditFixes() {
         },
       },
     },
-    '../ui/avbRenderers': { renderAVBOverview: () => '', renderSuperPrecheck: () => '' },
+    '../ui/avbRenderers': { renderAVBOverview: () => '' },
     '../ui/format': { esc, formatBytes: (n) => `${n}B` },
   });
   const bootApp = {
@@ -1251,7 +1238,7 @@ async function testUserPerspectiveAuditFixes() {
         saveUserSchemeDocument: async () => ({ ok: true, data: { id: 's1', document: {} } }),
       },
     },
-    '../ui/catalog': { BUILTIN_STEPS_DICT: [], PRECHECK_RULES_META: [] },
+    '../ui/catalog': { BUILTIN_STEPS_DICT: [] },
     '../ui/format': { esc, outputFormatLabel: (s) => s, renderLiveTaskBanner: () => '', sourceBadgeHtml: () => '' },
   });
   const schemeEvs = {};
@@ -1277,7 +1264,7 @@ async function testUserPerspectiveAuditFixes() {
       schemaVersion: 1,
       meta: { name: 'InitialName', author: 'user', description: '' },
       appliesTo: { packageFeatures: [], models: [], versionRange: '' },
-      pipeline: [{ step: 'precheck', params: { a: 1 } }],
+      pipeline: [{ step: 'repack_image', params: { a: 1 } }],
     },
     schemeValidationError: '',
     schemeValidationNotice: '',
@@ -1297,7 +1284,7 @@ async function testUserPerspectiveAuditFixes() {
       effective: {
         compressionLevel: { value: 6, source: 'global' },
         outputFormat: { value: 'single_img', source: 'global' },
-        precheckRules: { P5: { value: true, source: 'global' } },
+        verifyAfterRepack: { value: true, source: 'global' },
       },
       settings: { paths: { projectsDir: '/p' } },
     },

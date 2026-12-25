@@ -1,7 +1,7 @@
 import { Backend } from '../bridge/backend';
 import type { OmniForgeApp } from '../main';
 import type { LayerOverrides, SchemeDocument, SchemeRunExport } from '../types/models';
-import { BUILTIN_STEPS_DICT, PRECHECK_RULES_META } from '../ui/catalog';
+import { BUILTIN_STEPS_DICT } from '../ui/catalog';
 import { esc, outputFormatLabel, renderLiveTaskBanner, sourceBadgeHtml } from '../ui/format';
 
 export function renderSchemesZone(app: OmniForgeApp): string {
@@ -55,13 +55,6 @@ export function renderSchemesZone(app: OmniForgeApp): string {
                 const ovrParts: string[] = [];
                 if (ovr?.compressionLevel !== undefined) ovrParts.push(`压缩=${ovr.compressionLevel}`);
                 if (ovr?.outputFormat) ovrParts.push(`输出=${outputFormatLabel(ovr.outputFormat)}`);
-                if (ovr?.precheckRules && Object.keys(ovr.precheckRules).length) {
-                  ovrParts.push(
-                    Object.entries(ovr.precheckRules)
-                      .map(([k, v]) => `${k}:${v ? '开' : '关'}`)
-                      .join(' '),
-                  );
-                }
                 const feats = item.document.appliesTo.packageFeatures?.join(', ') || '不限特征';
                 const models = item.document.appliesTo.models?.length
                   ? item.document.appliesTo.models.join(', ')
@@ -155,23 +148,6 @@ export function renderSchemesZone(app: OmniForgeApp): string {
           <label>方案层压缩等级覆盖（0–9，留空=沿用全局）
             <input type="number" min="0" max="9" class="md3-input" data-sf="compressionLevel" value="${draftDoc.overrides?.compressionLevel ?? ''}" />
           </label>
-          <div style="grid-column:1 / -1;">
-            <strong style="display:block; margin-bottom:6px; font-size:13px;">方案层预检规则覆盖（P1–P8）</strong>
-            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:8px;">
-              ${PRECHECK_RULES_META.map((rule) => {
-                const cur = draftDoc.overrides?.precheckRules?.[rule.id];
-                return `
-                  <label class="of-param-field">
-                    <span><strong class="md3-mono">${esc(rule.id)}</strong> ${esc(rule.title)}</span>
-                    <select class="md3-input" data-sf-rule="${esc(rule.id)}">
-                      <option value="" ${cur === undefined ? 'selected' : ''}>沿用全局</option>
-                      <option value="true" ${cur === true ? 'selected' : ''}>强制开启</option>
-                      <option value="false" ${cur === false ? 'selected' : ''}>强制关闭</option>
-                    </select>
-                  </label>`;
-              }).join('')}
-            </div>
-          </div>
           <div style="grid-column:1 / -1; margin-top:4px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
               <strong style="font-size:13px;">可视化管线步骤编排（共 ${draftDoc.pipeline.length} 步）</strong>
@@ -370,10 +346,10 @@ export function renderSchemesZone(app: OmniForgeApp): string {
         </div>
         <div class="md3-card-filled" style="padding:14px;">
           <div class="of-setting-label">
-            <span>P5 (EROFS 内核兼容检查)</span>
-            ${sourceBadgeHtml(eff.precheckRules['P5'])}
+            <span>打包后解回校验</span>
+            ${sourceBadgeHtml(eff.verifyAfterRepack)}
           </div>
-          <div style="font-size:16px; font-weight:700; margin-top:6px;">${eff.precheckRules['P5']?.value ? '已启用' : '已关闭'}</div>
+          <div style="font-size:16px; font-weight:700; margin-top:6px;">${eff.verifyAfterRepack.value ? '已启用' : '已关闭'}</div>
         </div>
       </div>
     </div>
@@ -429,15 +405,14 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       schemaVersion: 1,
       meta: { name: '新建自定义方案', author: 'user', description: '用户自定义改包处理方案' },
       appliesTo: { packageFeatures: ['images/', 'flash_all*.bat'], models: [], versionRange: '' },
-      overrides: { layerName: '新建自定义方案', compressionLevel: 6, outputFormat: 'fastboot_tgz', precheckRules: {} },
+      overrides: { layerName: '新建自定义方案', compressionLevel: 6, outputFormat: 'fastboot_tgz' },
       pipeline: [
         { step: 'unpack_package', params: { format: 'auto' } },
-        { step: 'precheck', params: { rules: [] } },
         { step: 'repack_package', params: { format: 'fastboot_tgz' } },
         { step: 'verify_by_reunpack' },
       ],
     };
-    app.schemeDraftYaml = `schema_version: 1\nmeta:\n  name: 新建自定义方案\n  author: user\n  description: 用户自定义改包处理方案\napplies_to:\n  package_features:\n    - "images/"\n    - "flash_all*.bat"\n  models: []\n  version_range: ""\noverrides:\n  layer_name: 新建自定义方案\n  compression_level: 6\n  output_format: fastboot_tgz\npipeline:\n  - step: unpack_package\n    params:\n      format: auto\n  - step: precheck\n    params:\n      rules: []\n  - step: repack_package\n    params:\n      format: fastboot_tgz\n  - step: verify_by_reunpack\n`;
+    app.schemeDraftYaml = `schema_version: 1\nmeta:\n  name: 新建自定义方案\n  author: user\n  description: 用户自定义改包处理方案\napplies_to:\n  package_features:\n    - "images/"\n    - "flash_all*.bat"\n  models: []\n  version_range: ""\noverrides:\n  layer_name: 新建自定义方案\n  compression_level: 6\n  output_format: fastboot_tgz\npipeline:\n  - step: unpack_package\n    params:\n      format: auto\n  - step: repack_package\n    params:\n      format: fastboot_tgz\n  - step: verify_by_reunpack\n`;
     app.schemeValidationNotice = '';
     app.schemeValidationError = '';
     app.schemeDryRunReport = null;
@@ -516,27 +491,14 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       const outEl = root.querySelector<HTMLSelectElement>('[data-sf="outputFormat"]');
       const compRaw = (compEl?.value ?? '').trim();
       const outFmt = (outEl?.value ?? '').trim();
-      const rules: Record<string, boolean> = {};
-      root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach((sel) => {
-        const rid = sel.dataset?.sfRule;
-        if (!rid) return;
-        if (sel.value === 'true') rules[rid] = true;
-        else if (sel.value === 'false') rules[rid] = false;
-      });
       const ovr: LayerOverrides = { layerName: doc.meta.name.trim() || doc.overrides?.layerName || '用户方案' };
       if (compRaw !== '' && !Number.isNaN(Number(compRaw))) ovr.compressionLevel = Number(compRaw);
       if (outFmt !== '') ovr.outputFormat = outFmt;
       if (doc.overrides?.verifyAfterRepack !== undefined) {
         ovr.verifyAfterRepack = doc.overrides.verifyAfterRepack;
       }
-      if (Object.keys(rules).length) ovr.precheckRules = rules;
       doc.overrides =
-        ovr.compressionLevel !== undefined ||
-        ovr.outputFormat ||
-        ovr.verifyAfterRepack !== undefined ||
-        ovr.precheckRules
-          ? ovr
-          : undefined;
+        ovr.compressionLevel !== undefined || ovr.outputFormat || ovr.verifyAfterRepack !== undefined ? ovr : undefined;
     };
 
     const bindField = (name: string, apply: (v: string, doc: SchemeDocument) => void) => {
@@ -571,9 +533,6 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     bindField('outputFormat', () => syncOverridesInPlace());
     bindField('compressionLevel', () => syncOverridesInPlace());
 
-    root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach((sel) => {
-      sel?.addEventListener?.('change', () => syncOverridesInPlace());
-    });
     root.querySelectorAll<HTMLInputElement>('[data-sf-step-filter]').forEach((inp) => {
       inp?.addEventListener?.('input', () => {
         const idx = Number(inp.dataset.sfStepFilter);
@@ -627,26 +586,14 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       doc.appliesTo.versionRange = val('versionRange').trim();
       const compRaw = val('compressionLevel').trim();
       const outFmt = val('outputFormat').trim();
-      const rules: Record<string, boolean> = {};
-      root.querySelectorAll<HTMLSelectElement>('[data-sf-rule]').forEach((sel) => {
-        const rid = sel.dataset.sfRule!;
-        if (sel.value === 'true') rules[rid] = true;
-        else if (sel.value === 'false') rules[rid] = false;
-      });
       const ovr: LayerOverrides = { layerName: doc.meta.name };
       if (compRaw !== '') ovr.compressionLevel = Number(compRaw);
       if (outFmt !== '') ovr.outputFormat = outFmt;
       if (doc.overrides?.verifyAfterRepack !== undefined) {
         ovr.verifyAfterRepack = doc.overrides.verifyAfterRepack;
       }
-      if (Object.keys(rules).length) ovr.precheckRules = rules;
       doc.overrides =
-        ovr.compressionLevel !== undefined ||
-        ovr.outputFormat ||
-        ovr.verifyAfterRepack !== undefined ||
-        ovr.precheckRules
-          ? ovr
-          : undefined;
+        ovr.compressionLevel !== undefined || ovr.outputFormat || ovr.verifyAfterRepack !== undefined ? ovr : undefined;
       root.querySelectorAll<HTMLInputElement>('[data-sf-step-filter]').forEach((inp) => {
         const idx = Number(inp.dataset.sfStepFilter);
         if (doc.pipeline[idx]) {
@@ -716,7 +663,7 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     }
     if (!doc) return;
     const sel = root.querySelector<HTMLSelectElement>('[data-sf-add-step-select]');
-    const stepName = sel?.value || 'precheck';
+    const stepName = sel?.value || 'repack_image';
     doc.pipeline.push({ step: stepName });
     app.schemeDraftDoc = doc;
     app.schemeStepParamDrafts = {};
@@ -959,7 +906,6 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       ? {
           layerName: '当前工程临时覆盖',
           compressionLevel: 1,
-          precheckRules: { P5: true },
         }
       : null;
     const res = await Backend.setLayerOverrides(scheme, project);

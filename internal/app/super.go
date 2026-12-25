@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"omniforge/internal/core/apperr"
-	"omniforge/internal/core/precheck"
 	"omniforge/internal/core/superimage"
 	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
@@ -128,82 +127,8 @@ func (s *Service) ExtractSuperPartition(previewID, name string) Response[string]
 
 type superRepack struct {
 	superimage.RepackResult
-	OutputDir string                       `json:"outputDir"`
-	PreviewID string                       `json:"previewId"`
-	Precheck  precheck.SuperPrecheckReport `json:"precheck"`
-}
-
-type superPrecheckResult struct {
-	precheck.SuperPrecheckReport
+	OutputDir string `json:"outputDir"`
 	PreviewID string `json:"previewId"`
-}
-
-func (s *Service) PrecheckSuper(previewID, name, replacement string) Response[string] {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	task, _ := s.queue.Get(previewID)
-	preview, ok := task.ResultData.(superimage.Layout)
-	if !ok || task.Status != taskqueue.StatusSucceeded {
-		return errResp[string](s.logger, "super", apperr.New(apperr.CodeInvalidPath, "请先预览目标 super 镜像。", previewID))
-	}
-	enabled := s.effectivePrecheckRule(precheck.RuleP4)
-	id, err := s.queue.Submit("super_precheck", "P4 容量与对齐预检 · "+filepath.Base(preview.SourcePath), func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
-		rep.Report(5, "正在核对 super 槽位与替换镜像容量")
-		image, err := openPreviewedSuper(ctx, preview)
-		if err != nil {
-			return nil, err
-		}
-		defer image.Close()
-		report := precheck.InspectSuper(ctx, precheck.SuperRequest{
-			Layout: image.Layout, ReplacementPartition: name, ReplacementPath: replacement, EnableP4: enabled,
-		})
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return superPrecheckResult{SuperPrecheckReport: report, PreviewID: previewID}, nil
-	})
-	if err != nil {
-		return errResp[string](s.logger, "super", err)
-	}
-	return okResp(id)
-}
-
-func (s *Service) PrecheckSuperMulti(previewID string, replacements []superimage.Replacement, allowResize bool) Response[string] {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	task, _ := s.queue.Get(previewID)
-	preview, ok := task.ResultData.(superimage.Layout)
-	if !ok || task.Status != taskqueue.StatusSucceeded {
-		return errResp[string](s.logger, "super", apperr.New(apperr.CodeInvalidPath, "请先预览目标 super 镜像。", previewID))
-	}
-	enabled := s.effectivePrecheckRule(precheck.RuleP4)
-	replCopy := append([]superimage.Replacement(nil), replacements...)
-	title := "P4 容量与对齐预检 · " + filepath.Base(preview.SourcePath)
-	if len(replCopy) > 0 {
-		title = fmt.Sprintf("P4 容量与对齐预检（%d 个替换分区）· %s", len(replCopy), filepath.Base(preview.SourcePath))
-	}
-	id, err := s.queue.Submit("super_precheck", title, func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
-		rep.Report(5, "正在核对 super 槽位与替换镜像容量")
-		image, err := openPreviewedSuper(ctx, preview)
-		if err != nil {
-			return nil, err
-		}
-		defer image.Close()
-		report := precheck.InspectSuper(ctx, precheck.SuperRequest{
-			Layout:       image.Layout,
-			Replacements: replCopy,
-			AllowResize:  allowResize,
-			EnableP4:     enabled,
-		})
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return superPrecheckResult{SuperPrecheckReport: report, PreviewID: previewID}, nil
-	})
-	if err != nil {
-		return errResp[string](s.logger, "super", err)
-	}
-	return okResp(id)
 }
 
 type superBatchExport struct {
@@ -346,30 +271,20 @@ func (s *Service) RepackSuperWithOptions(previewID string, replacements []superi
 	if outRoot == "" {
 		outRoot = paths.ProjectsDir
 	}
-	enableP4 := s.effectivePrecheckRule(precheck.RuleP4)
 	replCopy := append([]superimage.Replacement(nil), replacements...)
 	title := "重组 super · " + filepath.Base(preview.SourcePath)
 	if len(replCopy) > 0 {
 		title = fmt.Sprintf("重组 super（替换 %d 个分区）· %s", len(replCopy), filepath.Base(preview.SourcePath))
 	}
 	id, err := s.queue.Submit("super_repack", title, func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
-		rep.Report(2, "正在核对源镜像并运行 P4 预检")
+		rep.Report(2, "正在核对源镜像并准备重组")
 		image, err := openPreviewedSuper(ctx, preview)
 		if err != nil {
 			return nil, err
 		}
 		defer image.Close()
 		l := image.Layout
-		report := precheck.InspectSuper(ctx, precheck.SuperRequest{
-			Layout:       l,
-			Replacements: replCopy,
-			AllowResize:  allowResize,
-			EnableP4:     enableP4,
-		})
 		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := report.BlockingError(); err != nil {
 			return nil, err
 		}
 		tools, err := s.tools.EnsurePartitionTools(paths.ToolsWorkDir)
@@ -418,7 +333,7 @@ func (s *Service) RepackSuperWithOptions(previewID string, replacements []superi
 		if err != nil {
 			return nil, err
 		}
-		result := superRepack{RepackResult: built, OutputDir: dir, PreviewID: previewID, Precheck: report}
+		result := superRepack{RepackResult: built, OutputDir: dir, PreviewID: previewID}
 		data, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {
 			return nil, err

@@ -211,7 +211,7 @@ func Replay(
 				RecipeName:    doc.Meta.Name,
 				Compatibility: compat,
 			}, apperr.New(
-				apperr.CodePrecheckBlocked,
+				apperr.CodeBlocked,
 				fmt.Sprintf("目标包布局与配方不兼容（共 %d 项不匹配），已拦截重放且未修改任何文件。", len(compat.Issues)),
 				strings.Join(reasons, " | "),
 			)

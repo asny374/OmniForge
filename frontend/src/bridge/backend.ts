@@ -27,8 +27,6 @@ import type {
   ErofsRepackRequest,
   Ext4RepackOptions,
   Ext4RepackRequest,
-  ExtendedPrecheckExport,
-  ExtendedPrecheckRequest,
   F2FSInfo,
   FastbootReplacement,
   FastbootProject,
@@ -46,8 +44,6 @@ import type {
   LogEntry,
   LogFilter,
   OdexStripResult,
-  PartitionPrecheckApplyResult,
-  PartitionPrecheckReport,
   PartitionWorkTreeSummary,
   PayloadInspection,
   PluginRunRequest,
@@ -184,35 +180,29 @@ interface WailsServiceBinding {
   PreviewFastbootProject(id: string): Promise<ApiResponse<string>>;
   RunFastbootProjectAudit(id: string, selected: AVBTrustAnchor | null): Promise<ApiResponse<string>>;
   GetFastbootProjectBaseline(id: string): Promise<ApiResponse<FastbootProjectBaseline | null>>;
-  PrecheckFastbootReplacements(
-    previewId: string,
-    replacements: FastbootReplacement[],
-    outputRoot: string,
-    selected: AVBTrustAnchor,
-  ): Promise<ApiResponse<string>>;
-  PrecheckFastbootFilesystems(
-    previewId: string,
-    replacements: FastbootReplacement[],
-    outputRoot: string,
-  ): Promise<ApiResponse<string>>;
   SignFastbootChainRepair(
-    precheckId: string,
-    index: number,
+    previewID: string,
+    replacements: FastbootReplacement[],
+    member: string,
+    vbmetaMember: string,
     keyPath: string,
     keySHA256: string,
     outputRoot: string,
     anchorPath: string,
   ): Promise<ApiResponse<string>>;
   SignFastbootHashRepair(
-    precheckId: string,
-    index: number,
+    previewID: string,
+    replacements: FastbootReplacement[],
+    member: string,
+    vbmetaMember: string,
     keyPath: string,
     keySHA256: string,
     outputRoot: string,
   ): Promise<ApiResponse<string>>;
   SignFastbootFlagsRepair(
-    precheckId: string,
-    index: number,
+    previewID: string,
+    replacements: FastbootReplacement[],
+    vbmetaMember: string,
     flags: number,
     keyPath: string,
     keySHA256: string,
@@ -222,23 +212,13 @@ interface WailsServiceBinding {
     previewID: string,
     replacements: FastbootReplacement[],
     outputRoot: string,
-    confirmed: boolean,
-    selected: AVBTrustAnchor | null,
-  ): Promise<ApiResponse<string>>;
-  RepackFastbootForceP1(
-    previewID: string,
-    replacements: FastbootReplacement[],
-    outputRoot: string,
-    confirmed: boolean,
     selected: AVBTrustAnchor | null,
   ): Promise<ApiResponse<string>>;
   ExportFastbootScriptPackage(
     previewID: string,
     replacements: FastbootReplacement[],
     outputRoot: string,
-    confirmed: boolean,
     selected: AVBTrustAnchor | null,
-    forceP1: boolean,
   ): Promise<ApiResponse<string>>;
   RunErofsExperiment(source: string, tarTool: string, sample: boolean): Promise<ApiResponse<string>>;
   UnpackPartitionTo(source: string, outputRoot: string): Promise<ApiResponse<string>>;
@@ -251,27 +231,13 @@ interface WailsServiceBinding {
     replacement: string,
     outputRoot: string,
   ): Promise<ApiResponse<string>>;
-  PrecheckPartition(workTree: string): Promise<ApiResponse<PartitionPrecheckReport>>;
-  ApplyPartitionPrecheckFixes(
-    workTree: string,
-    applyP2: boolean,
-    applyP3: boolean,
-    includeBaselineWarnings: boolean,
-  ): Promise<ApiResponse<PartitionPrecheckApplyResult>>;
   RepackExt4(workTree: string): Promise<ApiResponse<string>>;
-  RepackExt4WithPrecheck(workTree: string, forceExport: boolean): Promise<ApiResponse<string>>;
   RepackExt4WithOptions(req: Ext4RepackOptions): Promise<ApiResponse<string>>;
   RepackErofs(workTree: string): Promise<ApiResponse<string>>;
   RepackErofsWithOptions(req: ErofsRepackOptions): Promise<ApiResponse<string>>;
   PreviewSuper(source: string, slot: number): Promise<ApiResponse<string>>;
   ExtractSuperPartition(previewId: string, name: string): Promise<ApiResponse<string>>;
   ExtractSuperPartitionsBatch(previewId: string, names: string[], outputRoot: string): Promise<ApiResponse<string>>;
-  PrecheckSuper(previewId: string, name: string, replacement: string): Promise<ApiResponse<string>>;
-  PrecheckSuperMulti(
-    previewId: string,
-    replacements: SuperReplacementItem[],
-    allowResize: boolean,
-  ): Promise<ApiResponse<string>>;
   RepackSuper(previewId: string, name: string, replacement: string): Promise<ApiResponse<string>>;
   RepackSuperWithOptions(
     previewId: string,
@@ -342,8 +308,6 @@ interface WailsServiceBinding {
     outputRoot: string,
     confirmRemove: boolean,
   ): Promise<ApiResponse<string>>;
-  PickExtendedPrecheckFile(kind: string): Promise<ApiResponse<string>>;
-  RunExtendedPrecheck(req: ExtendedPrecheckRequest): Promise<ApiResponse<ExtendedPrecheckExport>>;
   ListPlugins(): Promise<ApiResponse<PluginWorkspaceInfo>>;
   OpenPluginsDirectory(): Promise<ApiResponse<string>>;
   PickPluginInputFile(): Promise<ApiResponse<string>>;
@@ -703,42 +667,71 @@ export const Backend = {
   runFastbootProjectAudit: (id: string, selected: AVBTrustAnchor | null) =>
     getService().RunFastbootProjectAudit(id, selected),
   getFastbootProjectBaseline: (id: string) => getService().GetFastbootProjectBaseline(id),
-  precheckFastbootReplacements: (
+  signFastbootChainRepair: (
     previewId: string,
     replacements: FastbootReplacement[],
+    member: string,
+    vbmetaMember: string,
+    key: AVBSigningKey,
+    output: string,
+    anchor: string,
+  ) =>
+    getService().SignFastbootChainRepair(
+      previewId,
+      replacements,
+      member,
+      vbmetaMember,
+      key.path,
+      key.sha256,
+      output,
+      anchor,
+    ),
+  signFastbootHashRepair: (
+    previewId: string,
+    replacements: FastbootReplacement[],
+    member: string,
+    vbmetaMember: string,
+    key: AVBSigningKey,
     outputRoot: string,
-    anchor: AVBTrustAnchor,
-  ) => getService().PrecheckFastbootReplacements(previewId, replacements, outputRoot, anchor),
-  precheckFastbootFilesystems: (previewId: string, replacements: FastbootReplacement[], outputRoot: string) =>
-    getService().PrecheckFastbootFilesystems(previewId, replacements, outputRoot),
-  signFastbootChainRepair: (id: string, index: number, key: AVBSigningKey, output: string, anchor: string) =>
-    getService().SignFastbootChainRepair(id, index, key.path, key.sha256, output, anchor),
-  signFastbootHashRepair: (precheckId: string, index: number, key: AVBSigningKey, outputRoot: string) =>
-    getService().SignFastbootHashRepair(precheckId, index, key.path, key.sha256, outputRoot),
-  signFastbootFlagsRepair: (precheckId: string, index: number, flags: number, key: AVBSigningKey, outputRoot: string) =>
-    getService().SignFastbootFlagsRepair(precheckId, index, flags, key.path, key.sha256, outputRoot),
+  ) =>
+    getService().SignFastbootHashRepair(
+      previewId,
+      replacements,
+      member,
+      vbmetaMember,
+      key.path,
+      key.sha256,
+      outputRoot,
+    ),
+  signFastbootFlagsRepair: (
+    previewId: string,
+    replacements: FastbootReplacement[],
+    vbmetaMember: string,
+    flags: number,
+    key: AVBSigningKey,
+    outputRoot: string,
+  ) =>
+    getService().SignFastbootFlagsRepair(
+      previewId,
+      replacements,
+      vbmetaMember,
+      flags,
+      key.path,
+      key.sha256,
+      outputRoot,
+    ),
   repackFastboot: (
     previewId: string,
     replacements: FastbootReplacement[],
     outputRoot: string,
-    confirmed: boolean,
     selected: AVBTrustAnchor | null,
-  ) => getService().RepackFastbootWithTrust(previewId, replacements, outputRoot, confirmed, selected),
-  repackFastbootForceP1: (
-    previewId: string,
-    replacements: FastbootReplacement[],
-    outputRoot: string,
-    confirmed: boolean,
-    selected: AVBTrustAnchor | null,
-  ) => getService().RepackFastbootForceP1(previewId, replacements, outputRoot, confirmed, selected),
+  ) => getService().RepackFastbootWithTrust(previewId, replacements, outputRoot, selected),
   exportFastbootScriptPackage: (
     previewId: string,
     replacements: FastbootReplacement[],
     outputRoot: string,
-    confirmed: boolean,
     selected: AVBTrustAnchor | null,
-    forceP1: boolean,
-  ) => getService().ExportFastbootScriptPackage(previewId, replacements, outputRoot, confirmed, selected, forceP1),
+  ) => getService().ExportFastbootScriptPackage(previewId, replacements, outputRoot, selected),
   runErofsExperiment: (source: string, tarTool: string, sample: boolean) =>
     getService().RunErofsExperiment(source, tarTool, sample),
   unpackPartition: (source: string, outputRoot: string) => getService().UnpackPartitionTo(source, outputRoot),
@@ -749,16 +742,7 @@ export const Backend = {
     getService().ExtractCompositeSegments(scanId, indices, outputRoot),
   replaceCompositeSegment: (scanId: string, index: number, replacement: string, outputRoot: string) =>
     getService().ReplaceCompositeSegment(scanId, index, replacement, outputRoot),
-  precheckPartition: (workTree: string) => getService().PrecheckPartition(workTree),
-  applyPartitionPrecheckFixes: (
-    workTree: string,
-    applyP2: boolean,
-    applyP3: boolean,
-    includeBaselineWarnings: boolean,
-  ) => getService().ApplyPartitionPrecheckFixes(workTree, applyP2, applyP3, includeBaselineWarnings),
   repackExt4: (workTree: string) => getService().RepackExt4(workTree),
-  repackExt4WithPrecheck: (workTree: string, forceExport: boolean) =>
-    getService().RepackExt4WithPrecheck(workTree, forceExport),
   repackExt4WithOptions: (req: Ext4RepackOptions) => getService().RepackExt4WithOptions(req),
   repackErofs: (workTree: string) => getService().RepackErofs(workTree),
   repackErofsWithOptions: (req: ErofsRepackOptions) => getService().RepackErofsWithOptions(req),
@@ -766,10 +750,6 @@ export const Backend = {
   extractSuperPartition: (previewId: string, name: string) => getService().ExtractSuperPartition(previewId, name),
   extractSuperPartitionsBatch: (previewId: string, names: string[], outputRoot: string) =>
     getService().ExtractSuperPartitionsBatch(previewId, names, outputRoot),
-  precheckSuper: (previewId: string, name = '', replacement = '') =>
-    getService().PrecheckSuper(previewId, name, replacement),
-  precheckSuperMulti: (previewId: string, replacements: SuperReplacementItem[], allowResize = false) =>
-    getService().PrecheckSuperMulti(previewId, replacements, allowResize),
   repackSuper: (previewId: string, name = '', replacement = '') =>
     getService().RepackSuper(previewId, name, replacement),
   repackSuperWithOptions: (
@@ -837,8 +817,6 @@ export const Backend = {
   listPartitionWorkTrees: () => getService().ListPartitionWorkTrees(),
   replayRecipeBatch: (id: string, targetWorkTrees: string[], outputRoot: string, confirmRemove: boolean) =>
     getService().ReplayRecipeBatch(id, targetWorkTrees, outputRoot, confirmRemove),
-  pickExtendedPrecheckFile: (kind: 'boot' | 'avb' | 'ota') => getService().PickExtendedPrecheckFile(kind),
-  runExtendedPrecheck: (req: ExtendedPrecheckRequest) => getService().RunExtendedPrecheck(req),
   listPlugins: () => getService().ListPlugins(),
   openPluginsDirectory: () => getService().OpenPluginsDirectory(),
   pickPluginInputFile: () => getService().PickPluginInputFile(),

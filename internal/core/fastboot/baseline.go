@@ -1,12 +1,5 @@
 package fastboot
 
-import (
-	"fmt"
-	"strings"
-
-	"omniforge/internal/core/apperr"
-)
-
 type BaselineCheck struct {
 	Kind        string `json:"kind"`
 	Member      string `json:"member"`
@@ -161,34 +154,4 @@ func compareBaseline(kind, member, vbmeta, before, after, passing string) Baseli
 		check.Result = "unconfirmed"
 	}
 	return check
-}
-
-func blockAVBRegressions(checks []BaselineCheck) error {
-	var affected []string
-	for _, check := range checks {
-		if check.Result != "regression" {
-			continue
-		}
-		label := check.Member
-		switch check.Kind {
-		case "trust":
-			label += "（签名链）"
-		case "hash":
-			label += "（分区摘要）"
-		case "hashtree":
-			label += "（哈希树）"
-		}
-		affected = append(affected, label)
-	}
-	if len(affected) == 0 {
-		return nil
-	}
-	message := "替换产生新的 AVB 问题，已拦截导出。受影响的条目包括 " +
-		strings.Join(affected[:min(3, len(affected))], "、")
-	if len(affected) > 3 {
-		message += fmt.Sprintf("，共 %d 项", len(affected))
-	}
-	err := apperr.New(apperr.CodePrecheckBlocked, message, strings.Join(affected, "\n"))
-	err.RuleID = "P1"
-	return err
 }

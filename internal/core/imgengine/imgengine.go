@@ -987,7 +987,7 @@ func diagnoseUnknownImage(cleanImg string, summary ImageSummary) (hint string, h
 
 	switch {
 	case len(head) >= 4 && string(head[:4]) == "AVB0":
-		hint = "检测到 Android AVB vbmeta 校验镜像（魔数 AVB0），请前往「预检与 AVB」检查或重签，无需文件系统解包。"
+		hint = "检测到 Android AVB vbmeta 校验镜像（魔数 AVB0），请前往「AVB 签名」检查或重签，无需文件系统解包。"
 	case len(head) >= 8 && string(head[:8]) == "ANDROID!":
 		hint = "检测到 Android Boot / init_boot 内核镜像（魔数 ANDROID!），请使用「Boot / 内核 Ramdisk 拆包」。"
 	case len(head) >= 8 && string(head[:8]) == "VNDRBOOT":

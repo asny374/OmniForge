@@ -48,25 +48,18 @@ type fastbootRepackExport struct {
 	ReportPath  string `json:"reportPath"`
 }
 
-func (s *Service) RepackFastboot(previewID string, replacements []fastboot.Replacement, outputRoot string, confirmed bool) Response[string] {
-	return s.repackFastboot(previewID, replacements, outputRoot, confirmed, nil, false)
+func (s *Service) RepackFastboot(previewID string, replacements []fastboot.Replacement, outputRoot string) Response[string] {
+	return s.repackFastboot(previewID, replacements, outputRoot, nil)
 }
 
-func (s *Service) RepackFastbootWithTrust(previewID string, replacements []fastboot.Replacement, outputRoot string, confirmed bool, selected *avb.TrustAnchor) Response[string] {
-	return s.repackFastboot(previewID, replacements, outputRoot, confirmed, selected, false)
-}
-
-// RepackFastbootForceP1 exports a repacked fastboot archive even when P1 AVB baseline
-// regressions exist (e.g., after choosing the --flags strategy), recording every skipped
-// P1 check in both the JSON report and the application audit log (Spec Section 6).
-func (s *Service) RepackFastbootForceP1(previewID string, replacements []fastboot.Replacement, outputRoot string, confirmed bool, selected *avb.TrustAnchor) Response[string] {
-	return s.repackFastboot(previewID, replacements, outputRoot, confirmed, selected, true)
+func (s *Service) RepackFastbootWithTrust(previewID string, replacements []fastboot.Replacement, outputRoot string, selected *avb.TrustAnchor) Response[string] {
+	return s.repackFastboot(previewID, replacements, outputRoot, selected)
 }
 
 // ExportFastbootScriptPackage exports an unpacked fastboot script package directory
 // (images/ + flash_all*.bat/.sh + updated checksum manifests) verified by independent
-// readback (Spec Section 3.4, 5, 11.9).
-func (s *Service) ExportFastbootScriptPackage(previewID string, replacements []fastboot.Replacement, outputRoot string, confirmed bool, selected *avb.TrustAnchor, forceP1 bool) Response[string] {
+// readback.
+func (s *Service) ExportFastbootScriptPackage(previewID string, replacements []fastboot.Replacement, outputRoot string, selected *avb.TrustAnchor) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	task, _ := s.queue.Get(previewID)
@@ -74,16 +67,12 @@ func (s *Service) ExportFastbootScriptPackage(previewID string, replacements []f
 	if !ok || task.Status != taskqueue.StatusSucceeded {
 		return errResp[string](s.logger, "fastboot", apperr.New(apperr.CodeInvalidPath, "请先预览线刷包。", previewID))
 	}
-	if !confirmed {
-		return errResp[string](s.logger, "fastboot", apperr.New(apperr.CodePrecheckBlocked, "请确认本次导出未验证设备信任链及设备回滚值。", ""))
-	}
 	if len(replacements) == 0 {
 		return errResp[string](s.logger, "fastboot", apperr.New(apperr.CodeInvalidPath, "请至少选择一个替换镜像。", ""))
 	}
 	if strings.TrimSpace(outputRoot) == "" {
 		outputRoot = s.settingsMgr.Get().Paths.ProjectsDir
 	}
-	rules := s.fastbootFilesystemRules()
 	selections := slices.Clone(replacements)
 	anchor, err := loadAVBTrustAnchor(selected)
 	if err != nil {
@@ -116,20 +105,9 @@ func (s *Service) ExportFastbootScriptPackage(previewID string, replacements []f
 				_ = os.Remove(dir)
 			}
 		}()
-		result, err := fastboot.ExportScriptPackage(ctx, preview, selections, stage, anchor, fastboot.RepackOptions{
-			Rules:   rules,
-			ForceP1: forceP1,
-		}, rep.Report)
+		result, err := fastboot.ExportScriptPackage(ctx, preview, selections, stage, anchor, rep.Report)
 		if err != nil {
 			return nil, err
-		}
-		if result.AVB.ForcedP1Export && len(result.AVB.SkippedP1Checks) > 0 {
-			skipped := make([]string, 0, len(result.AVB.SkippedP1Checks))
-			for _, item := range result.AVB.SkippedP1Checks {
-				skipped = append(skipped, fmt.Sprintf("%s(%s:%s->%s)", item.Member, item.Kind, item.Before, item.After))
-			}
-			s.logger.Warn("fastboot", apperr.CodePrecheckBlocked, "用户已确认跳过 P1 拦截项并强制导出 fastboot 脚本包",
-				fmt.Sprintf("source=%s output=%s skippedCount=%d skipped=%s", preview.Source, packageDir, len(skipped), strings.Join(skipped, "; ")))
 		}
 		reports := filepath.Join(s.dataRoot, "fastboot-reports")
 		if err := os.MkdirAll(reports, 0755); err != nil {
@@ -149,7 +127,7 @@ func (s *Service) ExportFastbootScriptPackage(previewID string, replacements []f
 			return nil, err
 		}
 		if err := os.WriteFile(reportPath, data, 0644); err != nil {
-			return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "无法保存 fastboot 脚本包校验报告。", reportPath, err)
+			return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "无法保存 fastboot 脚本包报告。", reportPath, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -171,16 +149,13 @@ func (s *Service) ExportFastbootScriptPackage(previewID string, replacements []f
 	return okResp(id)
 }
 
-func (s *Service) repackFastboot(previewID string, replacements []fastboot.Replacement, outputRoot string, confirmed bool, selected *avb.TrustAnchor, forceP1 bool) Response[string] {
+func (s *Service) repackFastboot(previewID string, replacements []fastboot.Replacement, outputRoot string, selected *avb.TrustAnchor) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	task, _ := s.queue.Get(previewID)
 	preview, ok := task.ResultData.(fastboot.Preview)
 	if !ok || task.Status != taskqueue.StatusSucceeded {
 		return errResp[string](s.logger, "fastboot", apperr.New(apperr.CodeInvalidPath, "请先预览线刷包。", previewID))
-	}
-	if !confirmed {
-		return errResp[string](s.logger, "fastboot", apperr.New(apperr.CodePrecheckBlocked, "请确认本次导出未验证设备信任链及设备回滚值。", ""))
 	}
 	if len(replacements) == 0 {
 		return errResp[string](s.logger, "fastboot", apperr.New(apperr.CodeInvalidPath, "请至少选择一个替换镜像。", ""))
@@ -189,7 +164,6 @@ func (s *Service) repackFastboot(previewID string, replacements []fastboot.Repla
 		outputRoot = s.settingsMgr.Get().Paths.ProjectsDir
 	}
 	compression := s.settingsMgr.GetEffective().CompressionLevel.Value
-	rules := s.fastbootFilesystemRules()
 	selections := slices.Clone(replacements)
 	anchor, err := loadAVBTrustAnchor(selected)
 	if err != nil {
@@ -222,20 +196,9 @@ func (s *Service) repackFastboot(previewID string, replacements []fastboot.Repla
 				_ = os.Remove(dir)
 			}
 		}()
-		result, err := fastboot.RepackWithOptions(ctx, preview, selections, stage, compression, anchor, fastboot.RepackOptions{
-			Rules:   rules,
-			ForceP1: forceP1,
-		}, rep.Report)
+		result, err := fastboot.Repack(ctx, preview, selections, stage, compression, anchor, rep.Report)
 		if err != nil {
 			return nil, err
-		}
-		if result.AVB.ForcedP1Export && len(result.AVB.SkippedP1Checks) > 0 {
-			skipped := make([]string, 0, len(result.AVB.SkippedP1Checks))
-			for _, item := range result.AVB.SkippedP1Checks {
-				skipped = append(skipped, fmt.Sprintf("%s(%s:%s->%s)", item.Member, item.Kind, item.Before, item.After))
-			}
-			s.logger.Warn("fastboot", apperr.CodePrecheckBlocked, "用户已确认跳过 P1 拦截项并强制导出线刷包",
-				fmt.Sprintf("source=%s output=%s skippedCount=%d skipped=%s", preview.Source, output, len(skipped), strings.Join(skipped, "; ")))
 		}
 		reports := filepath.Join(s.dataRoot, "fastboot-reports")
 		if err := os.MkdirAll(reports, 0755); err != nil {

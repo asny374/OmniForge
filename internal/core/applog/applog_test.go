@@ -45,7 +45,7 @@ func TestLoggerChineseSpacePathAndRotation(t *testing.T) {
 
 	// Advance clock to next day to verify daily rotation
 	currentNow = currentNow.Add(24 * time.Hour)
-	logger.Warn("precheck", "OF-4001", "检测到新增拦截项", "rule=P1")
+	logger.Warn("guard", "OF-4001", "操作已被阻止", "reason=test")
 
 	entries, err := os.ReadDir(logDir)
 	if err != nil {

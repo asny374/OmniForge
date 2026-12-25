@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"omniforge/internal/core/apperr"
-	"omniforge/internal/core/precheck"
 )
 
 const odinManifestFileName = "odin-manifest.json"
@@ -53,7 +52,7 @@ type OdinInspection struct {
 	DeclaredTarName string                      `json:"declaredTarName,omitempty"`
 	ActualTarMD5    string                      `json:"actualTarMd5"`
 	MD5Matched      bool                        `json:"md5Matched"`
-	SamsungVersion  precheck.SamsungVersionInfo `json:"samsungVersion"`
+	SamsungVersion  SamsungVersionInfo          `json:"samsungVersion"`
 	Members         []OdinMemberInfo            `json:"members"`
 	InspectedAt     string                      `json:"inspectedAt"`
 }
@@ -171,7 +170,7 @@ func InspectArchive(ctx context.Context, sourcePath string) (OdinInspection, err
 	}
 
 	actualMD5 := hex.EncodeToString(tarMD5.Sum(nil))
-	verInfo, _ := precheck.ParseSamsungBinaryVersion(filepath.Base(abs))
+	verInfo, _ := ParseSamsungBinaryVersion(filepath.Base(abs))
 
 	return OdinInspection{
 		SourcePath:      abs,

@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"fmt"
 	"path"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -48,7 +47,6 @@ var BuiltinStepDictionary = []StepSpec{
 	{Name: "repack_super", Params: "—（布局抄原包）", Description: "逻辑分区重新合成为 super.img"},
 	{Name: "sign_avb", Params: "key, mode (footer | vbmeta | flags)", Description: "AVB 重签或重建 vbmeta"},
 	{Name: "repack_package", Params: "format", Description: "分区镜像组合成整包（线刷包 / 脚本包等）"},
-	{Name: "precheck", Params: "rules (规则子集，空 = 全部)", Description: "执行第 6 节预检规则集"},
 	{Name: "verify_by_reunpack", Params: "—", Description: "成品解回校验"},
 	{Name: "export", Params: "dest, name_template", Description: "按命名模板导出成品"},
 }
@@ -242,13 +240,6 @@ func validateOverrides(ovr *settings.LayerOverrides, defaultName string) error {
 				"invalid overrides.output_format")
 		}
 	}
-	for ruleID := range ovr.PrecheckRules {
-		if !slices.Contains(settings.AllPrecheckRuleIDs, ruleID) {
-			return apperr.New(apperr.CodeConfigParseFailed,
-				fmt.Sprintf("方案覆盖的预检规则 %s 未定义（有效范围 P1–P8）。", ruleID),
-				"invalid overrides.precheck_rules."+ruleID)
-		}
-	}
 	return nil
 }
 
@@ -261,6 +252,11 @@ func validateSteps(steps []PipelineStep, prefix string, depth int) error {
 		name := strings.TrimSpace(step.Step)
 		if name == "" {
 			return apperr.New(apperr.CodeConfigParseFailed, fmt.Sprintf("步骤 %s 缺少 step 字段。", loc), loc)
+		}
+		if name == "precheck" {
+			return apperr.New(apperr.CodeConfigParseFailed,
+				"precheck 步骤已移除，请删除该步骤",
+				loc)
 		}
 		if !validStepNames[name] {
 			return apperr.New(apperr.CodeConfigParseFailed,

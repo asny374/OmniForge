@@ -129,7 +129,7 @@ func TestBatch55ExportScriptPackageSyncsChecksumsAndVerifiesReadback(t *testing.
 	outDir := filepath.Join(dir, "导出 脚本包 目录")
 	res, err := ExportScriptPackage(ctx, preview, []Replacement{
 		{Member: "rom/images/cust.img", Source: newCustPath},
-	}, outDir, &anchor, RepackOptions{Rules: FilesystemRules{P2: true, P3: true, P4: true}}, nil)
+	}, outDir, &anchor, nil)
 	if err != nil {
 		t.Fatalf("ExportScriptPackage failed: %v", err)
 	}
@@ -163,30 +163,23 @@ func TestBatch55ExportScriptPackageSyncsChecksumsAndVerifiesReadback(t *testing.
 		t.Fatalf("md5sum.xml not synchronized on disk: %v %q", err, string(gotMD5XML))
 	}
 
-	// In-chain boot.img modification must block without ForceP1 and clean up outputDir.
+	// Modifying boot.img exports script package directly without blocking.
 	newBootPath := filepath.Join(dir, "新 boot.img")
-	writeBaselineFixture(t, newBootPath, []byte("modified boot payload"))
-	blockedDir := filepath.Join(dir, "应拦截 目录")
-	_, err = ExportScriptPackage(ctx, preview, []Replacement{
+	newBoot := []byte("modified boot payload")
+	writeBaselineFixture(t, newBootPath, newBoot)
+	modDir := filepath.Join(dir, "替换 boot 目录")
+	modRes, err := ExportScriptPackage(ctx, preview, []Replacement{
 		{Member: "rom/images/boot.img", Source: newBootPath},
-	}, blockedDir, &anchor, RepackOptions{Rules: FilesystemRules{P2: true, P3: true, P4: true}}, nil)
-	if err == nil || apperr.AsError(err).Code != apperr.CodePrecheckBlocked || apperr.AsError(err).RuleID != "P1" {
-		t.Fatalf("expected P1 block on in-chain boot replacement, got: %v", err)
-	}
-	if _, statErr := os.Stat(blockedDir); !os.IsNotExist(statErr) {
-		t.Fatalf("blocked export left output directory behind: %v", statErr)
-	}
-
-	// ForceP1 allows audited script export with skippedP1Checks populated.
-	forcedDir := filepath.Join(dir, "强制 导出 目录")
-	forced, err := ExportScriptPackage(ctx, preview, []Replacement{
-		{Member: "rom/images/boot.img", Source: newBootPath},
-	}, forcedDir, &anchor, RepackOptions{Rules: FilesystemRules{P2: true, P3: true, P4: true}, ForceP1: true}, nil)
+	}, modDir, &anchor, nil)
 	if err != nil {
-		t.Fatalf("forced script export failed: %v", err)
+		t.Fatalf("script export with modified boot failed: %v", err)
 	}
-	if !forced.AVB.ForcedP1Export || len(forced.AVB.SkippedP1Checks) == 0 {
-		t.Fatalf("expected ForcedP1Export and SkippedP1Checks: %+v", forced.AVB)
+	gotNewBoot, err := os.ReadFile(filepath.Join(modDir, "rom", "images", "boot.img"))
+	if err != nil || !bytes.Equal(gotNewBoot, newBoot) {
+		t.Fatalf("exported modified boot.img mismatch: %v", err)
+	}
+	if len(modRes.AVB.Baseline) == 0 {
+		t.Fatalf("expected AVB baseline report in script export: %+v", modRes.AVB)
 	}
 }
 
@@ -231,7 +224,7 @@ func TestBatch55ExportScriptPackageRejectsSymlinksAndCaseCollisions(t *testing.T
 			outDir := filepath.Join(dir, tc.name+"-out")
 			_, err = ExportScriptPackage(ctx, preview, []Replacement{
 				{Member: "rom/images/cust.img", Source: repl},
-			}, outDir, nil, RepackOptions{Rules: FilesystemRules{P2: true, P3: true, P4: true}}, nil)
+			}, outDir, nil, nil)
 			if err == nil || apperr.AsError(err).Code != tc.wantCode {
 				t.Fatalf("got err=%v want code=%s", err, tc.wantCode)
 			}

@@ -31,7 +31,7 @@ type scriptManifestEntry struct {
 // (images/ + flash_all*.bat/.sh scripts + synchronized factory checksum manifests)
 // into a new directory outputDir and verifies every written file and AVB digest by
 // independent readback before returning (Spec Section 3.4, 5, 11.9).
-func ExportScriptPackage(ctx context.Context, preview Preview, replacements []Replacement, outputDir string, anchor *avb.TrustAnchor, opts RepackOptions, report func(float64, string)) (RepackResult, error) {
+func ExportScriptPackage(ctx context.Context, preview Preview, replacements []Replacement, outputDir string, anchor *avb.TrustAnchor, report func(float64, string)) (RepackResult, error) {
 	if strings.TrimSpace(outputDir) == "" {
 		return RepackResult{}, apperr.New(apperr.CodeInvalidPath, "请指定 fastboot 脚本包的导出目录。", "")
 	}
@@ -51,22 +51,13 @@ func ExportScriptPackage(ctx context.Context, preview Preview, replacements []Re
 	for member := range updates {
 		changedImageDirs[path.Dir(member)] = true
 	}
-	filesystems, err := compareReplacementFilesystems(ctx, preview, replacements, updates, scratchParent, opts.Rules, func(percent int) {
-		progress(15+0.19*float64(percent), "正在对比原包与替换镜像的 P2/P3 和 P4")
-	})
-	if err != nil {
-		return RepackResult{}, err
-	}
-	if err := filesystems.blockingError(); err != nil {
-		return RepackResult{}, err
-	}
 	checksums, err := planFactoryChecksums(ctx, preview, updates, changedImageDirs, func(percent int) {
-		progress(34+0.05*float64(percent), "正在核对厂商校验清单和替换镜像")
+		progress(20+0.15*float64(percent), "正在核对厂商校验清单和替换镜像")
 	})
 	if err != nil {
 		return RepackResult{}, err
 	}
-	progress(39, "正在核对替换后的 AVB 签名链")
+	progress(38, "正在读取替换后的 AVB 元数据")
 	audit, err := auditReplacements(ctx, preview, updates, scratchParent)
 	if err != nil {
 		return RepackResult{}, err
@@ -76,18 +67,13 @@ func ExportScriptPackage(ctx context.Context, preview Preview, replacements []Re
 		before, after := AuditTrust(audit.Before, *anchor), AuditTrust(audit.After, *anchor)
 		audit.BeforeTrust, audit.AfterTrust = &before, &after
 		audit.Baseline = compareTrust(before, after)
-		if !opts.ForceP1 {
-			if err := blockAVBRegressions(audit.Baseline); err != nil {
-				return RepackResult{}, err
-			}
-		}
 		overview := affectedBaseline(audit.Before, before, updates)
 		if len(overview.References) > 0 {
 			baseline = newHashAudit(preview.Images, overview, scratchParent)
 		}
 	}
 
-	// Precheck destination volume free space for the unpacked images.
+	// Check destination volume free space for the unpacked images.
 	var estimatedBytes int64
 	for _, img := range preview.Images {
 		if u, ok := updates[img.Member]; ok {
@@ -134,13 +120,12 @@ func ExportScriptPackage(ctx context.Context, preview Preview, replacements []Re
 	}
 
 	result := RepackResult{
-		OutputFormat:     "fastboot_script",
-		SourceSHA256:     preview.SHA256,
-		AVB:              audit,
-		FilesystemChecks: filesystems,
-		ChecksumUpdates:  checksums.updates,
-		ChecksumIssues:   checksums.issues,
-		Unchecked:        []string{"设备信任的公钥与分区内容的 AVB 验证", "设备回滚值与厂商 ARB", "真机刷入与启动"},
+		OutputFormat:    "fastboot_script",
+		SourceSHA256:    preview.SHA256,
+		AVB:             audit,
+		ChecksumUpdates: checksums.updates,
+		ChecksumIssues:  checksums.issues,
+		Unchecked:       []string{"设备信任的公钥与分区内容的 AVB 验证", "设备回滚值与厂商 ARB", "真机刷入与启动"},
 	}
 
 	original, err := scan(ctx, preview.Source, func(percent int) {
@@ -356,18 +341,6 @@ func ExportScriptPackage(ctx context.Context, preview Preview, replacements []Re
 			beforeTrust = *audit.BeforeTrust
 		}
 		result.AVB.Baseline = append(result.AVB.Baseline, compareNewHashes(audit.Before, beforeTrust, hashAudit.report, *audit.AfterTrust)...)
-		if err := blockAVBRegressions(result.AVB.Baseline); err != nil {
-			if !opts.ForceP1 {
-				return RepackResult{}, err
-			}
-			result.AVB.ForcedP1Export = true
-			for _, check := range result.AVB.Baseline {
-				if check.Result == "regression" {
-					result.AVB.SkippedP1Checks = append(result.AVB.SkippedP1Checks, check)
-				}
-			}
-			result.Unchecked = append(result.Unchecked, fmt.Sprintf("用户已确认跳过 %d 项 P1 拦截并强制导出（含 --flags 方案或签名链退化，仅限解锁 BL）", len(result.AVB.SkippedP1Checks)))
-		}
 	}
 	complete = true
 	return result, nil

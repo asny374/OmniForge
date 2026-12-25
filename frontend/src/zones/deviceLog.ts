@@ -259,11 +259,6 @@ function renderDeviceOverviewPanel(app: OmniForgeApp, info: ADBDeviceInfo): stri
         </div>
         <div class="of-super-controls">
           ${
-            info.kernelVersion && info.kernelVersion !== '未读到'
-              ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-send-p5-kernel">内核带入 P5 预检</button>`
-              : ''
-          }
-          ${
             info.deviceCode && info.deviceCode !== '未读到'
               ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-send-scheme-model">机型带入方案匹配</button>`
               : ''
@@ -758,19 +753,6 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     if (propTbody && app.devInfo) {
       propTbody.innerHTML = renderFilteredPropsTableBody(app.devInfo, app.devPropFilter);
     }
-  });
-  root.querySelector('[data-action="dev-send-p5-kernel"]')?.addEventListener('click', () => {
-    const raw = app.devInfo?.kernelVersion ?? '';
-    const m = raw.match(/\d+\.\d+(?:\.\d+)?/);
-    if (!m) return;
-    app.extPcKernelVer = m[0];
-    app.switchZone('projects');
-    app.projectTab = 'verify';
-    app.highlightedAnchor = 'mod-precheck-ext';
-    app.showNotice(`已将设备内核版本 ${m[0]} 带入 P5 EROFS 兼容预检。`);
-    requestAnimationFrame(() =>
-      document.getElementById('mod-precheck-ext')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-    );
   });
   root.querySelector('[data-action="dev-send-scheme-model"]')?.addEventListener('click', () => {
     const code = app.devInfo?.deviceCode ?? '';

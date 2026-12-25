@@ -176,7 +176,7 @@ func TestCheckCompatibilityAndReplay(t *testing.T) {
 		t.Fatalf("expected 3 compatibility issues, got %+v", badCompat)
 	}
 	_, err = Replay(context.Background(), doc, badTree, badCtx, badState, "system", "ext4", filepath.Join(root, "never.zip"))
-	if err == nil || apperr.ToPublic(err).Code != apperr.CodePrecheckBlocked {
+	if err == nil || apperr.ToPublic(err).Code != apperr.CodeBlocked {
 		t.Fatalf("expected OF-4001 on incompatible target, got %v", err)
 	}
 	afterBad, err := os.ReadFile(filepath.Join(badTree, "build.prop"))

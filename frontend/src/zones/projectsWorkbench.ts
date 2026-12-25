@@ -13,7 +13,7 @@ import type {
   TaskCheckpoint,
   TaskSnapshot,
 } from '../types/models';
-import { esc, formatBytes, renderROMInfoSummary, renderWorkTreeSelectHtml } from '../ui/format';
+import { esc, formatBytes, renderROMInfoSummary } from '../ui/format';
 
 const KNOWN_FIRMWARE_PARTS = new Set([
   'abl',
@@ -232,133 +232,6 @@ export function renderROMLookupCard(app: OmniForgeApp): string {
           ? info.recognized
             ? renderROMInfoSummary(info, '离线解析结果')
             : '<p class="of-setting-sub" style="margin-top:8px;">未从输入中识别到已知小米机型代号、版本号或 7 位版本尾码（未知项不做猜测）。</p>'
-          : ''
-      }
-    </div>`;
-}
-
-export function renderExtendedPrecheckCard(app: OmniForgeApp, recentWorkTree: string): string {
-  const effRules = app.state!.effective.precheckRules;
-  const ruleState = (id: string) => (effRules[id]?.value !== false ? '已启用' : '已关闭');
-  const ruleBadge = (id: string) =>
-    `<span class="of-badge ${effRules[id]?.value !== false ? 'of-badge-scheme' : 'of-badge-global'}">${id} ${ruleState(id)}</span>`;
-  const workTree = app.extPcWorkTree || recentWorkTree || app.getActiveEditWorkTree?.() || '';
-  const rep = app.extPcReport;
-  const statusLabel = (s: string) =>
-    s === 'passed' ? '通过' : s === 'warning' ? '警告' : s === 'blocked' ? '拦截' : '已关闭';
-
-  return `
-    <div class="md3-card">
-      <div class="md3-card-header">
-        <div>
-          <h2 class="md3-card-title">扩展预检（P5–P8）</h2>
-          <p class="md3-card-desc">EROFS 内核 · ARB · 三星 Knox · OTA 签名</p>
-        </div>
-        <div class="of-super-controls">
-          ${ruleBadge('P5')} ${ruleBadge('P6')} ${ruleBadge('P7')} ${ruleBadge('P8')}
-        </div>
-      </div>
-
-      <div class="of-grid-2" style="gap:12px;">
-        <div class="md3-card-filled" style="padding:12px;">
-          <div style="font-weight:600; margin-bottom:6px;">P5 · EROFS 压缩与目标内核兼容</div>
-          <div class="of-super-controls">
-            ${renderWorkTreeSelectHtml(app.partitionWorkTrees, workTree, 'data-extpc-wt-select', '从已解包分区选择…')}
-            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-extpc-pick="worktree">手动选目录</button>
-            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-extpc-pick="boot">选原包 boot/kernel</button>
-            ${app.extPcBootImage ? '<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-extpc-clear="boot">清除内核图</button>' : ''}
-            ${
-              app.devInfo?.kernelVersion && app.devInfo.kernelVersion !== '未读到'
-                ? `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="extpc-use-adb-kernel">带入已连设备内核 (${esc(app.devInfo.kernelVersion.split(/[- ]/)[0])})</button>`
-                : ''
-            }
-          </div>
-          <p class="of-setting-sub of-prop-path" style="margin-top:4px;">分区目录　${esc(workTree || '未选择')}</p>
-          <p class="of-setting-sub of-prop-path">内核镜像　${esc(app.extPcBootImage || '未选择（可手填目标内核版本）')}</p>
-          <input type="text" class="md3-input md3-mono" style="width:100%; margin-top:4px;" data-extpc-field="kernelVer" placeholder="或手填目标内核版本，如 5.10.168（big pcluster 需 >= 5.13）" value="${esc(app.extPcKernelVer)}" />
-        </div>
-
-        <div class="md3-card-filled" style="padding:12px;">
-          <div style="font-weight:600; margin-bottom:6px;">P6 · ARB / Rollback Index 对比</div>
-          <div class="of-super-controls">
-            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-extpc-pick="baseAvb">选择原包 vbmeta/镜像</button>
-            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-extpc-pick="candAvb">选择新包 vbmeta/镜像</button>
-            ${app.extPcBaseAVB || app.extPcCandAVB ? '<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-extpc-clear="avb">清除镜像</button>' : ''}
-          </div>
-          <p class="of-setting-sub of-prop-path" style="margin-top:4px;">原包基线　${esc(app.extPcBaseAVB || '未选择')}</p>
-          <p class="of-setting-sub of-prop-path">新包镜像　${esc(app.extPcCandAVB || '未选择')}</p>
-          <input type="text" class="md3-input md3-mono" style="width:100%; margin-top:4px;" data-extpc-field="deviceArb" placeholder="设备当前 rollback 值（留空将诚实标注「未检」）" value="${esc(app.extPcDeviceARB)}" />
-        </div>
-
-        <div class="md3-card-filled" style="padding:12px;">
-          <div style="font-weight:600; margin-bottom:6px;">P7 · 三星专项（Binary 位与 Knox 熔断确认）</div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;margin-bottom:6px;">
-            <input type="checkbox" data-extpc-field="samsungActive" ${app.extPcSamsungActive ? 'checked' : ''} />
-            <span>启用三星专项检查</span>
-          </label>
-          <div style="display:flex; flex-direction:column; gap:6px;">
-            <input type="text" class="md3-input md3-mono" data-extpc-field="samsungBase" placeholder="原包版本号/文件名（如 AP_G998BXXS9EWH1）" value="${esc(app.extPcSamsungBase)}" />
-            <input type="text" class="md3-input md3-mono" data-extpc-field="samsungCand" placeholder="新包版本号/文件名（如 AP_G998BXXU8EWA1）" value="${esc(app.extPcSamsungCand)}" />
-            <input type="text" class="md3-input" data-extpc-field="samsungKnox" placeholder="手动输入：我已知晓Knox熔断风险" value="${esc(app.extPcSamsungKnox)}" />
-          </div>
-        </div>
-
-        <div class="md3-card-filled" style="padding:12px;">
-          <div style="font-weight:600; margin-bottom:6px;">P8 · OTA ZIP 签名检查（testkey 警告）</div>
-          <div class="of-super-controls">
-            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-extpc-pick="ota">选择 OTA ZIP 文件</button>
-            ${app.extPcOTAZip ? '<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-extpc-clear="ota">清除 ZIP</button>' : ''}
-          </div>
-          <p class="of-setting-sub of-prop-path" style="margin-top:6px;">目标 ZIP　${esc(app.extPcOTAZip || '未选择')}</p>
-          <p class="of-setting-sub">检测 OTA 证书是否为 AOSP testkey。</p>
-        </div>
-      </div>
-
-      <div class="of-super-controls" style="margin-top:12px;">
-        <button type="button" class="md3-btn md3-btn-filled" data-action="run-extended-precheck">执行 P5–P8 扩展预检</button>
-        ${rep ? `<button type="button" class="md3-btn md3-btn-outlined" data-result-dir="${esc(rep.reportDir)}">打开预检报告目录</button>` : ''}
-      </div>
-
-      ${
-        rep
-          ? `
-        <div style="margin-top:12px;">
-          <p class="${rep.blockingCount > 0 ? 'of-alert-error' : ''}">
-            扩展预检结果：<strong>${rep.passed ? '无拦截项' : `存在 ${rep.blockingCount} 项拦截`}</strong> · 警告 ${rep.warningCount} 项 · 未检/无法比较 ${rep.uncomparableCount} 项
-          </p>
-          <div class="of-table-wrap" style="margin-top:8px;">
-          <table class="of-table">
-            <thead>
-              <tr><th style="width:72px;">规则</th><th>检查项</th><th style="width:90px;">状态</th><th>详细结论</th></tr>
-            </thead>
-            <tbody>
-              ${rep.rules
-                .map(
-                  (r) => `<tr>
-                <td class="md3-mono"><strong>${esc(r.ruleId)}</strong></td>
-                <td>${esc(r.name)}</td>
-                <td><span class="of-badge ${r.status === 'blocked' ? 'of-badge-project' : r.status === 'warning' ? 'of-badge-global' : 'of-badge-scheme'}">${esc(statusLabel(r.status))}</span></td>
-                <td>
-                  ${
-                    r.findings.length
-                      ? `<ul style="margin:0; padding-left:16px;">${r.findings.map((f) => `<li class="of-setting-sub ${f.severity === 'blocking' ? 'of-alert-error' : ''}">${esc(f.message)}</li>`).join('')}</ul>`
-                      : '<span class="of-setting-sub">无异常项</span>'
-                  }
-                </td>
-              </tr>`,
-                )
-                .join('')}
-            </tbody>
-          </table>
-          </div>
-          <div class="of-setting-sub" style="margin-top:8px; display:flex; flex-direction:column; gap:4px;">
-            ${rep.p5 ? `<div><strong>P5 读取详情：</strong>分区 ${esc(rep.p5.partition || '未指定')}（${esc(rep.p5.filesystem || '未指定')}）· 压缩 ${esc(rep.p5.compressor || 'none')} · pcluster ${rep.p5.pclusterBytes ?? 0} B · 目标内核 ${esc(rep.p5.kernel.versionString)}</div>` : ''}
-            ${rep.p6 ? `<div><strong>P6 读取详情：</strong>原包 rollback=${esc(rep.p6.baselineRollback)} · 新包 rollback=${esc(rep.p6.candidateRollback)} · 设备当前值=${esc(rep.p6.deviceRollback)}（${rep.p6.deviceStatus === 'unchecked' ? '未检' : rep.p6.deviceStatus === 'blocked' ? '拦截' : '通过'}）</div>` : ''}
-            ${rep.p7 ? `<div><strong>P7 读取详情：</strong>原包 Binary=${esc(rep.p7.baseline.found ? `${rep.p7.baseline.binaryChar}(${rep.p7.baseline.binaryLevel})` : '未读到')} · 新包 Binary=${esc(rep.p7.candidate.found ? `${rep.p7.candidate.binaryChar}(${rep.p7.candidate.binaryLevel})` : '未读到')} · Knox 手动确认=${rep.p7.knoxConfirmed ? '已确认' : '未确认'}</div>` : ''}
-            ${rep.p8 ? `<div><strong>P8 读取详情：</strong>OTA ZIP=${rep.p8.isOtaZip ? '是' : '否'} · testkey=${rep.p8.testKeyDetected ? '已检出（官方 recovery 不认）' : '未检出'} · 证书数=${rep.p8.certificates?.length ?? 0}${rep.p8.certificates?.[0] ? `（首张 SHA-256 ${esc(rep.p8.certificates[0].sha256.slice(0, 16))}…）` : ''}</div>` : ''}
-          </div>
-        </div>
-      `
           : ''
       }
     </div>`;
@@ -1152,112 +1025,6 @@ export function renderWorkspaceStorageCard(app: OmniForgeApp): string {
 }
 
 export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement): void {
-  // Extended Precheck P5-P8 actions
-  root.querySelector<HTMLSelectElement>('[data-extpc-wt-select]')?.addEventListener('change', (ev) => {
-    app.extPcWorkTree = (ev.currentTarget as HTMLSelectElement).value;
-    app.render();
-  });
-  root.querySelector('[data-action="extpc-use-adb-kernel"]')?.addEventListener('click', () => {
-    const raw = app.devInfo?.kernelVersion ?? '';
-    const m = raw.match(/\d+\.\d+(?:\.\d+)?/);
-    if (m) {
-      app.extPcKernelVer = m[0];
-      app.showNotice(`已带入已连接设备内核版本：${m[0]}`);
-      app.render();
-    }
-  });
-  root.querySelectorAll<HTMLButtonElement>('[data-extpc-pick]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const kind = btn.dataset.extpcPick!;
-      if (kind === 'worktree') {
-        const picked = await Backend.pickDirectoryDialog(
-          '选择要执行 P5 EROFS 兼容检查的已解包分区目录',
-          app.state?.settings.paths.projectsDir ?? '',
-        );
-        if (picked.error) return app.showError(picked.error);
-        if (picked.data) {
-          app.extPcWorkTree = picked.data;
-          app.render();
-        }
-      } else if (kind === 'boot') {
-        const picked = await Backend.pickExtendedPrecheckFile('boot');
-        if (picked.error) return app.showError(picked.error);
-        if (picked.data) {
-          app.extPcBootImage = picked.data;
-          app.render();
-        }
-      } else if (kind === 'baseAvb' || kind === 'candAvb') {
-        const picked = await Backend.pickExtendedPrecheckFile('avb');
-        if (picked.error) return app.showError(picked.error);
-        if (picked.data) {
-          if (kind === 'baseAvb') app.extPcBaseAVB = picked.data;
-          else app.extPcCandAVB = picked.data;
-          app.render();
-        }
-      } else if (kind === 'ota') {
-        const picked = await Backend.pickExtendedPrecheckFile('ota');
-        if (picked.error) return app.showError(picked.error);
-        if (picked.data) {
-          app.extPcOTAZip = picked.data;
-          app.render();
-        }
-      }
-    });
-  });
-  root.querySelectorAll<HTMLButtonElement>('[data-extpc-clear]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const what = btn.dataset.extpcClear!;
-      if (what === 'boot') app.extPcBootImage = '';
-      else if (what === 'avb') {
-        app.extPcBaseAVB = '';
-        app.extPcCandAVB = '';
-      } else if (what === 'ota') app.extPcOTAZip = '';
-      app.render();
-    });
-  });
-  root.querySelectorAll<HTMLInputElement>('[data-extpc-field]').forEach((inp) => {
-    const f = inp.dataset.extpcField!;
-    if (inp.type === 'checkbox') {
-      inp.addEventListener('change', () => {
-        if (f === 'samsungActive') app.extPcSamsungActive = inp.checked;
-      });
-    } else {
-      inp.addEventListener('input', () => {
-        if (f === 'kernelVer') app.extPcKernelVer = inp.value;
-        else if (f === 'deviceArb') app.extPcDeviceARB = inp.value;
-        else if (f === 'samsungBase') app.extPcSamsungBase = inp.value;
-        else if (f === 'samsungCand') app.extPcSamsungCand = inp.value;
-        else if (f === 'samsungKnox') app.extPcSamsungKnox = inp.value;
-      });
-    }
-  });
-  root.querySelector('[data-action="run-extended-precheck"]')?.addEventListener('click', async () => {
-    const workTree = app.extPcWorkTree || app.getActiveEditWorkTree();
-    const res = await Backend.runExtendedPrecheck({
-      workTree: workTree || undefined,
-      bootImagePath: app.extPcBootImage || undefined,
-      targetKernelVersion: app.extPcKernelVer.trim() || undefined,
-      baselineAvbImagePath: app.extPcBaseAVB || undefined,
-      candidateAvbImagePath: app.extPcCandAVB || undefined,
-      deviceRollbackText: app.extPcDeviceARB.trim() || undefined,
-      samsungActive: app.extPcSamsungActive,
-      samsungBaselineVersion: app.extPcSamsungBase.trim() || undefined,
-      samsungCandidateVersion: app.extPcSamsungCand.trim() || undefined,
-      samsungKnoxConfirmation: app.extPcSamsungKnox.trim() || undefined,
-      otaZipPath: app.extPcOTAZip || undefined,
-    });
-    if (res.error) return app.showError(res.error);
-    if (res.data) {
-      app.extPcReport = res.data;
-      if (res.data.blockingCount > 0) {
-        app.showNotice(`扩展预检完成：存在 ${res.data.blockingCount} 项拦截、${res.data.warningCount} 项警告。`);
-      } else {
-        app.showNotice(`扩展预检完成：无拦截项（警告 ${res.data.warningCount} 项）。`);
-      }
-      app.render();
-    }
-  });
-
   // Checkpoints & Project Audit LogViewer actions (Batch 75)
   root.querySelector('[data-action="cp-refresh"]')?.addEventListener('click', async () => {
     const res = await Backend.listTaskCheckpoints();
@@ -1923,11 +1690,6 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
         app.studioWorkTreeManual = false;
         app.studioManualFilesystem = '';
         app.studioManualPartition = '';
-        app.partitionPrecheck = null;
-        app.ext4ForceExport = false;
-      }
-      if (app.partitionPrecheck && isDeletedPath(app.partitionPrecheck.workTreeDir)) {
-        app.partitionPrecheck = null;
       }
       if (app.debloatWorkTree && isDeletedPath(app.debloatWorkTree)) {
         app.debloatWorkTree = '';
@@ -1954,10 +1716,6 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
       if (app.recipeReplayTarget && isDeletedPath(app.recipeReplayTarget)) {
         app.recipeReplayTarget = '';
         app.recipeCompat = null;
-      }
-      if (app.extPcWorkTree && isDeletedPath(app.extPcWorkTree)) {
-        app.extPcWorkTree = '';
-        app.extPcReport = null;
       }
       if (app.fstabRootDir && isDeletedPath(app.fstabRootDir)) {
         app.fstabRootDir = '';

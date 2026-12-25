@@ -196,39 +196,56 @@ func snapshotProject(ctx context.Context, workTree, dest string, bundle *fsctx.C
 		if strings.ContainsAny(rel, "\r\n") {
 			return apperr.New(apperr.CodeInvalidPath, "文件名无法写入 EROFS 权限清单。", rel)
 		}
-		cfg, ok := bundle.FsConfig[key]
-		if !ok {
-			return apperr.New(apperr.CodeContextMissing, "节点缺少 fs_config 权限记录。请先运行 P2/P3 预检。", rel)
-		}
-		expected.FsConfig[key] = cfg
-		if label := bundle.FileContexts[key]; label != "" {
-			expected.FileContexts[key] = label
-		}
 		target := filepath.Join(dest, filepath.FromSlash(rel))
+		nodeType := "file"
 		switch {
 		case entry.IsDir():
-			return os.Mkdir(target, 0755)
+			nodeType = "dir"
+			if err := os.Mkdir(target, 0755); err != nil {
+				return err
+			}
 		case entry.Type()&fs.ModeSymlink != 0:
+			nodeType = "symlink"
 			link, err := root.Readlink(rel)
 			if err != nil {
 				return err
 			}
 			link = filepath.ToSlash(link)
 			expected.Symlinks[key] = link
-			return cygsymlink.Write(target, link)
+			if err := cygsymlink.Write(target, link); err != nil {
+				return err
+			}
 		case entry.Type().IsRegular():
 			if err := copyProjectFile(ctx, root, rel, entry, target); err != nil {
 				return err
 			}
 			link, isLink, err := cygsymlink.Read(target)
-			if err != nil || !isLink {
+			if err != nil {
 				return err
 			}
-			expected.Symlinks[key] = link
-			return cygsymlink.Write(target, link)
+			if isLink {
+				nodeType = "symlink"
+				expected.Symlinks[key] = link
+				if err := cygsymlink.Write(target, link); err != nil {
+					return err
+				}
+			}
 		default:
-			return apperr.New(apperr.CodeUnsupportedFormat, "当前 EROFS 回打包无法写入此类型的节点。", rel)
+			return apperr.New(apperr.CodeUnsupportedFormat, "当前回打包不支持该节点类型", rel)
 		}
+		cfg, ok := bundle.FsConfig[key]
+		if !ok {
+			cfg = fsctx.InferFsConfig(key, nodeType)
+		}
+		expected.FsConfig[key] = cfg
+		label := bundle.FileContexts[key]
+		if label == "" {
+			label = bundle.InferSELinuxLabel(key)
+		}
+		if label != "" {
+			expected.FileContexts[key] = label
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

@@ -12,10 +12,8 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"omniforge/internal/core/applog"
 	"omniforge/internal/core/avb"
 	"omniforge/internal/core/fastboot"
 	"omniforge/internal/core/taskqueue"
@@ -91,10 +89,10 @@ func TestBatch55ExportFastbootScriptPackageAndFactoryResetCleanup(t *testing.T) 
 	newCustPath := filepath.Join(root, "修改 cust.img")
 	writeP1Fixture(t, newCustPath, newCust)
 
-	// 1. Export fastboot script package for unchained cust.img.
+	// 1. Export fastboot script package for cust.img.
 	task := waitImageTestTask(t, svc, svc.ExportFastbootScriptPackage(previewTask.ID, []fastboot.Replacement{
 		{Member: custMember, Source: newCustPath},
-	}, output, true, &anchor, false))
+	}, output, &anchor))
 	if task.Status != taskqueue.StatusSucceeded {
 		t.Fatalf("ExportFastbootScriptPackage failed: %+v", task.PublicError)
 	}
@@ -115,34 +113,20 @@ func TestBatch55ExportFastbootScriptPackageAndFactoryResetCleanup(t *testing.T) 
 		t.Fatalf("missing script export report: %v", err)
 	}
 
-	// 2. Modifying in-chain boot.img blocks when forceP1=false and succeeds with audit warning when forceP1=true.
+	// 2. Modifying boot.img also exports script package directly without blocking.
 	newBootPath := filepath.Join(root, "修改 boot.img")
 	writeP1Fixture(t, newBootPath, []byte("modified boot payload"))
-	blocked := waitImageTestTask(t, svc, svc.ExportFastbootScriptPackage(previewTask.ID, []fastboot.Replacement{
+	second := waitImageTestTask(t, svc, svc.ExportFastbootScriptPackage(previewTask.ID, []fastboot.Replacement{
 		{Member: bootMember, Source: newBootPath},
-	}, output, true, &anchor, false))
-	if blocked.Status != taskqueue.StatusFailed || blocked.PublicError == nil || blocked.PublicError.RuleID != "P1" {
-		t.Fatalf("expected P1 block on script export, got status=%s err=%+v", blocked.Status, blocked.PublicError)
+	}, output, &anchor))
+	if second.Status != taskqueue.StatusSucceeded {
+		t.Fatalf("second script export failed: %+v", second.PublicError)
 	}
-
-	forced := waitImageTestTask(t, svc, svc.ExportFastbootScriptPackage(previewTask.ID, []fastboot.Replacement{
-		{Member: bootMember, Source: newBootPath},
-	}, output, true, &anchor, true))
-	if forced.Status != taskqueue.StatusSucceeded {
-		t.Fatalf("forced script export failed: %+v", forced.PublicError)
-	}
-	forcedExport := forced.ResultData.(fastbootRepackExport)
-	if !forcedExport.AVB.ForcedP1Export || len(forcedExport.AVB.SkippedP1Checks) == 0 {
-		t.Fatalf("expected ForcedP1Export in forced script export: %+v", forcedExport.AVB)
-	}
-	logs := svc.QueryAppLogs(applog.Filter{Keyword: "强制导出 fastboot 脚本包", Limit: 20})
-	if !logs.OK || len(logs.Data) == 0 || !strings.Contains(logs.Data[0].Message, "强制导出 fastboot 脚本包") {
-		t.Fatalf("missing forced script export audit log: %+v", logs)
-	}
+	secondExport := second.ResultData.(fastbootRepackExport)
 
 	// 3. FactoryReset must remove all exported script package directories cleanly.
 	parentDir1 := filepath.Dir(exported.PackageDir)
-	parentDir2 := filepath.Dir(forcedExport.PackageDir)
+	parentDir2 := filepath.Dir(secondExport.PackageDir)
 	resetResp := svc.FactoryReset(factoryResetConfirmation)
 	if !resetResp.OK {
 		t.Fatalf("FactoryReset failed: %+v", resetResp.Error)

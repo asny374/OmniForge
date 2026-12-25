@@ -56,8 +56,8 @@ func TestLogcatFilterReadOnlyWhitelist(t *testing.T) {
 	// Verify StreamLogcat returns apperr before dialing when a write flag like -c is passed.
 	client := &Client{Backend: BackendTCP, ServerAddr: "127.0.0.1:1"}
 	err := client.StreamLogcat(context.Background(), "SER123", "-c", func(string) {})
-	if err == nil || apperr.AsError(err).Code != apperr.CodePrecheckBlocked {
-		t.Fatalf("expected CodePrecheckBlocked for -c flag, got %v", err)
+	if err == nil || apperr.AsError(err).Code != apperr.CodeBlocked {
+		t.Fatalf("expected CodeBlocked for -c flag, got %v", err)
 	}
 }
 
