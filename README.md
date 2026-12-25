@@ -1,6 +1,6 @@
 # OmniForge
 
-OmniForge 只负责解包、修改、打包安卓固件，不负责校验；产物能否刷入、能否通过校验由使用方自行判断。
+OmniForge 可以解包、修改、打包安卓固件。
 
 Windows 11（x64）安卓固件拆解、编辑、AVB 签名与打包桌面工作台（Go + Wails v2 + TypeScript）。
 
