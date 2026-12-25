@@ -59,6 +59,8 @@ export interface UpdateCheckResult {
   latestTag: string;
   updateAvailable: boolean;
   isDevBuild: boolean;
+  skipped?: boolean;
+  checkSource?: string;
   releaseName: string;
   releaseNotes: string;
   publishedAt: string;
@@ -226,6 +228,7 @@ export interface BootstrapState {
   projectsDisk?: DiskSpaceInfo;
   goVersion: string;
   tasks: TaskSnapshot[];
+  startupNotices?: string[];
 }
 
 export interface SelfCheckReport {

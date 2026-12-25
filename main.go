@@ -12,6 +12,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 
 	"omniforge/internal/app"
+	"omniforge/internal/core/sysinfo"
 )
 
 //go:embed all:frontend/dist
@@ -30,12 +31,25 @@ func resolveDataRoot() string {
 	return filepath.Join(wd, "OmniForge_Data")
 }
 
+const appWindowTitle = "OmniForge 安卓改包工作台"
+
 func main() {
 	dataRoot := resolveDataRoot()
 	absDataRoot, err := filepath.Abs(filepath.Clean(dataRoot))
 	if err == nil {
 		dataRoot = absDataRoot
 	}
+
+	instLock, alreadyRunning, lockErr := sysinfo.AcquireSingleInstance(dataRoot)
+	if lockErr == nil && alreadyRunning {
+		sysinfo.FocusExistingWindow(appWindowTitle)
+		sysinfo.ShowInfoMessageBox("OmniForge", "OmniForge 已在运行，已切换至已有窗口。为防止同时写入同一数据目录，本次启动已退出。")
+		os.Exit(0)
+	}
+	if instLock != nil {
+		defer instLock.Release()
+	}
+
 	webviewDataDir, err := app.EnsureInternalDataDir(dataRoot, "webview2")
 	if err != nil {
 		webviewDataDir = filepath.Join(dataRoot, ".internal", "webview2")
@@ -49,7 +63,7 @@ func main() {
 	}
 
 	err = wails.Run(&options.App{
-		Title:     "OmniForge 安卓改包工作台",
+		Title:     appWindowTitle,
 		Width:     1240,
 		Height:    780,
 		MinWidth:  960,

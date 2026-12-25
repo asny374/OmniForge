@@ -1,6 +1,6 @@
 // Package updater implements pure-Go GitHub Releases update checking,
-// SHA-256 verified update staging, and safe in-place replacement script generation.
-// It has zero GUI/Wails dependencies so it adheres to Spec Section 0/2/12.
+// SHA-256 verified update staging, crash/power-loss recovery, and safe in-place
+// replacement script generation. Zero GUI/Wails dependencies (Spec Section 0/2/12).
 package updater
 
 import (
@@ -10,9 +10,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,6 +34,7 @@ import (
 const (
 	DefaultRepoOwner       = "asny374"
 	DefaultRepoName        = "OmniForge"
+	DefaultWebBaseURL      = "https://github.com"
 	DefaultAPIBaseURL      = "https://api.github.com"
 	DefaultReleasesPageURL = "https://github.com/asny374/OmniForge/releases"
 
@@ -53,7 +57,11 @@ type SemVer struct {
 	Raw        string
 }
 
-var semverRe = regexp.MustCompile(`^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$`)
+var (
+	semverRe   = regexp.MustCompile(`^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$`)
+	htmlTagRe  = regexp.MustCompile(`<[^>]+>`)
+	blankLines = regexp.MustCompile(`\n{3,}`)
+)
 
 // ParseVersion parses a semver string with optional leading 'v'.
 func ParseVersion(raw string) (SemVer, error) {
@@ -204,8 +212,10 @@ type CheckOptions struct {
 	CurrentVersion string
 	Owner          string
 	Repo           string
-	APIBaseURL     string
+	WebBaseURL     string // Preferred non-API host (default https://github.com)
+	APIBaseURL     string // Fallback REST API host (default https://api.github.com)
 	HTTPClient     *http.Client
+	ForceCheckDev  bool // When false (default), 0.0.0-dev builds skip update checking cleanly
 }
 
 // CheckResult summarizes the outcome of checking GitHub Releases for updates.
@@ -215,6 +225,8 @@ type CheckResult struct {
 	LatestTag        string `json:"latestTag"`
 	UpdateAvailable  bool   `json:"updateAvailable"`
 	IsDevBuild       bool   `json:"isDevBuild"`
+	Skipped          bool   `json:"skipped,omitempty"`
+	CheckSource      string `json:"checkSource,omitempty"` // "web_redirect" | "github_api" | "skipped_dev"
 	ReleaseName      string `json:"releaseName"`
 	ReleaseNotes     string `json:"releaseNotes"`
 	PublishedAt      string `json:"publishedAt"`
@@ -243,7 +255,23 @@ type githubReleaseResponse struct {
 	Assets      []githubReleaseAsset `json:"assets"`
 }
 
-// CheckLatest queries GitHub Releases API for the latest published release and compares it to CurrentVersion.
+type atomFeed struct {
+	Entries []atomEntry `xml:"entry"`
+}
+
+type atomEntry struct {
+	Title   string `xml:"title"`
+	Updated string `xml:"updated"`
+	Content string `xml:"content"`
+	Link    struct {
+		Href string `xml:"href,attr"`
+	} `xml:"link"`
+}
+
+// CheckLatest checks the latest published OmniForge release.
+// Dev builds (0.0.0-dev+...) skip network checks unless ForceCheckDev is true.
+// For release builds, it prefers GitHub's non-API releases/latest redirect + releases.atom feed
+// (avoiding the 60 req/hr unauthenticated GitHub API rate limit) and falls back to the REST API.
 func CheckLatest(ctx context.Context, opts CheckOptions) (CheckResult, error) {
 	owner := strings.TrimSpace(opts.Owner)
 	if owner == "" {
@@ -253,15 +281,260 @@ func CheckLatest(ctx context.Context, opts CheckOptions) (CheckResult, error) {
 	if repo == "" {
 		repo = DefaultRepoName
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(opts.APIBaseURL), "/")
-	if baseURL == "" {
-		baseURL = DefaultAPIBaseURL
+
+	curVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(opts.CurrentVersion), "v"), "V")
+	if curVer == "" {
+		curVer = "0.0.0-dev"
 	}
+	isDev := IsDevVersion(curVer)
+	if isDev && !opts.ForceCheckDev {
+		return CheckResult{
+			CurrentVersion: curVer,
+			IsDevBuild:     true,
+			Skipped:        true,
+			CheckSource:    "skipped_dev",
+			ReleaseURL:     fmt.Sprintf("https://github.com/%s/%s/releases", owner, repo),
+			CheckedAt:      time.Now().Format("2006-01-02 15:04:05"),
+		}, nil
+	}
+
 	client := opts.HTTPClient
 	if client == nil {
 		client = defaultHTTPClient(DefaultCheckTimeout)
 	}
 
+	// If caller explicitly passed a custom APIBaseURL without WebBaseURL (e.g. REST API mock test),
+	// use REST API directly; otherwise prefer zero-quota web redirect + Atom feed first.
+	explicitAPIOnly := strings.TrimSpace(opts.APIBaseURL) != "" && strings.TrimSpace(opts.WebBaseURL) == ""
+	var webErr error
+	if !explicitAPIOnly {
+		webBase := strings.TrimRight(strings.TrimSpace(opts.WebBaseURL), "/")
+		if webBase == "" {
+			webBase = DefaultWebBaseURL
+		}
+		if res, err := checkViaWebRedirectAndAtom(ctx, client, webBase, owner, repo, curVer, isDev); err == nil {
+			return res, nil
+		} else {
+			webErr = err
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return CheckResult{}, apperr.New(apperr.CodeTaskCancelled, "已取消检查更新。", "")
+			}
+		}
+	}
+
+	apiBase := strings.TrimRight(strings.TrimSpace(opts.APIBaseURL), "/")
+	if apiBase == "" {
+		apiBase = DefaultAPIBaseURL
+	}
+	res, apiErr := checkViaGitHubAPI(ctx, client, apiBase, owner, repo, curVer, isDev)
+	if apiErr != nil {
+		// If web error was a clearer network/timeout diagnosis and API failed similarly, return API's classified error.
+		_ = webErr
+		return CheckResult{}, apiErr
+	}
+	return res, nil
+}
+
+func checkViaWebRedirectAndAtom(
+	ctx context.Context,
+	baseClient *http.Client,
+	webBase, owner, repo, curVer string,
+	isDev bool,
+) (CheckResult, error) {
+	noRedirectClient := *baseClient
+	noRedirectClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	latestURL := fmt.Sprintf("%s/%s/%s/releases/latest", webBase, url.PathEscape(owner), url.PathEscape(repo))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	req.Header.Set("User-Agent", userAgent(curVer))
+
+	resp, err := noRedirectClient.Do(req)
+	if err != nil {
+		return CheckResult{}, classifyNetworkError(err, latestURL, "检查更新")
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
+		return CheckResult{}, apperr.New(apperr.CodeToolTimeout, "GitHub 访问频率受限（限流），请稍后再试或点击下方按钮前往 Release 页面查看。", latestURL)
+	}
+	if resp.StatusCode != http.StatusFound && resp.StatusCode != http.StatusMovedPermanently && resp.StatusCode != http.StatusTemporaryRedirect && resp.StatusCode != http.StatusPermanentRedirect {
+		return CheckResult{}, fmt.Errorf("unexpected status %d from %s", resp.StatusCode, latestURL)
+	}
+
+	loc := strings.TrimSpace(resp.Header.Get("Location"))
+	tag := extractTagFromReleaseLocation(loc)
+	if tag == "" {
+		return CheckResult{}, fmt.Errorf("could not parse tag from Location %q", loc)
+	}
+	latestSV, err := ParseVersion(tag)
+	if err != nil {
+		return CheckResult{}, err
+	}
+
+	releaseURL := loc
+	if strings.HasPrefix(releaseURL, "/") {
+		releaseURL = webBase + releaseURL
+	}
+	if releaseURL == "" {
+		releaseURL = fmt.Sprintf("%s/%s/%s/releases/tag/%s", webBase, owner, repo, tag)
+	}
+
+	releaseName := "OmniForge " + tag
+	publishedAt := ""
+	releaseNotes := ""
+
+	// Best-effort Atom feed fetch (also zero API rate limit) for release notes & published timestamp.
+	atomURL := fmt.Sprintf("%s/%s/%s/releases.atom", webBase, url.PathEscape(owner), url.PathEscape(repo))
+	if entry, ok := fetchAtomEntryForTag(ctx, baseClient, atomURL, curVer, tag); ok {
+		if strings.TrimSpace(entry.Title) != "" {
+			releaseName = strings.TrimSpace(entry.Title)
+		}
+		publishedAt = strings.TrimSpace(entry.Updated)
+		releaseNotes = stripAtomHTML(entry.Content)
+	}
+
+	// Probe standard release assets (OmniForge-v<ver>-win-x64.zip & SHA256SUMS.txt) via HEAD.
+	assetName := fmt.Sprintf("OmniForge-v%s-win-x64.zip", latestSV.Raw)
+	dlBase := fmt.Sprintf("%s/%s/%s/releases/download/%s", webBase, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(tag))
+	assetURL := dlBase + "/" + assetName
+	checksumsURL := dlBase + "/SHA256SUMS.txt"
+
+	assetSize, assetOK := probeAssetHead(ctx, baseClient, assetURL, curVer)
+	if !assetOK {
+		// Fall back to REST API if asset name doesn't match the standard template.
+		return CheckResult{}, fmt.Errorf("standard asset %s not confirmed via HEAD", assetName)
+	}
+	if _, sumOK := probeAssetHead(ctx, baseClient, checksumsURL, curVer); !sumOK {
+		checksumsURL = ""
+	}
+
+	updateAvailable := false
+	if !isDev {
+		if cmp, cmpErr := CompareVersions(curVer, latestSV.Raw); cmpErr == nil && cmp < 0 {
+			updateAvailable = true
+		}
+	}
+
+	return CheckResult{
+		CurrentVersion:   curVer,
+		LatestVersion:    latestSV.Raw,
+		LatestTag:        tag,
+		UpdateAvailable:  updateAvailable,
+		IsDevBuild:       isDev,
+		CheckSource:      "web_redirect",
+		ReleaseName:      releaseName,
+		ReleaseNotes:     releaseNotes,
+		PublishedAt:      publishedAt,
+		ReleaseURL:       releaseURL,
+		AssetName:        assetName,
+		AssetDownloadURL: assetURL,
+		AssetSizeBytes:   assetSize,
+		ChecksumsURL:     checksumsURL,
+		CheckedAt:        time.Now().Format("2006-01-02 15:04:05"),
+	}, nil
+}
+
+func extractTagFromReleaseLocation(loc string) string {
+	trimmed := strings.TrimSpace(loc)
+	idx := strings.LastIndex(trimmed, "/releases/tag/")
+	if idx < 0 {
+		return ""
+	}
+	tag := trimmed[idx+len("/releases/tag/"):]
+	if q := strings.IndexAny(tag, "?#"); q >= 0 {
+		tag = tag[:q]
+	}
+	tag = strings.Trim(tag, "/")
+	if unesc, err := url.PathUnescape(tag); err == nil {
+		tag = unesc
+	}
+	return strings.TrimSpace(tag)
+}
+
+func fetchAtomEntryForTag(ctx context.Context, client *http.Client, atomURL, curVer, tag string) (atomEntry, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, atomURL, nil)
+	if err != nil {
+		return atomEntry{}, false
+	}
+	req.Header.Set("User-Agent", userAgent(curVer))
+	req.Header.Set("Accept", "application/atom+xml, application/xml, text/xml")
+	resp, err := client.Do(req)
+	if err != nil {
+		return atomEntry{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return atomEntry{}, false
+	}
+	var feed atomFeed
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&feed); err != nil {
+		return atomEntry{}, false
+	}
+	suffix := "/releases/tag/" + strings.ToLower(tag)
+	for _, e := range feed.Entries {
+		if strings.HasSuffix(strings.ToLower(strings.TrimRight(e.Link.Href, "/")), suffix) ||
+			strings.Contains(strings.ToLower(e.Title), strings.ToLower(tag)) {
+			return e, true
+		}
+	}
+	if len(feed.Entries) > 0 {
+		return feed.Entries[0], true
+	}
+	return atomEntry{}, false
+}
+
+func stripAtomHTML(raw string) string {
+	s := strings.ReplaceAll(raw, "<br/>", "\n")
+	s = strings.ReplaceAll(s, "<br />", "\n")
+	s = strings.ReplaceAll(s, "<br>", "\n")
+	s = strings.ReplaceAll(s, "</li>", "\n")
+	s = strings.ReplaceAll(s, "</p>", "\n")
+	s = strings.ReplaceAll(s, "</h3>", "\n")
+	s = strings.ReplaceAll(s, "</h2>", "\n")
+	s = strings.ReplaceAll(s, "<li>", "- ")
+	s = htmlTagRe.ReplaceAllString(s, "")
+	s = html.UnescapeString(s)
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return blankLines.ReplaceAllString(strings.Join(out, "\n"), "\n\n")
+}
+
+func probeAssetHead(ctx context.Context, client *http.Client, rawURL, curVer string) (int64, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil)
+	if err != nil {
+		return 0, false
+	}
+	req.Header.Set("User-Agent", userAgent(curVer))
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp.ContentLength, true
+	}
+	return 0, false
+}
+
+func checkViaGitHubAPI(
+	ctx context.Context,
+	client *http.Client,
+	baseURL, owner, repo, curVer string,
+	isDev bool,
+) (CheckResult, error) {
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/releases/latest", baseURL, url.PathEscape(owner), url.PathEscape(repo))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -269,14 +542,11 @@ func CheckLatest(ctx context.Context, opts CheckOptions) (CheckResult, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", userAgent(opts.CurrentVersion))
+	req.Header.Set("User-Agent", userAgent(curVer))
 
 	resp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			return CheckResult{}, apperr.New(apperr.CodeTaskCancelled, "已取消检查更新。", "")
-		}
-		return CheckResult{}, apperr.Wrap(apperr.CodeToolNonZeroExit, "无法连接到 GitHub 检查更新，请检查网络或代理设置后重试。", endpoint, err)
+		return CheckResult{}, classifyNetworkError(err, endpoint, "检查更新")
 	}
 	defer resp.Body.Close()
 
@@ -284,10 +554,10 @@ func CheckLatest(ctx context.Context, opts CheckOptions) (CheckResult, error) {
 		return CheckResult{}, apperr.New(apperr.CodeFileNotFound, "暂未在 GitHub Releases 找到已发布的正式版本。", fmt.Sprintf("status=404 url=%s", endpoint))
 	}
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		return CheckResult{}, apperr.New(apperr.CodeToolTimeout, "GitHub API 访问频率受限，请稍后再试或直接前往 Release 页面查看。", fmt.Sprintf("status=%d url=%s", resp.StatusCode, endpoint))
+		return CheckResult{}, apperr.New(apperr.CodeToolTimeout, "GitHub API 访问频率受限（限流），请稍后再试或点击下方按钮前往 Release 页面手动下载。", fmt.Sprintf("status=%d url=%s", resp.StatusCode, endpoint))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return CheckResult{}, apperr.New(apperr.CodeToolNonZeroExit, fmt.Sprintf("GitHub 更新服务返回异常状态码 (%d)，请稍后重试。", resp.StatusCode), fmt.Sprintf("status=%d url=%s", resp.StatusCode, endpoint))
+		return CheckResult{}, apperr.New(apperr.CodeToolNonZeroExit, fmt.Sprintf("GitHub 更新服务返回异常状态码 (%d)，请稍后重试或前往 Release 页面手动下载。", resp.StatusCode), fmt.Sprintf("status=%d url=%s", resp.StatusCode, endpoint))
 	}
 
 	var rel githubReleaseResponse
@@ -304,11 +574,6 @@ func CheckLatest(ctx context.Context, opts CheckOptions) (CheckResult, error) {
 		return CheckResult{}, apperr.Wrap(apperr.CodeToolOutputBroken, fmt.Sprintf("最新版本标签 %q 不是有效的语义化版本号。", latestTag), endpoint, err)
 	}
 
-	curVer := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(opts.CurrentVersion), "v"), "V")
-	if curVer == "" {
-		curVer = "0.0.0-dev"
-	}
-	isDev := IsDevVersion(curVer)
 	updateAvailable := false
 	if !isDev {
 		if cmp, cmpErr := CompareVersions(curVer, latestSV.Raw); cmpErr == nil && cmp < 0 {
@@ -332,6 +597,7 @@ func CheckLatest(ctx context.Context, opts CheckOptions) (CheckResult, error) {
 		LatestTag:       latestTag,
 		UpdateAvailable: updateAvailable,
 		IsDevBuild:      isDev,
+		CheckSource:     "github_api",
 		ReleaseName:     releaseName,
 		ReleaseNotes:    strings.TrimSpace(rel.Body),
 		PublishedAt:     strings.TrimSpace(rel.PublishedAt),
@@ -345,6 +611,27 @@ func CheckLatest(ctx context.Context, opts CheckOptions) (CheckResult, error) {
 		res.AssetSizeBytes = pkgAsset.Size
 	}
 	return res, nil
+}
+
+func classifyNetworkError(err error, endpoint, action string) *apperr.Error {
+	if errors.Is(err, context.Canceled) {
+		return apperr.New(apperr.CodeTaskCancelled, fmt.Sprintf("已取消%s。", action), endpoint)
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return apperr.Wrap(
+			apperr.CodeToolTimeout,
+			fmt.Sprintf("%s超时（连接 GitHub 无响应），请检查网络或系统代理后重试，也可点击下方按钮前往 Release 页面手动下载。", action),
+			endpoint,
+			err,
+		)
+	}
+	return apperr.Wrap(
+		apperr.CodeToolNonZeroExit,
+		fmt.Sprintf("网络不通，无法连接 GitHub 完成%s，请检查网络连接或系统代理设置后重试，也可前往 Release 页面手动下载。", action),
+		endpoint,
+		err,
+	)
 }
 
 func selectReleaseAssets(assets []githubReleaseAsset) (*githubReleaseAsset, string) {
@@ -428,6 +715,8 @@ type DownloadRequest struct {
 
 // DownloadOptions controls where and how an update package is downloaded and staged.
 type DownloadOptions struct {
+	InstallDir     string
+	DataRoot       string
 	StagingRoot    string
 	CurrentVersion string
 	HTTPClient     *http.Client
@@ -457,8 +746,9 @@ type StagedUpdate struct {
 	DownloadedAt   string   `json:"downloadedAt"`
 }
 
-// DownloadAndStage downloads the update archive and SHA256SUMS.txt, verifies the SHA-256 digest,
-// and safely extracts only OmniForge.exe and plugins/ into StagingRoot without touching OmniForge_Data.
+// DownloadAndStage probes target writability & disk space FIRST, then downloads the archive and
+// SHA256SUMS.txt, verifies SHA-256 integrity, records update_state.json phases, and safely extracts
+// ONLY OmniForge.exe and plugins/ into StagingRoot without touching OmniForge_Data.
 func DownloadAndStage(ctx context.Context, req DownloadRequest, opts DownloadOptions, onProgress func(DownloadProgress)) (*StagedUpdate, error) {
 	report := func(pct float64, text string, done, total int64) {
 		if onProgress != nil {
@@ -491,6 +781,13 @@ func DownloadAndStage(ctx context.Context, req DownloadRequest, opts DownloadOpt
 	if stagingRoot == "" {
 		return nil, apperr.New(apperr.CodeInvalidPath, "更新暂存目录路径无效。", "empty stagingRoot")
 	}
+
+	// Precheck write permission & 3x disk space BEFORE downloading anything.
+	report(2, "正在检查安装目录写权限与磁盘剩余空间...", 0, req.ExpectedSize)
+	if err := PrecheckInstallTarget(opts.InstallDir, stagingRoot, req.ExpectedSize); err != nil {
+		return nil, err
+	}
+
 	if err := os.MkdirAll(stagingRoot, 0o755); err != nil {
 		return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建更新暂存目录。", stagingRoot, err)
 	}
@@ -499,6 +796,7 @@ func DownloadAndStage(ctx context.Context, req DownloadRequest, opts DownloadOpt
 	zipPath := filepath.Join(stagingRoot, "package.zip")
 	extractDir := filepath.Join(stagingRoot, "extracted")
 	backupDir := filepath.Join(stagingRoot, "backup")
+	statePath := StateFilePath(stagingRoot)
 	_ = os.Remove(zipPath)
 	_ = os.RemoveAll(extractDir)
 	_ = os.RemoveAll(backupDir)
@@ -535,12 +833,27 @@ func DownloadAndStage(ctx context.Context, req DownloadRequest, opts DownloadOpt
 		return nil, err
 	}
 
+	ver := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(req.Version), "v"), "V")
+	tag := strings.TrimSpace(req.Tag)
+	if tag == "" && ver != "" {
+		tag = "v" + ver
+	}
+	_ = WriteUpdateState(statePath, UpdateState{
+		Phase:         PhaseDownloaded,
+		FromVersion:   opts.CurrentVersion,
+		TargetVersion: ver,
+		TargetTag:     tag,
+		InstallDir:    opts.InstallDir,
+		DataRoot:      opts.DataRoot,
+		StagingDir:    stagingRoot,
+	})
+
 	report(82, "正在比对 SHA-256 完整性校验值...", req.ExpectedSize, req.ExpectedSize)
 	if !strings.EqualFold(actualHash, expectedHash) {
 		_ = os.Remove(zipPath)
 		return nil, apperr.New(
 			apperr.CodeCorruptedInput,
-			"下载的更新包 SHA-256 校验不匹配，可能已损坏或被篡改，已自动清理。",
+			"下载的更新包 SHA-256 校验不匹配，可能已损坏或被篡改，已自动清理并保持旧版可用。",
 			fmt.Sprintf("expected=%s actual=%s", expectedHash, actualHash),
 		)
 	}
@@ -552,12 +865,17 @@ func DownloadAndStage(ctx context.Context, req DownloadRequest, opts DownloadOpt
 		return nil, err
 	}
 
+	_ = WriteUpdateState(statePath, UpdateState{
+		Phase:         PhaseVerified,
+		FromVersion:   opts.CurrentVersion,
+		TargetVersion: ver,
+		TargetTag:     tag,
+		InstallDir:    opts.InstallDir,
+		DataRoot:      opts.DataRoot,
+		StagingDir:    stagingRoot,
+	})
+
 	report(100, "更新包已校验并就绪，等待确认安装", req.ExpectedSize, req.ExpectedSize)
-	ver := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(req.Version), "v"), "V")
-	tag := strings.TrimSpace(req.Tag)
-	if tag == "" && ver != "" {
-		tag = "v" + ver
-	}
 	return &StagedUpdate{
 		Version:        ver,
 		Tag:            tag,
@@ -581,12 +899,12 @@ func fetchSmallText(ctx context.Context, client *http.Client, rawURL, curVer str
 	req.Header.Set("User-Agent", userAgent(curVer))
 	resp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			return "", apperr.New(apperr.CodeTaskCancelled, "已取消下载更新。", "")
-		}
-		return "", apperr.Wrap(apperr.CodeToolNonZeroExit, "下载 SHA256SUMS.txt 失败，请检查网络连接。", rawURL, err)
+		return "", classifyNetworkError(err, rawURL, "下载 SHA256SUMS.txt")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		return "", apperr.New(apperr.CodeToolTimeout, "GitHub 下载频率受限（限流），请稍后再试或前往 Release 页面手动下载。", rawURL)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", apperr.New(apperr.CodeToolNonZeroExit, fmt.Sprintf("下载 SHA256SUMS.txt 返回异常状态码 (%d)。", resp.StatusCode), rawURL)
 	}
@@ -614,13 +932,13 @@ func downloadFileWithSHA256(
 	req.Header.Set("User-Agent", userAgent(curVer))
 	resp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			return "", apperr.New(apperr.CodeTaskCancelled, "已取消下载更新包。", "")
-		}
-		return "", apperr.Wrap(apperr.CodeToolNonZeroExit, "下载更新包失败，请检查网络或代理设置后重试。", rawURL, err)
+		return "", classifyNetworkError(err, rawURL, "下载更新包")
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		return "", apperr.New(apperr.CodeToolTimeout, "GitHub 下载频率受限（限流），请稍后再试或前往 Release 页面手动下载。", rawURL)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", apperr.New(apperr.CodeToolNonZeroExit, fmt.Sprintf("下载更新包返回异常状态码 (%d)。", resp.StatusCode), rawURL)
 	}
@@ -670,7 +988,7 @@ func downloadFileWithSHA256(
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return "", apperr.New(apperr.CodeTaskCancelled, "已取消下载更新包。", "")
 			}
-			return "", apperr.Wrap(apperr.CodeCorruptedInput, "下载更新包时网络连接中断，请重试。", rawURL, readErr)
+			return "", classifyNetworkError(readErr, rawURL, "下载更新包")
 		}
 	}
 	if onChunk != nil {
@@ -720,8 +1038,6 @@ func extractUpdateZipSafely(zipPath, extractDir string) (int, []string, error) {
 		}
 
 		lower := strings.ToLower(cleaned)
-		// Strict allow-list: only OmniForge.exe and plugins/... are permitted.
-		// OmniForge_Data or arbitrary root files are strictly rejected to protect user data.
 		allowed := lower == "omniforge.exe" || lower == "plugins" || strings.HasPrefix(lower, "plugins/")
 		if !allowed {
 			return 0, nil, apperr.New(
@@ -792,7 +1108,7 @@ func extractUpdateZipSafely(zipPath, extractDir string) (int, []string, error) {
 
 func defaultHTTPClient(timeout time.Duration) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = http.ProxyFromEnvironment
+	tr.Proxy = sysinfo.SystemProxyURL
 	return &http.Client{
 		Transport: tr,
 		Timeout:   timeout,

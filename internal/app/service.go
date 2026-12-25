@@ -75,6 +75,7 @@ type BootstrapState struct {
 	ProjectsDisk   *sysinfo.DiskSpaceInfo   `json:"projectsDisk,omitempty"`
 	GoVersion      string                   `json:"goVersion"`
 	Tasks          []taskqueue.TaskSnapshot `json:"tasks"`
+	StartupNotices []string                 `json:"startupNotices,omitempty"`
 }
 
 // SelfCheckReport summarizes the results of an asynchronous workspace & core engine diagnostic run.
@@ -119,6 +120,7 @@ type Service struct {
 
 	updateMu           sync.Mutex
 	stagedUpdate       *updater.StagedUpdate
+	startupNotices     []string
 	updateCheckOpts    *updater.CheckOptions
 	updateDownloadOpts *updater.DownloadOptions
 	updateLauncher     func(updater.ApplyPlan) error
@@ -136,6 +138,18 @@ func NewService(dataRoot string) (*Service, error) {
 		return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法初始化程序数据目录。", absRoot, err)
 	}
 	absRoot = sysinfo.ExpandLongPath(absRoot)
+
+	// Run updater startup confirmation / crash recovery BEFORE loading settings.yaml
+	// so any rolled-back settings.yaml & schemes/ are loaded immediately on this boot.
+	var startupNotices []string
+	installDirForRecovery := filepath.Dir(absRoot)
+	if exePath, exeErr := os.Executable(); exeErr == nil && exePath != "" {
+		installDirForRecovery = sysinfo.ExpandLongPath(filepath.Dir(exePath))
+	}
+	recoveryRep, _ := updater.ReconcileOnStartup(installDirForRecovery, absRoot, AppVersion)
+	if recoveryRep.Notice != "" {
+		startupNotices = append(startupNotices, recoveryRep.Notice)
+	}
 
 	cfgPath := filepath.Join(absRoot, "config", "settings.yaml")
 	mgr, err := settings.LoadOrCreate(cfgPath, absRoot)
@@ -187,6 +201,10 @@ func NewService(dataRoot string) (*Service, error) {
 		projectLocks:      make(map[string]*sync.Mutex),
 		activeCheckpoints: make(map[string]*activeCheckpointClaim),
 		taskCheckpoints:   make(map[string]string),
+		startupNotices:    startupNotices,
+	}
+	if recoveryRep.LogNote != "" {
+		logger.Info("updater", recoveryRep.Notice, recoveryRep.LogNote)
 	}
 
 	svc.tools = toolset.NewManager(logger)
@@ -593,6 +611,9 @@ func (s *Service) buildBootstrapState() BootstrapState {
 			activeSchemeID = active.ID
 		}
 	}
+	s.updateMu.Lock()
+	notices := append([]string(nil), s.startupNotices...)
+	s.updateMu.Unlock()
 	return BootstrapState{
 		AppVersion:     AppVersion,
 		InstallDir:     s.resolveInstallDir(),
@@ -607,6 +628,7 @@ func (s *Service) buildBootstrapState() BootstrapState {
 		ProjectsDisk:   diskPtr,
 		GoVersion:      runtime.Version(),
 		Tasks:          s.queue.List(),
+		StartupNotices: notices,
 	}
 }
 

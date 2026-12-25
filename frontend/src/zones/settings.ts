@@ -18,6 +18,22 @@ function renderUpdateStatusPanelHtml(app: OmniForgeApp): string {
   if (!chk) {
     return `<div class="of-setting-sub" style="margin-top:12px;">点击右上角「检查更新」可查询 GitHub Releases 最新版本。</div>`;
   }
+  if (chk.skipped && chk.isDevBuild) {
+    return `
+      <div style="margin-top:12px; padding:12px 14px; border-radius:12px; border:1px solid var(--md-sys-color-outline-variant); background:var(--md-sys-color-surface-container-low);">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="of-badge of-badge-scheme">开发构建</span>
+            <span>当前为本地开发构建（<code>v${esc(chk.currentVersion)}</code>），已跳过自动更新检查。</span>
+          </div>
+          <span class="of-setting-sub">检查时间：${esc(chk.checkedAt)}</span>
+        </div>
+        <div style="margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="open-release-url">前往 GitHub Releases</button>
+        </div>
+      </div>
+    `;
+  }
 
   const badgeHtml = chk.updateAvailable
     ? `<span class="of-badge of-badge-project">发现新版本 ${esc(chk.latestTag)}</span>`

@@ -849,6 +849,9 @@ export class OmniForgeApp {
         return;
       }
       this.state = boot.data;
+      if (boot.data.startupNotices && boot.data.startupNotices.length > 0) {
+        this.bannerNotice = boot.data.startupNotices.join(' ');
+      }
       this.nameTemplateDraft = boot.data.settings.paths.outputNameTemplate;
       this.appLogViewer.setCurrentLogLevel(boot.data.settings.logging.level);
       this.reapplyTheme();
@@ -1155,7 +1158,7 @@ export class OmniForgeApp {
           }
         })
         .catch(() => {});
-      if (this.state.settings.updates?.checkOnStartup !== false) {
+      if (this.state.settings.updates?.checkOnStartup !== false && !this.state.appVersion.startsWith('0.0.0-dev')) {
         void this.checkForUpdates(true);
       }
     } catch (err) {
@@ -1191,7 +1194,11 @@ export class OmniForgeApp {
       }
       this.updateCheck = res.data;
       if (!silent) {
-        if (res.data.updateAvailable) {
+        if (res.data.skipped && res.data.isDevBuild) {
+          this.showNotice(
+            `当前为开发构建 (v${res.data.currentVersion})，已跳过自动更新检查；可点击「GitHub Releases」查看正式版。`,
+          );
+        } else if (res.data.updateAvailable) {
           this.showNotice(`发现新版本 ${res.data.latestTag}，可在下方下载校验并原地安全更新。`);
         } else if (res.data.isDevBuild) {
           this.showNotice(`当前为开发构建，GitHub 最新正式版为 ${res.data.latestTag}。`);

@@ -64,6 +64,12 @@ func (s *Service) DownloadUpdate(req updater.DownloadRequest) Response[string] {
 		return errResp[string](s.logger, "updater", apperr.Wrap(apperr.CodeInvalidPath, "无法初始化更新暂存目录。", "update_staging", err))
 	}
 
+	installDir := s.resolveInstallDir()
+	// Precheck target write permission and 3x disk space synchronously BEFORE submitting download task.
+	if preErr := updater.PrecheckInstallTarget(installDir, stagingDir, req.ExpectedSize); preErr != nil {
+		return errResp[string](s.logger, "updater", preErr)
+	}
+
 	title := "下载并校验 OmniForge 更新包"
 	if req.Tag != "" {
 		title = fmt.Sprintf("下载并校验 OmniForge %s 更新包", req.Tag)
@@ -71,12 +77,20 @@ func (s *Service) DownloadUpdate(req updater.DownloadRequest) Response[string] {
 
 	taskID, err := s.queue.Submit("app_update", title, func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
 		opts := updater.DownloadOptions{
+			InstallDir:     installDir,
+			DataRoot:       s.dataRoot,
 			StagingRoot:    stagingDir,
 			CurrentVersion: AppVersion,
 		}
 		s.updateMu.Lock()
 		if s.updateDownloadOpts != nil {
 			opts = *s.updateDownloadOpts
+			if opts.InstallDir == "" {
+				opts.InstallDir = installDir
+			}
+			if opts.DataRoot == "" {
+				opts.DataRoot = s.dataRoot
+			}
 			if opts.StagingRoot == "" {
 				opts.StagingRoot = stagingDir
 			}
@@ -153,7 +167,7 @@ func (s *Service) ApplyStagedUpdate() Response[bool] {
 	}
 
 	installDir := s.resolveInstallDir()
-	plan, err := updater.PrepareApplyPlan(installDir, s.dataRoot, staged, os.Getpid(), false)
+	plan, err := updater.PrepareApplyPlan(installDir, s.dataRoot, staged, AppVersion, os.Getpid(), false)
 	if err != nil {
 		return errResp[bool](s.logger, "updater", err)
 	}
