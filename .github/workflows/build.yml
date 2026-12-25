@@ -13,13 +13,13 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -62,7 +62,7 @@ jobs:
         run: |
           Compress-Archive -Path "$env:RUNNER_TEMP\OmniForge-Program\OmniForge.exe", "$env:RUNNER_TEMP\OmniForge-Program\plugins" -DestinationPath "$env:RUNNER_TEMP\OmniForge-win-x64.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OmniForge-win-x64
           path: ${{ runner.temp }}\OmniForge-win-x64.zip
