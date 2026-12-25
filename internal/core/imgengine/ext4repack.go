@@ -356,9 +356,10 @@ func collectExt4Nodes(ctx context.Context, root string, bundle *fsctx.ContextBun
 				return fmt.Errorf("ext4 worktree is not a directory")
 			}
 		}
-		rel = filepath.ToSlash(rel)
-		if strings.ContainsAny(full, "\r\n\x00") {
-			return apperr.New(apperr.CodeInvalidPath, "文件名无法安全传递给 ext4 工具。", rel)
+		hostRel := filepath.ToSlash(rel)
+		origRel := bundle.OrigPath(hostRel)
+		if strings.ContainsAny(full, "\r\n\x00") || strings.ContainsAny(origRel, "\r\n\x00") {
+			return apperr.New(apperr.CodeInvalidPath, "文件名无法安全传递给 ext4 工具。", origRel)
 		}
 		var nodeType string
 		var linkTarget string
@@ -373,14 +374,14 @@ func collectExt4Nodes(ctx context.Context, root string, bundle *fsctx.ContextBun
 			}
 			if link {
 				if target == "" || strings.ContainsAny(target, "\r\n\x00") {
-					return apperr.New(apperr.CodeUnsupportedFormat, "符号链接目标无法传递给 ext4 工具。", rel)
+					return apperr.New(apperr.CodeUnsupportedFormat, "符号链接目标无法传递给 ext4 工具。", origRel)
 				}
 				nodeType = "symlink"
 				isSymlink = true
 				linkTarget = target
 			} else {
 				if !entry.Type().IsRegular() {
-					return apperr.New(apperr.CodeUnsupportedFormat, "当前回打包不支持该节点类型", rel)
+					return apperr.New(apperr.CodeUnsupportedFormat, "当前回打包不支持该节点类型", origRel)
 				}
 				nodeType = "file"
 				fileHash, err = streamFileSHA256(ctx, full)
@@ -389,19 +390,19 @@ func collectExt4Nodes(ctx context.Context, root string, bundle *fsctx.ContextBun
 				}
 			}
 		}
-		cfg, ok := bundle.FsConfig[rel]
+		cfg, ok := bundle.FsConfig[origRel]
 		if !ok {
-			cfg = fsctx.InferFsConfig(rel, nodeType)
+			cfg = fsctx.InferFsConfig(origRel, nodeType)
 		}
 		if cfg.UID < 0 || cfg.GID < 0 || uint64(cfg.UID) > math.MaxUint32 || uint64(cfg.GID) > math.MaxUint32 {
-			return apperr.New(apperr.CodeContextMissing, "工作目录节点的 fs_config 参数越界。", rel)
+			return apperr.New(apperr.CodeContextMissing, "工作目录节点的 fs_config 参数越界。", origRel)
 		}
 		node := ext4Node{fullPath: full, cfg: cfg, mode: entry.Type().Type(), hash: fileHash}
 		if isSymlink {
 			node.mode, node.target = fs.ModeSymlink, linkTarget
 		}
 		node.attrs = make(map[string][]byte)
-		for key, encoded := range bundle.SecurityXattrs[rel] {
+		for key, encoded := range bundle.SecurityXattrs[origRel] {
 			if key != "security.selinux" && key != "security.capability" {
 				return fmt.Errorf("unsupported security xattr %q", key)
 			}
@@ -411,23 +412,23 @@ func collectExt4Nodes(ctx context.Context, root string, bundle *fsctx.ContextBun
 			}
 			node.attrs[key] = raw
 		}
-		label := bundle.FileContexts[rel]
+		label := bundle.FileContexts[origRel]
 		if label == "" {
 			if raw, exists := node.attrs["security.selinux"]; !exists || len(raw) == 0 {
-				label = bundle.InferSELinuxLabel(rel)
+				label = bundle.InferSELinuxLabel(origRel)
 			}
 		}
 		if raw, exists := node.attrs["security.selinux"]; exists && label != "" && trimCString(raw) != label {
-			return apperr.New(apperr.CodeContextMissing, "file_contexts 与原始 SELinux 属性记录不一致。", rel)
+			return apperr.New(apperr.CodeContextMissing, "file_contexts 与原始 SELinux 属性记录不一致。", origRel)
 		} else if !exists && label != "" {
 			node.attrs["security.selinux"] = append([]byte(label), 0)
 		}
 		if raw, exists := node.attrs["security.capability"]; exists && decodeVfsCapV2(raw) != cfg.Capabilities {
-			return apperr.New(apperr.CodeContextMissing, "fs_config 与原始能力位记录不一致。", rel)
+			return apperr.New(apperr.CodeContextMissing, "fs_config 与原始能力位记录不一致。", origRel)
 		} else if !exists && cfg.Capabilities != 0 {
 			node.attrs["security.capability"] = fsctx.EncodeVfsCapV2(cfg.Capabilities)
 		}
-		nodes[rel] = node
+		nodes[origRel] = node
 		return nil
 	})
 	if err != nil {

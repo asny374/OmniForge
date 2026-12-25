@@ -182,6 +182,29 @@ func buildVersionInfoData(version, productName, fileDesc string) []byte {
 	return makeVersionBlock("VS_VERSION_INFO", 0, fixedBytes, uint16(len(fixedBytes)), [][]byte{stringFileInfo, varFileInfo})
 }
 
+func buildAppManifestXML(version, productName string) []byte {
+	maj, min, pat, bld := parseFixedVersion(version)
+	asmVer := fmt.Sprintf("%d.%d.%d.%d", maj, min, pat, bld)
+	xml := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="%s" processorArchitecture="amd64" name="%s" type="win32"/>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+`, asmVer, productName)
+	return []byte(xml)
+}
+
 type resLeaf struct {
 	typeID uint32
 	nameID uint32
@@ -436,6 +459,13 @@ func main() {
 		nameID: 1,
 		langID: 0x0409,
 		data:   buildVersionInfoData(*version, *productName, *fileDesc),
+	})
+	// RT_MANIFEST = 24 (enables Windows 10/11 longPathAware >260 chars & PerMonitorV2 DPI scaling)
+	leaves = append(leaves, resLeaf{
+		typeID: 24,
+		nameID: 1,
+		langID: 0x0409,
+		data:   buildAppManifestXML(*version, *productName),
 	})
 
 	rsrcData, relocs := buildRsrcSection(leaves)

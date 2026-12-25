@@ -92,8 +92,13 @@ func (l *Lab) RepackProject(ctx context.Context, req ProjectRequest, report func
 
 	report(27, "正在按工程上下文回打包 EROFS")
 	raw := filepath.Join(stage, "partition.raw")
+	route := RouteCygwinDir
+	if expected.HasHostPathMappings() {
+		// Use PAX tar stream when Windows-escaped filenames exist so mkfs.erofs writes exact original POSIX names.
+		route = RouteTarStream
+	}
 	outcome, err := l.Repack(ctx, RepackRequest{
-		Route: RouteCygwinDir, WorkTreeDir: tree, ContextDir: cfg,
+		Route: route, WorkTreeDir: tree, ContextDir: cfg,
 		OutputImagePath: raw, ToolsWorkDir: req.ToolsWorkDir,
 		CompressorOverride: strings.TrimSpace(req.CompressorOverride),
 		PClusterOverride:   req.PClusterOverride,
@@ -189,12 +194,12 @@ func snapshotProject(ctx context.Context, workTree, dest string, bundle *fsctx.C
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		key := rel
-		if rel == "." {
-			key = ""
+		key := ""
+		if rel != "." {
+			key = bundle.OrigPath(rel)
 		}
-		if strings.ContainsAny(rel, "\r\n") {
-			return apperr.New(apperr.CodeInvalidPath, "文件名无法写入 EROFS 权限清单。", rel)
+		if strings.ContainsAny(key, "\r\n") {
+			return apperr.New(apperr.CodeInvalidPath, "文件名无法写入 EROFS 权限清单。", key)
 		}
 		target := filepath.Join(dest, filepath.FromSlash(rel))
 		nodeType := "file"

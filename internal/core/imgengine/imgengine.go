@@ -392,6 +392,12 @@ func (e *Engine) unpackErofs(
 	report func(float64, string),
 ) (UnpackResult, error) {
 	report(45, "正在校验并准备内嵌 erofs-tools 工具仓...")
+	// Check if the EROFS image contains Windows-hostile names or case-only collisions.
+	// If so, unpack via pure-Go go-erofs with reversible NTFS host path escaping so zero
+	// files are silently overwritten or lost on Windows NTFS.
+	if erofsHasWindowsHostileNames(rawImgPath) {
+		return e.unpackErofsSafeHost(ctx, summary, partName, rawImgPath, srcHash, workDir, ctxDir, report)
+	}
 	toolsRoot := req.ToolsWorkDir
 	if strings.TrimSpace(toolsRoot) == "" {
 		toolsRoot = filepath.Join(filepath.Dir(workDir), ".tools_runtime")
@@ -611,7 +617,7 @@ func (e *Engine) unpackExt4(
 
 	copyBuf := make([]byte, 256*1024)
 	var fileCount, dirCount, linkCount int
-	seenHostPaths := make(map[string]string)
+	hostMapper := fsctx.NewHostPathMapper()
 	seenDirs := map[uint32]struct{}{rootStat.Ino: {}}
 
 	report(60, "正在流式提取 ext4 目录树、权限与 SELinux xattr...")
@@ -630,20 +636,16 @@ func (e *Engine) unpackExt4(
 			if name == "." || name == ".." {
 				continue
 			}
+			if strings.ContainsAny(name, "/\\\x00") {
+				return apperr.New(apperr.CodeInvalidPath, "分区包含非法路径分隔符或空字节文件名。", name)
+			}
 			childExtPath := name
 			if extPath != "." && extPath != "" {
 				childExtPath = path.Join(extPath, name)
 			}
 			relPosix := strings.TrimPrefix(childExtPath, "/")
-			if !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsAny(name, `:<>\"|?*`) || strings.TrimRight(name, " .") != name {
-				return apperr.New(apperr.CodeInvalidPath, "分区包含无法在 Windows 安全保存的文件名。", name)
-			}
-			folded := strings.ToLower(relPosix)
-			if prev, exists := seenHostPaths[folded]; exists && prev != relPosix {
-				return apperr.New(apperr.CodeInvalidPath, "分区包含在 Windows 上大小写冲突的路径。", relPosix)
-			}
-			seenHostPaths[folded] = relPosix
-			hostDest := filepath.Join(workDir, filepath.FromSlash(relPosix))
+			hostRel := hostMapper.Map(relPosix)
+			hostDest := filepath.Join(workDir, filepath.FromSlash(hostRel))
 
 			info, iErr := d.Info()
 			if iErr != nil {
@@ -800,6 +802,7 @@ func (e *Engine) unpackExt4(
 			SourceSHA256:     srcHash,
 			Ext4HardLinks:    hardLinks,
 			Ext4SpecialNodes: specialNodes,
+			HostPathMap:      hostMapper.MapCopy(),
 		},
 		FsConfig:       fsCfgMap,
 		FileContexts:   fileCtxMap,

@@ -53,6 +53,7 @@ type Metadata struct {
 	Ext4HardLinks     map[string]string `yaml:"ext4_hard_links,omitempty" json:"ext4HardLinks,omitempty"`
 	Ext4SpecialNodes  []string          `yaml:"ext4_special_nodes,omitempty" json:"ext4SpecialNodes,omitempty"`
 	BaselineNodes     []string          `yaml:"baseline_nodes,omitempty" json:"baselineNodes,omitempty"`
+	HostPathMap       map[string]string `yaml:"host_path_map,omitempty" json:"hostPathMap,omitempty"`
 }
 
 // FsConfigEntry represents one parsed line of Android's fs_config file.
@@ -465,7 +466,8 @@ func (b *ContextBundle) ReconcileWithTree(workDir string) error {
 		if err != nil {
 			return err
 		}
-		relPosix := strings.Trim(filepath.ToSlash(rel), "/")
+		hostRelPosix := strings.Trim(filepath.ToSlash(rel), "/")
+		relPosix := b.OrigPath(hostRelPosix)
 
 		isLink := false
 		var linkTarget string
@@ -667,8 +669,9 @@ func (b *ContextBundle) WritePAXTar(workDir string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
+		hostRel := strings.Trim(filepath.ToSlash(rel), "/")
 		items = append(items, nodeItem{
-			relPosix: strings.Trim(filepath.ToSlash(rel), "/"),
+			relPosix: b.OrigPath(hostRel),
 			fullPath: p,
 			isDir:    d.IsDir(),
 		})
