@@ -14,7 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project documentation: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `THIRD_PARTY_NOTICES.md`, and issue templates.
 
 ### Changed
-- Rewrote `README.md` with quick-start instructions, feature list, scope/limitations, and version injection usage.
+- Rewrote `README.md` with quick-start instructions, feature list, capability boundaries, and version injection usage.
+
+### Removed
+- 移除 P1–P8 预检系统、兼容表与截图占位。
 
 ### Fixed
 - Normalized Windows 8.3 short paths (`RUNNER~1`) via `GetLongPathName` to avoid path comparison and deduplication mismatches.

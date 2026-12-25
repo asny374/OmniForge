@@ -1,21 +1,15 @@
 # OmniForge
 
-Windows 11（x64）安卓固件拆解、编辑、预检、AVB 签名与打包桌面工作台（Go + Wails v2 + TypeScript）。
+OmniForge 只负责解包、修改、打包安卓固件，不负责校验；产物能否刷入、能否通过校验由使用方自行判断。
+
+Windows 11（x64）安卓固件拆解、编辑、AVB 签名与打包桌面工作台（Go + Wails v2 + TypeScript）。
 
 ## 快速开始
 
 1. 到 [Releases](https://github.com/asny374/OmniForge/releases) 下载 `OmniForge-v*-win-x64.zip` 并解压。下载后可用 `SHA256SUMS.txt` 核对 zip 哈希。
 2. 保持 `plugins\` 目录与 `OmniForge.exe` 同级，直接运行 `OmniForge.exe`。程序运行时会在同级目录生成 `OmniForge_Data\` 保存配置、日志与工程状态。
-3. 基本流程：导入整包或单分区镜像 → 解包与编辑 → 运行预检并查看报告 → 将成品导出到新目录。
+3. 基本流程：导入整包或单分区镜像 → 解包与编辑 → 将成品导出到新目录。
 4. 修改和刷机前请保留原始固件包备份。
-
-## 界面预览
-
-<!-- 待补齐 3 张脱敏演示截图（放入 docs/images/ 后取消下方注释）：
-![工作台总览](docs/images/workbench-overview.png)
-![分区编辑与预检报告](docs/images/partition-edit-preflight.png)
-![厂商插件页](docs/images/vendor-plugins.png)
--->
 
 ## 功能
 
@@ -23,19 +17,15 @@ Windows 11（x64）安卓固件拆解、编辑、预检、AVB 签名与打包桌
 - **镜像与分区**：`super` 动态分区、`boot` / `vendor_boot`、`fstab` 修补、镜像分段、`sparse` 转换
 - **文件系统**：`ext4` / `EROFS` 可浏览、编辑与回打包，`F2FS` 只读体检与提取
 - **系统定制与批量操作**：`prop` 编辑、预装精简、通用模块导出、离线 Root 注入、开机动画/字体等语义编辑、修改配方与批量重放
-- **校验与签名**：AVB 离线重签与 P1–P8 预检
+- **AVB 签名**：AVB 离线重签、摘要同步与信任锚核对
 - **厂商插件**：三星 Odin、华为 `UPDATE.APP`（只读提取）、OPPO `OFP` / `OPS` / `OZIP`
 - **工作流与排障**：方案管线、断点续做、ADB 设备日志、诊断包导出
 
-具体支持范围和实测记录见[兼容表](docs/compatibility.md)。
+## 能力边界
 
-## 支持范围与限制
-
-- 仅支持 Windows 11 x64。
-- F2FS 仅支持只读体检与提取，不支持编辑和回打包。
-- 生成的 `payload.bin` 没有厂商 release-key 签名，官方 Recovery 和系统更新器不会接受，不能作为官方可刷 OTA 包使用。
-- `OZIP` 仅支持只读解密提取，不做官方加密回打包；华为 `UPDATE.APP` 插件仅支持只读体检与提取，不支持回打包。
-- 预检通过不等于真机一定能开机，设备信任公钥、ARB/回滚值和厂商校验仍需自行确认。
+- 生成的 `payload.bin` 为结构包，未做厂商签名。
+- `OZIP` 支持解密提取；暂不支持回打包为 `OZIP`，修改后以分区镜像形式导出。华为 `UPDATE.APP` 支持只读体检与提取，暂不支持回打包。
+- `F2FS` 仅支持只读体检与提取。仅支持 Windows 11 x64。
 - 插件是本机 `.exe` 程序，与主程序同权限，扫描时会被启动探测，只能放入可信插件。
 - 程序未做代码签名，SmartScreen 拦截时点「更多信息 → 仍要运行」。
 
