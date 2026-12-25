@@ -32,9 +32,14 @@ jobs:
       - name: Frontend tests
         shell: pwsh
         run: |
+          npm --prefix frontend ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node frontend/prop-links.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node frontend/batch-remove.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node frontend/frontend-fixes.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
         shell: pwsh
