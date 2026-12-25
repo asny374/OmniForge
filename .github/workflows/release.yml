@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = $tag -replace '^[vV]', ''
+          if ($ver -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+            throw "Tag '$tag' is not a valid semver release tag."
+          }
+          "VERSION=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Test
+        shell: pwsh
+        run: .\scripts\test.ps1
+
+      - name: Frontend tests
+        shell: pwsh
+        run: |
+          npm --prefix frontend ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node frontend/prop-links.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node frontend/batch-remove.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node frontend/frontend-fixes.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build
+        shell: pwsh
+        run: .\scripts\build.ps1 -Version "${{ steps.meta.outputs.VERSION }}" -OutputDirectory "$env:RUNNER_TEMP\OmniForge-Program"
+
+      - name: Package and generate checksums
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.VERSION }}"
+          $outDir = Join-Path $env:RUNNER_TEMP "OmniForge-Program"
+          $zipName = "OmniForge-v$ver-win-x64.zip"
+          $zipPath = Join-Path $env:RUNNER_TEMP $zipName
+          $sumsPath = Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt"
+
+          if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+          Compress-Archive -Path (Join-Path $outDir "OmniForge.exe"), (Join-Path $outDir "plugins") -DestinationPath $zipPath
+
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText($sumsPath, "$hash  $zipName`n", [System.Text.UTF8Encoding]::new($false))
+          Get-Content -LiteralPath $sumsPath
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.VERSION }}"
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $section = ""
+
+          if (Test-Path -LiteralPath "CHANGELOG.md") {
+            $lines = Get-Content -LiteralPath "CHANGELOG.md" -Encoding utf8
+            $pattern = "^##\s+\[?v?$([regex]::Escape($ver))\]?(\s|$|-)"
+            $capturing = $false
+            $buf = New-Object System.Collections.Generic.List[string]
+            foreach ($line in $lines) {
+              if ($line -match '^##\s+') {
+                if ($capturing) { break }
+                if ($line -match $pattern) {
+                  $capturing = $true
+                  continue
+                }
+              } elseif ($capturing) {
+                $buf.Add($line)
+              }
+            }
+            $section = ($buf -join "`n").Trim()
+          }
+
+          if ([string]::IsNullOrWhiteSpace($section)) {
+            Write-Host "::warning::No changelog entry found for version $ver in CHANGELOG.md; using default release notes."
+            $section = "OmniForge v$ver release. Verify package integrity using SHA256SUMS.txt."
+          }
+          [System.IO.File]::WriteAllText($notesPath, "$section`n", [System.Text.UTF8Encoding]::new($false))
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = "${{ steps.meta.outputs.VERSION }}"
+          $zipPath = Join-Path $env:RUNNER_TEMP "OmniForge-v$ver-win-x64.zip"
+          $sumsPath = Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt"
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+
+          gh release create $tag $zipPath $sumsPath --title "OmniForge $tag" --notes-file $notesPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

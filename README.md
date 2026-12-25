@@ -4,7 +4,7 @@ Windows 11（x64）安卓固件拆解、编辑、预检、AVB 签名与打包桌
 
 ## 快速开始
 
-1. 到 [Releases](https://github.com/asny374/OmniForge/releases) 下载 `OmniForge-v*-win-x64.zip` 并解压。
+1. 到 [Releases](https://github.com/asny374/OmniForge/releases) 下载 `OmniForge-v*-win-x64.zip` 并解压。下载后可用 `SHA256SUMS.txt` 核对 zip 哈希。
 2. 保持 `plugins\` 目录与 `OmniForge.exe` 同级，直接运行 `OmniForge.exe`。程序运行时会在同级目录生成 `OmniForge_Data\` 保存配置、日志与工程状态。
 3. 基本流程：导入整包或单分区镜像 → 解包与编辑 → 运行预检并查看报告 → 将成品导出到新目录。
 4. 修改和刷机前请保留原始固件包备份。

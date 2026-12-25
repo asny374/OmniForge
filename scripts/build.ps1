@@ -107,10 +107,26 @@ if (-not $OutputDirectory) {
 }
 $null = New-Item -ItemType Directory -Path $OutputDirectory -Force
 $OutExe = Join-Path $OutputDirectory "OmniForge.exe"
-$LdFlags = "-s -w -H windowsgui -X omniforge/internal/app.AppVersion=$BuildVersion"
-& go build -mod=vendor -tags "desktop,production" -ldflags $LdFlags -o $OutExe .
+$IconPath = Join-Path $RepoRoot "build\windows\icon.ico"
+$WinResScript = Join-Path $RepoRoot "scripts\gen_winres.go"
+$SysoPath = Join-Path $RepoRoot "rsrc_windows_amd64.syso"
+if (-not (Test-Path -LiteralPath $IconPath)) {
+    throw "Application icon not found at $IconPath"
+}
+& go run -mod=vendor $WinResScript -ico $IconPath -version $BuildVersion -product "OmniForge" -description "Android firmware unpack, edit, preflight and repack workbench" -out $SysoPath
 if ($LASTEXITCODE -ne 0) {
-    throw "Go build failed with exit code $LASTEXITCODE"
+    throw "Generating Windows resource file failed with exit code $LASTEXITCODE"
+}
+try {
+    $LdFlags = "-s -w -H windowsgui -X omniforge/internal/app.AppVersion=$BuildVersion"
+    & go build -mod=vendor -tags "desktop,production" -ldflags $LdFlags -o $OutExe .
+    if ($LASTEXITCODE -ne 0) {
+        throw "Go build failed with exit code $LASTEXITCODE"
+    }
+} finally {
+    if (Test-Path -LiteralPath $SysoPath) {
+        Remove-Item -LiteralPath $SysoPath -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Write-Host "[3/3] Building bundled Spec Section 8 JSON Lines plugins into plugins/..."
