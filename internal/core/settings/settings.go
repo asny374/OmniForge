@@ -91,6 +91,11 @@ type PathsConfig struct {
 	OutputNameTemplate string `yaml:"output_name_template" json:"outputNameTemplate"`
 }
 
+// UpdatesConfig stores application update checking preferences.
+type UpdatesConfig struct {
+	CheckOnStartup bool `yaml:"check_on_startup" json:"checkOnStartup"`
+}
+
 // GlobalSettings is persisted as human-readable YAML on disk.
 type GlobalSettings struct {
 	SchemaVersion  int              `yaml:"schema_version" json:"schemaVersion"`
@@ -98,6 +103,7 @@ type GlobalSettings struct {
 	RepackDefaults RepackDefaults   `yaml:"repack_defaults" json:"repackDefaults"`
 	Logging        LoggingConfig    `yaml:"logging" json:"logging"`
 	Paths          PathsConfig      `yaml:"paths" json:"paths"`
+	Updates        UpdatesConfig    `yaml:"updates" json:"updates"`
 }
 
 var hexColorRegex = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
@@ -126,6 +132,9 @@ func DefaultSettings(baseDataDir string) GlobalSettings {
 			ProjectsDir:        filepath.Join(cleanBase, "projects"),
 			ToolsWorkDir:       filepath.Join(cleanBase, ".internal", "tools_runtime"),
 			OutputNameTemplate: "{model}_{version}_{date}",
+		},
+		Updates: UpdatesConfig{
+			CheckOnStartup: true,
 		},
 	}
 }
@@ -326,7 +335,11 @@ func LoadOrCreate(configPath, baseDataDir string) (*Manager, error) {
 		return nil, apperr.Wrap(apperr.CodeConfigParseFailed, "无法读取全局设置文件。", fmt.Sprintf("path=%s", cleanedPath), err)
 	}
 
-	var parsed GlobalSettings
+	parsed := GlobalSettings{
+		Updates: UpdatesConfig{
+			CheckOnStartup: true,
+		},
+	}
 	if err := yaml.Unmarshal(data, &parsed); err != nil {
 		return nil, apperr.Wrap(apperr.CodeConfigParseFailed, "全局设置文件 YAML 格式错误，请检查语法或恢复默认设置。", fmt.Sprintf("path=%s", cleanedPath), err)
 	}

@@ -65,10 +65,12 @@ import type {
   SelfCheckReport,
   SmartUnpackItem,
   SmartUnpackResult,
+  StagedUpdate,
   SuperRepackResult,
   TaskCheckpoint,
   TaskSnapshot,
   TransferListInfo,
+  UpdateCheckResult,
   VendorBootInfo,
   VendorBootWorkDirSummary,
   WorkTreeDiffSummary,
@@ -106,6 +108,7 @@ import {
   renderDiagnosticExportDialogHtml,
   renderFactoryDialogHtml,
   renderResetDialogHtml,
+  renderUpdateApplyDialogHtml,
 } from './ui/dialogs';
 import { bindDeviceLogEvents, renderDeviceLogZone } from './zones/deviceLog';
 import { bindSchemesEvents, renderSchemesZone } from './zones/schemes';
@@ -234,6 +237,11 @@ export class OmniForgeApp {
   public diagExportPreview: DiagnosticBundlePreview | null = null;
   public diagExportFilter: LogFilter | null = null;
   public diagExporting = false;
+  public updateChecking = false;
+  public updateCheck: UpdateCheckResult | null = null;
+  public stagedUpdate: StagedUpdate | null = null;
+  public showUpdateApplyConfirm = false;
+  public updateApplying = false;
   public tarTool = '';
   public unpackOutputRoot = '';
   public compositeSelection = { scanId: '', indices: new Set<number>() };
@@ -797,6 +805,9 @@ export class OmniForgeApp {
           inp.focus();
           inp.select();
         }
+      } else if (ev.key === 'Escape' && this.showUpdateApplyConfirm && !this.updateApplying) {
+        this.showUpdateApplyConfirm = false;
+        this.render();
       } else if (ev.key === 'Escape' && this.droppedAnalysis) {
         this.droppedAnalysis = null;
         this.render();
@@ -928,6 +939,12 @@ export class OmniForgeApp {
 
         if (snap.status === 'failed' && snap.error) {
           this.showError(snap.error);
+        }
+        if (snap.kind === 'app_update' && snap.status === 'succeeded' && snap.resultData) {
+          this.stagedUpdate = snap.resultData as StagedUpdate;
+          this.showNotice(
+            `更新包 ${this.stagedUpdate.tag || `v${this.stagedUpdate.version}`} 已下载并通过 SHA-256 校验，点击「立即退出并安装」即可原地更新（保留 OmniForge_Data 与工程）。`,
+          );
         }
         if (snap.kind === 'fastboot_import' && snap.status === 'succeeded') {
           const project = snap.resultData as FastbootProject;
@@ -1131,6 +1148,16 @@ export class OmniForgeApp {
 
       // Phase 2 (non-blocking background hydration after first paint)
       void this.hydrateSecondaryState();
+      void Backend.getStagedUpdate()
+        .then((res) => {
+          if (res.ok && res.data) {
+            this.stagedUpdate = res.data;
+          }
+        })
+        .catch(() => {});
+      if (this.state.settings.updates?.checkOnStartup !== false) {
+        void this.checkForUpdates(true);
+      }
     } catch (err) {
       this.bannerError = {
         code: 'OF-9001',
@@ -1146,6 +1173,71 @@ export class OmniForgeApp {
       this.activeZone === 'device_log' ||
       (this.activeZone === 'projects' && this.projectTab === 'overview' && this.showProjectAudit)
     );
+  }
+
+  public async checkForUpdates(silent = false): Promise<void> {
+    if (this.updateChecking) return;
+    this.updateChecking = true;
+    if (!silent) {
+      this.render();
+    }
+    try {
+      const res = await Backend.checkForUpdates();
+      if (!res.ok) {
+        if (!silent && res.error) {
+          this.showError(res.error);
+        }
+        return;
+      }
+      this.updateCheck = res.data;
+      if (!silent) {
+        if (res.data.updateAvailable) {
+          this.showNotice(`发现新版本 ${res.data.latestTag}，可在下方下载校验并原地安全更新。`);
+        } else if (res.data.isDevBuild) {
+          this.showNotice(`当前为开发构建，GitHub 最新正式版为 ${res.data.latestTag}。`);
+        } else {
+          this.showNotice(`当前已是最新版本 (v${res.data.currentVersion})。`);
+        }
+      }
+    } catch (err) {
+      if (!silent) {
+        this.showError({
+          code: 'OF-9001',
+          userMessage: err instanceof Error ? err.message : '检查更新失败。',
+        });
+      }
+    } finally {
+      this.updateChecking = false;
+      const isTyping = this.isTextEntryElement(document.activeElement);
+      if (!this.shouldPreserveEmbeddedViewer() && !this.imeComposing && !isTyping) {
+        this.render();
+      }
+    }
+  }
+
+  public async downloadStagedUpdate(): Promise<void> {
+    const chk = this.updateCheck;
+    if (!chk || !chk.assetName || !chk.assetDownloadUrl || !chk.checksumsUrl) {
+      this.showError({
+        code: 'OF-1002',
+        userMessage: '当前 Release 缺少完整的更新包或 SHA256SUMS.txt，请前往 Release 页面手动下载。',
+      });
+      return;
+    }
+    const res = await Backend.downloadUpdate({
+      version: chk.latestVersion,
+      tag: chk.latestTag,
+      assetName: chk.assetName,
+      assetDownloadUrl: chk.assetDownloadUrl,
+      checksumsUrl: chk.checksumsUrl,
+      expectedSize: chk.assetSizeBytes,
+    });
+    if (!res.ok && res.error) {
+      this.showError(res.error);
+      return;
+    }
+    this.showNotice(`已开始下载并校验 ${chk.latestTag}，可在底部任务栏查看实时进度。`);
+    this.render();
   }
 
   public async reloadTaskCheckpoints(rerender = true): Promise<void> {
@@ -1449,6 +1541,14 @@ export class OmniForgeApp {
                   value="${esc(this.featureSearchQuery)}" />
                 <div data-role="quick-search-results">${this.renderQuickSearchResultsHtml()}</div>
               </div>
+              ${
+                this.updateCheck?.updateAvailable
+                  ? `<button type="button" class="of-status-pill" data-action="goto-updates" title="发现新版本 ${esc(this.updateCheck.latestTag)}，点击前往更新面板">
+                      <span class="of-status-dot busy"></span>
+                      <span>新版本 ${esc(this.updateCheck.latestTag)}</span>
+                    </button>`
+                  : ''
+              }
               <button type="button" class="of-icon-btn" data-action="quick-toggle-theme"
                 title="切换浅色 / 深色模式（当前：${this.monet.isDark ? '深色' : '浅色'} · ${esc(this.monet.seedHex)}）"
                 aria-label="切换浅色或深色模式">
@@ -1480,6 +1580,7 @@ export class OmniForgeApp {
       ${this.showResetConfirm ? renderResetDialogHtml() : ''}
       ${this.showFactoryConfirm ? renderFactoryDialogHtml(this.factoryError, this.factoryResetting, this.factoryConfirmText) : ''}
       ${this.diagExportPreview ? renderDiagnosticExportDialogHtml(this.diagExportPreview, this.diagExporting) : ''}
+      ${this.showUpdateApplyConfirm && this.stagedUpdate ? renderUpdateApplyDialogHtml(this.stagedUpdate, this.state.installDir || '', this.state.dataRoot, this.updateApplying) : ''}
       ${this.droppedAnalysis ? this.renderDroppedFileModalHtml(this.droppedAnalysis) : ''}
     `;
 
@@ -3785,6 +3886,13 @@ export class OmniForgeApp {
       el.addEventListener('click', () => this.switchZone('app_logs'));
     });
 
+    root.querySelector('[data-action="goto-updates"]')?.addEventListener('click', () => {
+      this.switchZone('settings');
+      requestAnimationFrame(() => {
+        document.getElementById('settings-updates')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+
     root.querySelector('[data-action="refresh-applogs"]')?.addEventListener('click', async () => {
       const res = await Backend.queryAppLogs({
         minLevel: 'DEBUG',
@@ -4802,6 +4910,28 @@ export class OmniForgeApp {
       if (this.diagExporting) return;
       this.diagExportPreview = null;
       this.diagExportFilter = null;
+      this.render();
+    });
+
+    root.querySelector('[data-action="cancel-update-apply"]')?.addEventListener('click', () => {
+      if (this.updateApplying) return;
+      this.showUpdateApplyConfirm = false;
+      this.render();
+    });
+
+    root.querySelector('[data-action="confirm-update-apply"]')?.addEventListener('click', async () => {
+      if (this.updateApplying) return;
+      this.updateApplying = true;
+      this.render();
+      const res = await Backend.applyStagedUpdate();
+      if (!res.ok) {
+        this.updateApplying = false;
+        this.showUpdateApplyConfirm = false;
+        if (res.error) this.showError(res.error);
+        this.render();
+        return;
+      }
+      this.showNotice('已启动原地更新程序，OmniForge 即将自动退出并在替换完成后重新启动。');
       this.render();
     });
 

@@ -2,7 +2,100 @@ import { Backend } from '../bridge/backend';
 import type { OmniForgeApp } from '../main';
 import type { ThemeMode } from '../types/models';
 import { SEED_PRESETS } from '../ui/catalog';
-import { esc, pathRowHtml, sourceBadgeHtml, swatchRowHtml } from '../ui/format';
+import { esc, formatBytes, pathRowHtml, sourceBadgeHtml, swatchRowHtml } from '../ui/format';
+
+const GITHUB_RELEASES_URL = 'https://github.com/asny374/OmniForge/releases';
+
+function renderUpdateStatusPanelHtml(app: OmniForgeApp): string {
+  const st = app.state!;
+  const dlTask = st.tasks.find((t) => t.kind === 'app_update' && (t.status === 'running' || t.status === 'queued'));
+  const chk = app.updateCheck;
+  const staged = app.stagedUpdate;
+
+  if (app.updateChecking && !chk) {
+    return `<div class="of-setting-sub" style="margin-top:12px;">正在连接 GitHub Releases 检查最新版本…</div>`;
+  }
+  if (!chk) {
+    return `<div class="of-setting-sub" style="margin-top:12px;">点击右上角「检查更新」可查询 GitHub Releases 最新版本。</div>`;
+  }
+
+  const badgeHtml = chk.updateAvailable
+    ? `<span class="of-badge of-badge-project">发现新版本 ${esc(chk.latestTag)}</span>`
+    : chk.isDevBuild
+      ? `<span class="of-badge of-badge-scheme">开发构建 · 最新正式版 ${esc(chk.latestTag)}</span>`
+      : `<span class="of-badge of-badge-global">已是最新版本</span>`;
+
+  const publishedShort = chk.publishedAt ? chk.publishedAt.slice(0, 10) : '';
+  const sizeLabel = chk.assetSizeBytes ? formatBytes(chk.assetSizeBytes) : '';
+  const stagedMatches = staged && staged.version === chk.latestVersion;
+  const canInPlaceDownload = Boolean(chk.assetName && chk.assetDownloadUrl && chk.checksumsUrl);
+  const shortSha =
+    stagedMatches && staged.actualSha256.length > 20
+      ? `${staged.actualSha256.slice(0, 12)}…${staged.actualSha256.slice(-8)}`
+      : stagedMatches
+        ? staged.actualSha256
+        : '';
+
+  return `
+    <div style="margin-top:12px; padding:12px 14px; border-radius:12px; border:1px solid var(--md-sys-color-outline-variant); background:var(--md-sys-color-surface-container-low);">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          ${badgeHtml}
+          <strong>${esc(chk.releaseName || chk.latestTag)}</strong>
+          ${publishedShort ? `<span class="of-setting-sub">发布于 ${esc(publishedShort)}</span>` : ''}
+          ${chk.assetName ? `<span class="of-setting-sub md3-mono">${esc(chk.assetName)}${sizeLabel ? ` (${esc(sizeLabel)})` : ''}</span>` : ''}
+        </div>
+        <span class="of-setting-sub">上次检查：${esc(chk.checkedAt)}</span>
+      </div>
+
+      ${
+        chk.releaseNotes
+          ? `<pre class="md3-mono" style="margin:10px 0 0; padding:10px 12px; max-height:180px; overflow:auto; white-space:pre-wrap; word-break:break-word; border-radius:8px; background:var(--md-sys-color-surface-container); font-size:12px; line-height:1.5;">${esc(chk.releaseNotes)}</pre>`
+          : ''
+      }
+
+      ${
+        dlTask
+          ? `<div style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <span class="of-pulse-dot" aria-hidden="true"></span>
+              <span class="of-setting-sub">${esc(dlTask.stageText)} (${dlTask.percent.toFixed(0)}%)</span>
+              <div class="md3-progress-track" style="max-width:220px;">
+                <div class="md3-progress-fill" style="width:${dlTask.percent.toFixed(0)}%;"></div>
+              </div>
+            </div>`
+          : ''
+      }
+
+      ${
+        stagedMatches
+          ? `<div class="of-alert-info" style="margin-top:10px;">
+              已下载并通过 <code>${esc(staged.checksumSource || 'SHA256SUMS.txt')}</code> 校验（<code>${esc(shortSha)}</code> · ${staged.fileCount} 个程序文件）。更新时仅替换 <code>OmniForge.exe</code> 与内置 <code>plugins/</code>，<code>OmniForge_Data/</code> 与工程文件保持不变。
+            </div>`
+          : ''
+      }
+
+      <div style="margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        ${
+          stagedMatches
+            ? `<button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="ask-apply-update">立即退出并安装 ${esc(chk.latestTag)}</button>`
+            : (chk.updateAvailable || chk.isDevBuild) && canInPlaceDownload
+              ? `<button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="download-update" ${dlTask ? 'disabled' : ''}>${dlTask ? '正在下载校验…' : `下载并校验 ${esc(chk.latestTag)}`}</button>`
+              : ''
+        }
+        ${
+          chk.releaseUrl
+            ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="open-release-url">前往 Release 页面</button>`
+            : ''
+        }
+        ${
+          (chk.updateAvailable || chk.isDevBuild) && !canInPlaceDownload
+            ? `<span class="of-setting-sub">该版本缺少自动校验清单，请前往 Release 页面手动下载后覆盖程序文件。</span>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
 
 export function renderSettingsZone(app: OmniForgeApp): string {
   const st = app.state!;
@@ -194,7 +287,49 @@ export function renderSettingsZone(app: OmniForgeApp): string {
       </div>
     </div>
 
-    <!-- 5. Factory Reset -->
+    <!-- 5. App Version & Safe In-Place Updates -->
+    <div class="md3-card" id="settings-updates">
+      <div class="md3-card-header">
+        <div>
+          <h2 class="md3-card-title">程序版本与检查更新</h2>
+          <p class="md3-card-desc">
+            当前版本 <strong>v${esc(st.appVersion || '0.0.0-dev')}</strong> · 运行时 <code>${esc(st.goVersion || '')}</code>
+          </p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="check-updates" ${app.updateChecking ? 'disabled' : ''}>${app.updateChecking ? '检查中…' : '检查更新'}</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="open-app-dir">打开程序目录</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="open-releases-page">GitHub Releases</button>
+        </div>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">启动时自动检查更新</div>
+          <div class="of-setting-sub">仅在后台静默查询 GitHub Releases 最新版本；离线或网络不可用时不会弹出报错。</div>
+        </div>
+        <label class="md3-switch">
+          <input type="checkbox" data-role="check-updates-startup" ${cfg.updates?.checkOnStartup !== false ? 'checked' : ''} />
+          <span class="md3-switch-track"></span>
+          <span class="md3-switch-thumb"></span>
+        </label>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">原地更新数据保护说明</div>
+          <div class="of-setting-sub">
+            程序目录：<code>${esc(st.installDir || '')}</code><br />
+            数据目录：<code>${esc(st.dataRoot)}</code><br />
+            在线更新强制校验 <code>SHA256SUMS.txt</code>，且仅替换 <code>OmniForge.exe</code> 与内置 <code>plugins/</code>，<strong>不会改动 <code>OmniForge_Data/</code>（配置、工程、AVB 密钥、日志与用户插件）及外部工程文件夹</strong>。如手动更新，请先退出程序后仅覆盖程序文件。
+          </div>
+        </div>
+      </div>
+
+      ${renderUpdateStatusPanelHtml(app)}
+    </div>
+
+    <!-- 6. Factory Reset -->
     <div class="md3-card" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 16px;">
       <div>
         <h2 class="md3-card-title">恢复默认设置</h2>
@@ -363,5 +498,46 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.nameTemplateDraft = val;
       app.showNotice('成品命名模板已保存。');
     }
+  });
+
+  root.querySelector<HTMLInputElement>('[data-role="check-updates-startup"]')?.addEventListener('change', (ev) => {
+    const checked = (ev.target as HTMLInputElement).checked;
+    void app.saveSettings((d) => {
+      if (!d.updates) {
+        d.updates = { checkOnStartup: checked };
+      } else {
+        d.updates.checkOnStartup = checked;
+      }
+    });
+  });
+
+  root.querySelector('[data-action="check-updates"]')?.addEventListener('click', () => {
+    void app.checkForUpdates(false);
+  });
+
+  root.querySelector('[data-action="download-update"]')?.addEventListener('click', () => {
+    void app.downloadStagedUpdate();
+  });
+
+  root.querySelector('[data-action="ask-apply-update"]')?.addEventListener('click', () => {
+    if (!app.stagedUpdate) return;
+    app.showUpdateApplyConfirm = true;
+    app.render();
+  });
+
+  root.querySelector('[data-action="open-release-url"]')?.addEventListener('click', async () => {
+    const url = app.updateCheck?.releaseUrl || GITHUB_RELEASES_URL;
+    const res = await Backend.openExternalURL(url);
+    if (!res.ok && res.error) app.showError(res.error);
+  });
+
+  root.querySelector('[data-action="open-releases-page"]')?.addEventListener('click', async () => {
+    const res = await Backend.openExternalURL(GITHUB_RELEASES_URL);
+    if (!res.ok && res.error) app.showError(res.error);
+  });
+
+  root.querySelector('[data-action="open-app-dir"]')?.addEventListener('click', async () => {
+    const res = await Backend.openAppDirectory();
+    if (!res.ok && res.error) app.showError(res.error);
   });
 }

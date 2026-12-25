@@ -106,6 +106,23 @@ func TestLegacyUnknownFieldsIgnoredOnLoad(t *testing.T) {
 	if got := mgr.Get().RepackDefaults.CompressionLevel; got != 7 {
 		t.Fatalf("expected compression_level=7, got %d", got)
 	}
+	if !mgr.Get().Updates.CheckOnStartup {
+		t.Fatal("legacy settings without updates block should default check_on_startup=true")
+	}
+
+	// Explicit false must persist across reloads.
+	next := mgr.Get()
+	next.Updates.CheckOnStartup = false
+	if _, err := mgr.Update(next); err != nil {
+		t.Fatalf("Update check_on_startup=false failed: %v", err)
+	}
+	mgr2, err := LoadOrCreate(cfgPath, root)
+	if err != nil {
+		t.Fatalf("Reload after check_on_startup=false failed: %v", err)
+	}
+	if mgr2.Get().Updates.CheckOnStartup {
+		t.Fatal("expected check_on_startup=false to persist after reload")
+	}
 }
 
 func TestFutureSchemaRejectedExplicitly(t *testing.T) {

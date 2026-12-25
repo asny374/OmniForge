@@ -1,4 +1,4 @@
-import type { DiagnosticBundlePreview, PublicError, TaskSnapshot } from '../types/models';
+import type { DiagnosticBundlePreview, PublicError, StagedUpdate, TaskSnapshot } from '../types/models';
 import { esc, taskStatusLabel } from './format';
 
 export function renderAlertsHtml(bannerError: PublicError | null, bannerNotice: string | null): string {
@@ -104,6 +104,38 @@ export function renderDiagnosticExportDialogHtml(preview: DiagnosticBundlePrevie
         <div class="md3-dialog-actions">
           <button type="button" class="md3-btn md3-btn-outlined" data-action="cancel-diag-export" ${exporting ? 'disabled' : ''}>取消</button>
           <button type="button" class="md3-btn md3-btn-filled" data-action="confirm-diag-export" ${exporting ? 'disabled' : ''}>${exporting ? '正在导出…' : '确认并选择保存位置'}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+export function renderUpdateApplyDialogHtml(
+  staged: StagedUpdate,
+  installDir: string,
+  dataRoot: string,
+  applying: boolean,
+): string {
+  const shortSha =
+    staged.actualSha256.length > 20
+      ? `${staged.actualSha256.slice(0, 12)}…${staged.actualSha256.slice(-8)}`
+      : staged.actualSha256;
+  const pluginList =
+    staged.pluginFiles && staged.pluginFiles.length > 0 ? staged.pluginFiles.join('、') : '无内置插件变更';
+  return `
+    <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="update-apply-dlg-title">
+      <div class="md3-dialog">
+        <h3 id="update-apply-dlg-title">确认退出并原地更新到 ${esc(staged.tag || `v${staged.version}`)}？</h3>
+        <p>更新包已通过 <code>${esc(staged.checksumSource || 'SHA256SUMS.txt')}</code> 完整性校验（<code>${esc(shortSha)}</code>），包含主程序 <code>OmniForge.exe</code> 与内置插件（${esc(pluginList)}）。</p>
+        <p style="margin:6px 0;">
+          <strong>替换范围：</strong>仅替换程序目录 <code>${esc(installDir || '当前目录')}</code> 中的 <code>OmniForge.exe</code> 与内置 <code>plugins/</code>，失败会自动回滚。
+        </p>
+        <p class="of-alert-info" style="margin:8px 0;">
+          <strong>用户数据完全保留：</strong>数据目录 <code>${esc(dataRoot)}</code>（含全局设置、工程目录、AVB 密钥库、方案/配方、日志及用户自定义插件）和外部工程文件夹均不会被修改或删除。
+        </p>
+        <p style="font-size:12.5px; color:var(--md-sys-color-on-surface-variant);">点击确认后程序将自动退出、原地完成替换并重新启动新版本。</p>
+        <div class="md3-dialog-actions">
+          <button type="button" class="md3-btn md3-btn-outlined" data-action="cancel-update-apply" ${applying ? 'disabled' : ''}>暂不更新</button>
+          <button type="button" class="md3-btn md3-btn-filled" data-action="confirm-update-apply" ${applying ? 'disabled' : ''}>${applying ? '正在启动更新…' : '立即退出并更新'}</button>
         </div>
       </div>
     </div>`;

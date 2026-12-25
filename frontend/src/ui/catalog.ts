@@ -322,6 +322,14 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     keywords: 'settings theme dark monet factory reset 设置 深色 莫奈 出厂 命名模板',
   },
   {
+    id: 'updates',
+    title: '程序版本与检查更新（原地安全更新）',
+    groupLabel: '独立模块',
+    zone: 'settings',
+    anchor: 'settings-updates',
+    keywords: 'update upgrade release github version check 更新 检查更新 升级 版本 下载',
+  },
+  {
     id: 'app-logs',
     title: '程序运行日志',
     groupLabel: '独立模块',

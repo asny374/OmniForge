@@ -40,12 +40,57 @@ export interface PathsConfig {
   outputNameTemplate: string;
 }
 
+export interface UpdatesConfig {
+  checkOnStartup: boolean;
+}
+
 export interface GlobalSettings {
   schemaVersion: number;
   appearance: AppearanceConfig;
   repackDefaults: RepackDefaults;
   logging: LoggingConfig;
   paths: PathsConfig;
+  updates: UpdatesConfig;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  latestTag: string;
+  updateAvailable: boolean;
+  isDevBuild: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  publishedAt: string;
+  releaseUrl: string;
+  assetName?: string;
+  assetDownloadUrl?: string;
+  assetSizeBytes?: number;
+  checksumsUrl?: string;
+  checkedAt: string;
+}
+
+export interface DownloadUpdateRequest {
+  version: string;
+  tag: string;
+  assetName: string;
+  assetDownloadUrl: string;
+  checksumsUrl: string;
+  expectedSize?: number;
+}
+
+export interface StagedUpdate {
+  version: string;
+  tag: string;
+  stagingDir: string;
+  zipPath: string;
+  extractDir: string;
+  expectedSha256: string;
+  actualSha256: string;
+  checksumSource: string;
+  fileCount: number;
+  pluginFiles: string[];
+  downloadedAt: string;
 }
 
 export interface SourcedValue<T> {
@@ -171,6 +216,7 @@ export interface BootstrapState {
   builtinScheme: LayerOverrides;
   activeSchemeId?: string;
   appVersion: string;
+  installDir?: string;
   dataRoot: string;
   configPath: string;
   activeLogDir: string;

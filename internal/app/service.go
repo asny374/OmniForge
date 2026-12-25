@@ -32,6 +32,7 @@ import (
 	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
 	"omniforge/internal/core/toolset"
+	"omniforge/internal/core/updater"
 )
 
 // AppVersion is the application version shown in the UI, logs, and diagnostic bundles.
@@ -62,6 +63,7 @@ func errResp[T any](logger *applog.Logger, tag string, err error) Response[T] {
 // BootstrapState is the complete initial state hydrated by the MD3 GUI upon startup.
 type BootstrapState struct {
 	AppVersion     string                   `json:"appVersion"`
+	InstallDir     string                   `json:"installDir"`
 	DataRoot       string                   `json:"dataRoot"`
 	ConfigPath     string                   `json:"configPath"`
 	ActiveLogDir   string                   `json:"activeLogDir"`
@@ -114,6 +116,14 @@ type Service struct {
 	images      *imgengine.Engine
 	devLog      *deviceLogManager
 	checkpoints *checkpoint.Store
+
+	updateMu           sync.Mutex
+	stagedUpdate       *updater.StagedUpdate
+	updateCheckOpts    *updater.CheckOptions
+	updateDownloadOpts *updater.DownloadOptions
+	updateLauncher     func(updater.ApplyPlan) error
+	urlOpener          func(string) error
+	appQuitFn          func()
 }
 
 // NewService initializes core engines anchored at dataRoot.
@@ -585,6 +595,7 @@ func (s *Service) buildBootstrapState() BootstrapState {
 	}
 	return BootstrapState{
 		AppVersion:     AppVersion,
+		InstallDir:     s.resolveInstallDir(),
 		DataRoot:       s.dataRoot,
 		ConfigPath:     s.settingsMgr.ConfigPath(),
 		ActiveLogDir:   s.logger.LogDir(),

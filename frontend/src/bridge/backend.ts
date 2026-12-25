@@ -21,6 +21,7 @@ import type {
   DevicePackageAuditReport,
   DiagnosticBundlePreview,
   DiskSpaceInfo,
+  DownloadUpdateRequest,
   DroppedFileAnalysis,
   EffectiveConfig,
   ErofsRepackOptions,
@@ -68,12 +69,14 @@ import type {
   SchemeRunRequest,
   SdatToImgRequest,
   SemanticReplaceResult,
+  StagedUpdate,
   SuperReplacementItem,
   SystemThemeInfo,
   TaskCheckpoint,
   TaskSnapshot,
   TransferListInfo,
   UniversalModuleRequest,
+  UpdateCheckResult,
   VendorBootInfo,
   VendorBootRepackOptions,
   VendorBootWorkDirSummary,
@@ -98,6 +101,12 @@ interface WailsServiceBinding {
   OpenLogDirectory(): Promise<ApiResponse<string>>;
   OpenDirectory(dirPath: string): Promise<ApiResponse<string>>;
   OpenExistingDirectory(dirPath: string): Promise<ApiResponse<string>>;
+  OpenAppDirectory(): Promise<ApiResponse<string>>;
+  OpenExternalURL(rawURL: string): Promise<ApiResponse<string>>;
+  CheckForUpdates(): Promise<ApiResponse<UpdateCheckResult>>;
+  DownloadUpdate(req: DownloadUpdateRequest): Promise<ApiResponse<string>>;
+  GetStagedUpdate(): Promise<ApiResponse<StagedUpdate | null>>;
+  ApplyStagedUpdate(): Promise<ApiResponse<boolean>>;
   QueryDiskSpace(dirPath: string): Promise<ApiResponse<DiskSpaceInfo>>;
   GetTasks(): Promise<ApiResponse<TaskSnapshot[]>>;
   CancelTask(taskId: string): Promise<ApiResponse<boolean>>;
@@ -937,6 +946,12 @@ export const Backend = {
   setLogLevelQuick: (level: string) => getService().SetLogLevelQuick(level),
   previewDiagnosticBundle: (filter: LogFilter) => getService().PreviewDiagnosticBundle(filter),
   exportDiagnosticBundleDialog: (filter: LogFilter) => getService().ExportDiagnosticBundleDialog(filter),
+  checkForUpdates: () => getService().CheckForUpdates(),
+  downloadUpdate: (req: DownloadUpdateRequest) => getService().DownloadUpdate(req),
+  getStagedUpdate: () => getService().GetStagedUpdate(),
+  applyStagedUpdate: () => getService().ApplyStagedUpdate(),
+  openExternalURL: (rawURL: string) => getService().OpenExternalURL(rawURL),
+  openAppDirectory: () => getService().OpenAppDirectory(),
   unpackFastbootSelection: (previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string) =>
     getService().UnpackFastbootSelection(previewId, members, penetrateSuper, outputRoot),
   unpackFastbootProjectBatch: (projectId: string, penetrateSuper: boolean) =>
