@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-25
+
+### Added
+- **单实例保护与更新前探测**：按 `OmniForge_Data` 路径加 Windows 命名互斥锁，重复启动时唤醒已有窗口并提示退出；更新下载前预检安装目录写权限与 3 倍包体剩余磁盘空间，替换前检测其他实例或插件进程占用。
+- **更新状态机与崩溃/杀软回滚**：引入 `update_state.json` 阶段持久化与 `.old` 改名替换机制，替换前将 `settings.yaml` 与 `schemes/` 备份到 `OmniForge_Data/update-backup/`；文件被占用/杀软锁定时有限重试并给出杀软隔离区提示；中断或新版首次启动崩溃时自动回滚完整旧版与旧配置。
+- **配置自愈、路径重定位与迁移包**：`settings.yaml` 损坏时自动备份为 `settings.yaml.bak-<时间戳>` 并恢复默认启动；损坏的单个方案/配方自动跳过并提示；搬移整个文件夹后自动将原 `OmniForge_Data` 内的绝对路径重定位至当前目录；设置页新增「导出/导入配置迁移包」。
+- **Windows 文件名雷区可逆映射与长路径清单**：对 ext4 / EROFS 镜像中的大小写冲突（`Foo.so`/`foo.so`）、Windows 保留名（`CON`/`PRN`/`AUX`/`NUL`/`COM1`/`LPT1`）、尾随点/空格与非法字符（`<>:"|?*`）在解包时做可逆转义并记入 `fsctx`，回打包时还原原始 POSIX 路径；在 Windows 资源清单中嵌入 `longPathAware` 与 `PerMonitorV2` DPI 声明。
+- **空间预估、重名保护与源文件 I/O 诊断**：payload、super、ext4、EROFS、线刷包开工前估算所需空间并报告缺口；导出成品遇同名时自动追加 `-2`/`-3` 后缀禁止静默覆盖；源文件被占用或移动设备断开时报错写清文件名与阶段。
+- **WebView2 启动检测与运行数据清理**：启动前检测 Microsoft Edge WebView2 运行时，缺失时给出中文提示与微软官方下载链接；调整默认窗口尺寸以适配 150% DPI 缩放；设置页新增 `OmniForge_Data` 各可清理子目录（日志、设备日志、报告、历史断点、更新缓存）占用统计与一键安全清理。
+
+### Changed
+- 检查更新优先走 GitHub `releases/latest` 重定向与 `releases.atom`（不消耗 GitHub REST API 额度），并自动读取 Windows 系统代理；本地开发构建（`0.0.0-dev+...`）默认跳过更新检查。
+
 ## [1.5.0] - 2026-12-25
 
 ### Added
