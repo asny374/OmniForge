@@ -123,6 +123,7 @@ func NewService(dataRoot string) (*Service, error) {
 	if err := os.MkdirAll(absRoot, 0o755); err != nil {
 		return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法初始化程序数据目录。", absRoot, err)
 	}
+	absRoot = sysinfo.ExpandLongPath(absRoot)
 
 	cfgPath := filepath.Join(absRoot, "config", "settings.yaml")
 	mgr, err := settings.LoadOrCreate(cfgPath, absRoot)

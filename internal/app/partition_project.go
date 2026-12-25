@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/sysinfo"
 )
 
 // partitionProject keeps editable files and exported images separate from
@@ -38,6 +39,7 @@ func canonicalDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	actual = sysinfo.ExpandLongPath(actual)
 	info, err := os.Stat(actual)
 	if err != nil || !info.IsDir() {
 		return "", apperr.Wrap(apperr.CodeInvalidPath, "所选位置不是可用的目录。", dir, err)
@@ -46,6 +48,7 @@ func canonicalDir(dir string) (string, error) {
 }
 
 func pathIdentity(path string) string {
+	path = sysinfo.ExpandLongPath(path)
 	path = filepath.Clean(path)
 	if runtime.GOOS == "windows" {
 		path = strings.ToLower(path)

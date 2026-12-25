@@ -48,7 +48,7 @@ func TestFastbootFilesystemPrecheckGatesStandaloneReplacements(t *testing.T) {
 		}
 		result := task.ResultData.(fastbootFilesystemExport)
 		data, err := os.ReadFile(result.ReportPath)
-		if err != nil || !json.Valid(data) || filepath.Dir(result.ReportDir) != filepath.Join(program, "fastboot-reports") ||
+		if err != nil || !json.Valid(data) || pathIdentity(filepath.Dir(result.ReportDir)) != pathIdentity(filepath.Join(program, "fastboot-reports")) ||
 			result.SourceSHA256 != preview.ResultData.(fastboot.Preview).SHA256 || len(result.Checks) != 1 {
 			t.Fatalf("incorrect filesystem report: %+v, %v", result, err)
 		}

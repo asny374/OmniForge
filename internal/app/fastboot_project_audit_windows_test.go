@@ -90,7 +90,7 @@ func TestFastbootProjectAuditPersistsAndRejectsChangedSource(t *testing.T) {
 		}
 		delete(want, entry.Member)
 	}
-	if len(want) != 0 || filepath.Dir(first.ReportDir) != filepath.Join(dataRoot, "fastboot-reports") {
+	if len(want) != 0 || pathIdentity(filepath.Dir(first.ReportDir)) != pathIdentity(filepath.Join(dataRoot, "fastboot-reports")) {
 		t.Fatalf("baseline missing AVB checks or saved to the wrong place: %+v", want)
 	}
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)

@@ -51,7 +51,7 @@ func TestCompositeImageScanAcrossWindowAndExtract(t *testing.T) {
 		t.Fatalf("wrong source fingerprint: %s", scan.SourceSHA256)
 	}
 	exported := extractCompositeTest(t, svc, id, 1, projects)
-	if filepath.Dir(exported.OutputDir) != projects || filepath.Dir(exported.ReportDir) != filepath.Join(program, compositeReportsDir) {
+	if pathIdentity(filepath.Dir(exported.OutputDir)) != pathIdentity(projects) || pathIdentity(filepath.Dir(exported.ReportDir)) != pathIdentity(filepath.Join(program, compositeReportsDir)) {
 		t.Fatalf("output/report escaped expected roots: %+v", exported)
 	}
 	got, err := os.ReadFile(exported.ImagePath)
@@ -71,7 +71,7 @@ func TestCompositeImageScanAcrossWindowAndExtract(t *testing.T) {
 	}
 	batch := extractCompositeBatchTest(t, svc, id, []int{1, 0}, projects)
 	if len(batch.Images) != 2 || batch.Images[0].Segment.OffsetBytes != 0 || batch.Images[1].Segment.OffsetBytes != offset ||
-		filepath.Dir(filepath.Dir(batch.OutputDir)) != projects || filepath.Dir(batch.ReportDir) != filepath.Join(program, compositeReportsDir) {
+		pathIdentity(filepath.Dir(filepath.Dir(batch.OutputDir))) != pathIdentity(projects) || pathIdentity(filepath.Dir(batch.ReportDir)) != pathIdentity(filepath.Join(program, compositeReportsDir)) {
 		t.Fatalf("unexpected batch order or output location: %+v", batch)
 	}
 	batchFiles, err := os.ReadDir(batch.OutputDir)

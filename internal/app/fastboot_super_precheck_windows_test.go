@@ -68,7 +68,7 @@ func TestFastbootSuperP4GatesWholeImageReplacement(t *testing.T) {
 			t.Fatalf("standalone P4 check failed: %+v", task.PublicError)
 		}
 		report := task.ResultData.(fastbootFilesystemExport)
-		if len(report.SuperChecks) != 1 || report.SuperChecks[0].Member != member || filepath.Dir(report.ReportDir) != filepath.Join(program, "fastboot-reports") ||
+		if len(report.SuperChecks) != 1 || report.SuperChecks[0].Member != member || pathIdentity(filepath.Dir(report.ReportDir)) != pathIdentity(filepath.Join(program, "fastboot-reports")) ||
 			bytes.Contains(read(t, report.ReportPath), []byte(".fastboot-original-")) {
 			t.Fatalf("missing P4 report: %+v", report)
 		}

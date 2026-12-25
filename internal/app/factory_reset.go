@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
 )
 
@@ -213,6 +214,7 @@ func (s *Service) factoryProjectDirs() ([]string, error) {
 		return nil, err
 	}
 	add := func(dir string) {
+		dir = sysinfo.ExpandLongPath(dir)
 		if !filepath.IsAbs(dir) || !projectOutputName.MatchString(filepath.Base(dir)) {
 			return
 		}

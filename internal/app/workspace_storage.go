@@ -166,6 +166,7 @@ func (s *Service) ownedWorkspaceItemsLocked() (map[string]WorkspaceStorageItem, 
 	}
 	candidates := make(map[string]string, len(dirs))
 	addCandidate := func(dir string) {
+		dir = sysinfo.ExpandLongPath(dir)
 		if !filepath.IsAbs(dir) || !projectOutputName.MatchString(filepath.Base(dir)) {
 			return
 		}

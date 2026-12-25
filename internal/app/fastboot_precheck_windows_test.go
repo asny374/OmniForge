@@ -76,7 +76,7 @@ func TestFastbootP1ReportSignsAndRechecksTrustedHash(t *testing.T) {
 	}
 	precheckID, checked := runP1Test(t, svc, preview.ID, changes, output, anchor)
 	if !checked.Blocked || len(checked.HashRepairs) != 1 || checked.HashRepairs[0].Partition != "boot" || checked.HashRepairs[0].VBMeta != vbmeta ||
-		filepath.Dir(checked.ReportDir) != filepath.Join(dataRoot, "fastboot-reports") {
+		pathIdentity(filepath.Dir(checked.ReportDir)) != pathIdentity(filepath.Join(dataRoot, "fastboot-reports")) {
 		t.Fatalf("missing actionable P1 report: %+v", checked)
 	}
 	if entries, err := os.ReadDir(output); err != nil || len(entries) != 0 {

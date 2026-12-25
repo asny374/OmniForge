@@ -75,7 +75,7 @@ func TestCompositeReplaceNonzeroOffset(t *testing.T) {
 		exported.OutsideSegmentBytes != int64(len(prefix)+len(suffix)) || exported.FilesystemWarning != "" {
 		t.Fatalf("incorrect replacement hashes: %+v", exported)
 	}
-	if filepath.Dir(exported.OutputDir) != projects || filepath.Dir(exported.ReportDir) != filepath.Join(program, compositeReportsDir) {
+	if pathIdentity(filepath.Dir(exported.OutputDir)) != pathIdentity(projects) || pathIdentity(filepath.Dir(exported.ReportDir)) != pathIdentity(filepath.Join(program, compositeReportsDir)) {
 		t.Fatalf("unexpected export locations: %+v", exported)
 	}
 	report, err := os.ReadFile(exported.ReportPath)

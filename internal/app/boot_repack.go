@@ -12,6 +12,7 @@ import (
 
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/bootimg"
+	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
 )
 
@@ -162,6 +163,7 @@ func (s *Service) ListBootWorkDirs() Response[[]BootWorkDirSummary] {
 	candidates := make([]string, 0, 16)
 	seen := make(map[string]bool)
 	addCandidate := func(dir string) {
+		dir = sysinfo.ExpandLongPath(dir)
 		k := pathIdentity(dir)
 		if seen[k] {
 			return

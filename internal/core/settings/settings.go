@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/sysinfo"
 )
 
 const CurrentSchemaVersion = 1
@@ -107,7 +108,7 @@ var hexColorRegex = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
 // DefaultSettings returns a clean default GlobalSettings anchored under baseDataDir.
 func DefaultSettings(baseDataDir string) GlobalSettings {
-	cleanBase := filepath.Clean(baseDataDir)
+	cleanBase := sysinfo.ExpandLongPath(baseDataDir)
 	rules := make(map[string]bool, len(AllPrecheckRuleIDs))
 	for _, id := range AllPrecheckRuleIDs {
 		rules[id] = true
@@ -207,18 +208,18 @@ func ValidateAndNormalize(s *GlobalSettings, baseDataDir string) error {
 	if strings.TrimSpace(s.Logging.LogDir) == "" {
 		s.Logging.LogDir = defaults.Logging.LogDir
 	} else {
-		s.Logging.LogDir = filepath.Clean(s.Logging.LogDir)
+		s.Logging.LogDir = sysinfo.ExpandLongPath(s.Logging.LogDir)
 	}
 
 	if strings.TrimSpace(s.Paths.ProjectsDir) == "" {
 		s.Paths.ProjectsDir = defaults.Paths.ProjectsDir
 	} else {
-		s.Paths.ProjectsDir = filepath.Clean(s.Paths.ProjectsDir)
+		s.Paths.ProjectsDir = sysinfo.ExpandLongPath(s.Paths.ProjectsDir)
 	}
 	if strings.TrimSpace(s.Paths.ToolsWorkDir) == "" {
 		s.Paths.ToolsWorkDir = defaults.Paths.ToolsWorkDir
 	} else {
-		s.Paths.ToolsWorkDir = filepath.Clean(s.Paths.ToolsWorkDir)
+		s.Paths.ToolsWorkDir = sysinfo.ExpandLongPath(s.Paths.ToolsWorkDir)
 	}
 	if strings.TrimSpace(s.Paths.OutputNameTemplate) == "" {
 		s.Paths.OutputNameTemplate = defaults.Paths.OutputNameTemplate

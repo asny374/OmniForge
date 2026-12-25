@@ -53,7 +53,7 @@ func TestAVBKeyringRestartAndRemoval(t *testing.T) {
 	if !result.OK {
 		t.Fatal(result.Error)
 	}
-	if filepath.Dir(result.Data.Path) != filepath.Join(data, avbKeyDir) {
+	if pathIdentity(filepath.Dir(result.Data.Path)) != pathIdentity(filepath.Join(data, avbKeyDir)) {
 		t.Fatal("key saved outside program data")
 	}
 	sealed, err := os.ReadFile(result.Data.Path)

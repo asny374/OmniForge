@@ -46,7 +46,7 @@ func TestPartitionProjectInCustomLocation(t *testing.T) {
 		t.Fatalf("unpack did not publish the project directory: %s", unpacked.ProjectDir)
 	}
 	stateDir := filepath.Dir(unpacked.ContextDir)
-	if filepath.Dir(stateDir) != filepath.Join(dataRoot, internalDataDir, "project-state") {
+	if pathIdentity(filepath.Dir(stateDir)) != pathIdentity(filepath.Join(dataRoot, internalDataDir, "project-state")) {
 		t.Fatalf("unexpected state path: %s", stateDir)
 	}
 	for _, path := range []string{filepath.Join(dataRoot, "config", "settings.yaml"),

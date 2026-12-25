@@ -246,7 +246,7 @@ func TestFastbootRepackUsesEditedExt4AndPreservesArchive(t *testing.T) {
 		t.Fatalf("standalone AVB inspection failed: %+v", inspection)
 	}
 	if pathIdentity(filepath.Dir(exported.OutputDir)) != pathIdentity(output) ||
-		filepath.Dir(exported.ReportDir) != filepath.Join(dataRoot, "fastboot-reports") {
+		pathIdentity(filepath.Dir(exported.ReportDir)) != pathIdentity(filepath.Join(dataRoot, "fastboot-reports")) {
 		t.Fatalf("repack returned unexpected locations: %+v", exported)
 	}
 	packed, err := os.ReadFile(exported.ArchivePath)

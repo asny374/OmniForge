@@ -59,7 +59,7 @@ func TestFastbootMarkedProjectReopensAfterRestart(t *testing.T) {
 	}
 	created := job.ResultData.(fastbootProjectStatus)
 	if created.SourceSHA256 != fmt.Sprintf("%x", sha256.Sum256(archive)) || !created.SourceAvailable ||
-		filepath.Dir(created.Directory) != output || len(created.Images) != 3 {
+		pathIdentity(filepath.Dir(created.Directory)) != pathIdentity(output) || len(created.Images) != 3 {
 		t.Fatalf("unexpected imported project: %+v", created)
 	}
 	if _, err := os.Stat(filepath.Join(dataRoot, fastbootProjectsDir, created.ID+".json")); err != nil {
