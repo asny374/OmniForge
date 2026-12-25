@@ -30,6 +30,7 @@ import type {
   DeviceLogAnalysis,
   DeviceLogStatus,
   DevicePackageAuditReport,
+  DiagnosticBundlePreview,
   DroppedFileAnalysis,
   ErofsRepackResult,
   ExtendedPrecheckExport,
@@ -51,6 +52,7 @@ import type {
   GAppsInspectResult,
   GlobalSettings,
   LogDictEntry,
+  LogFilter,
   LogLevel,
   PartitionPrecheckFinding,
   PartitionPrecheckReport,
@@ -116,6 +118,7 @@ import {
 import {
   buildFooterInnerHtml,
   renderAlertsHtml,
+  renderDiagnosticExportDialogHtml,
   renderFactoryDialogHtml,
   renderResetDialogHtml,
 } from './ui/dialogs';
@@ -241,6 +244,9 @@ export class OmniForgeApp {
   public factoryResetting = false;
   public factoryError = '';
   public factoryConfirmText = '';
+  public diagExportPreview: DiagnosticBundlePreview | null = null;
+  public diagExportFilter: LogFilter | null = null;
+  public diagExporting = false;
   public tarTool = '';
   public unpackOutputRoot = '';
   public compositeSelection = { scanId: '', indices: new Set<number>() };
@@ -537,14 +543,15 @@ export class OmniForgeApp {
         }
       },
       onExportBundle: async (filter) => {
-        const res = await Backend.exportDiagnosticBundleDialog(filter);
-        if (!res.ok && res.error) {
-          this.showError(res.error);
+        const prev = await Backend.previewDiagnosticBundle(filter);
+        if (!prev.ok || !prev.data) {
+          if (prev.error) this.showError(prev.error);
           return;
         }
-        if (res.data) {
-          this.showNotice(`诊断包 (.zip) 已导出至：${res.data}`);
-        }
+        this.diagExportFilter = filter;
+        this.diagExportPreview = prev.data;
+        this.diagExporting = false;
+        this.render();
       },
       onChangeLogLevel: async (level: LogLevel) => {
         const res = await Backend.setLogLevelQuick(level);
@@ -1429,6 +1436,7 @@ export class OmniForgeApp {
       </div>
       ${this.showResetConfirm ? renderResetDialogHtml() : ''}
       ${this.showFactoryConfirm ? renderFactoryDialogHtml(this.factoryError, this.factoryResetting, this.factoryConfirmText) : ''}
+      ${this.diagExportPreview ? renderDiagnosticExportDialogHtml(this.diagExportPreview, this.diagExporting) : ''}
       ${this.droppedAnalysis ? this.renderDroppedFileModalHtml(this.droppedAnalysis) : ''}
     `;
 
@@ -4651,6 +4659,32 @@ export class OmniForgeApp {
     bindDeviceLogEvents(this, root);
     bindSchemesEvents(this, root);
     bindSettingsEvents(this, root);
+
+    root.querySelector('[data-action="cancel-diag-export"]')?.addEventListener('click', () => {
+      if (this.diagExporting) return;
+      this.diagExportPreview = null;
+      this.diagExportFilter = null;
+      this.render();
+    });
+
+    root.querySelector('[data-action="confirm-diag-export"]')?.addEventListener('click', async () => {
+      if (this.diagExporting || !this.diagExportFilter) return;
+      const filter = this.diagExportFilter;
+      this.diagExporting = true;
+      this.render();
+      const res = await Backend.exportDiagnosticBundleDialog(filter);
+      this.diagExporting = false;
+      this.diagExportPreview = null;
+      this.diagExportFilter = null;
+      if (!res.ok && res.error) {
+        this.showError(res.error);
+        return;
+      }
+      this.render();
+      if (res.data) {
+        this.showNotice(`诊断包 (.zip) 已导出至：${res.data}`);
+      }
+    });
 
     root.querySelector('[data-action="ask-reset"]')?.addEventListener('click', () => {
       this.showResetConfirm = true;

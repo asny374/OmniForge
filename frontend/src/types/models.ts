@@ -85,6 +85,13 @@ export interface DiskSpaceInfo {
   totalBytes: number;
 }
 
+export interface DiagnosticBundlePreview {
+  files: string[];
+  entryCount: number;
+  taskCount: number;
+  redactionNote: string;
+}
+
 export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export interface ComparisonEntry {

@@ -19,6 +19,7 @@ import type {
   DeviceLogRetranslateResult,
   DeviceLogStatus,
   DevicePackageAuditReport,
+  DiagnosticBundlePreview,
   DiskSpaceInfo,
   DroppedFileAnalysis,
   EffectiveConfig,
@@ -296,6 +297,7 @@ interface WailsServiceBinding {
   LogFrontendDiagnostic(level: string, tag: string, caller: string, message: string, detail: string, durationMs: number): Promise<ApiResponse<boolean>>;
   LogFrontendRPC(method: string, argsSummary: string, durationMs: number, ok: boolean, errCode: string): Promise<ApiResponse<boolean>>;
   SetLogLevelQuick(level: string): Promise<ApiResponse<string>>;
+  PreviewDiagnosticBundle(filter: LogFilter): Promise<ApiResponse<DiagnosticBundlePreview>>;
   ExportDiagnosticBundleDialog(filter: LogFilter): Promise<ApiResponse<string>>;
   UnpackFastbootSelection(previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string): Promise<ApiResponse<string>>;
   UnpackFastbootProjectBatch(projectId: string, penetrateSuper: boolean): Promise<ApiResponse<string>>;
@@ -689,6 +691,7 @@ export const Backend = {
     }));
   },
   setLogLevelQuick: (level: string) => getService().SetLogLevelQuick(level),
+  previewDiagnosticBundle: (filter: LogFilter) => getService().PreviewDiagnosticBundle(filter),
   exportDiagnosticBundleDialog: (filter: LogFilter) => getService().ExportDiagnosticBundleDialog(filter),
   unpackFastbootSelection: (previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string) =>
     getService().UnpackFastbootSelection(previewId, members, penetrateSuper, outputRoot),

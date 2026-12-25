@@ -2,6 +2,7 @@ package app
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -55,6 +57,200 @@ type diagnosticRuntimeEnv struct {
 	LogLevel     string                 `json:"logLevel"`
 	ProjectsDisk *sysinfo.DiskSpaceInfo `json:"projectsDisk,omitempty"`
 	PluginCount  int                    `json:"pluginCount"`
+}
+
+// DiagnosticBundlePreview describes the files that will be packaged into a diagnostic ZIP archive.
+type DiagnosticBundlePreview struct {
+	Files         []string `json:"files"`
+	EntryCount    int      `json:"entryCount"`
+	TaskCount     int      `json:"taskCount"`
+	RedactionNote string   `json:"redactionNote"`
+}
+
+type pathReplacement struct {
+	from string
+	to   string
+}
+
+type diagnosticRedactor struct {
+	rules        []pathReplacement
+	dataRoot     string
+	projectsDir  string
+	activeLogDir string
+	homeToken    string
+}
+
+func (s *Service) newDiagnosticRedactor() *diagnosticRedactor {
+	s.workspaceMu.RLock()
+	cfg := s.settingsMgr.Get()
+	dataRoot := s.dataRoot
+	s.workspaceMu.RUnlock()
+
+	activeLogDir := s.logger.LogDir()
+	homeToken := "~"
+	if runtime.GOOS == "windows" {
+		homeToken = "%USERPROFILE%"
+	}
+
+	r := &diagnosticRedactor{
+		dataRoot:     filepath.Clean(dataRoot),
+		projectsDir:  filepath.Clean(cfg.Paths.ProjectsDir),
+		activeLogDir: filepath.Clean(activeLogDir),
+		homeToken:    homeToken,
+	}
+
+	addVariants := func(rawPath, replacement string) {
+		trimmed := strings.TrimSpace(rawPath)
+		if trimmed == "" || trimmed == "." || trimmed == string(filepath.Separator) {
+			return
+		}
+		candidates := []string{filepath.Clean(trimmed)}
+		if expanded := sysinfo.ExpandLongPath(trimmed); expanded != "" && expanded != candidates[0] {
+			candidates = append(candidates, filepath.Clean(expanded))
+		}
+		seen := make(map[string]bool)
+		addOne := func(from, to string) {
+			if from == "" || seen[from] {
+				return
+			}
+			seen[from] = true
+			r.rules = append(r.rules, pathReplacement{from: from, to: to})
+		}
+		for _, c := range candidates {
+			addOne(c, replacement)
+			if strings.Contains(c, `\`) {
+				// JSON-escaped and fmt %q forms inside logs.
+				addOne(strings.ReplaceAll(c, `\`, `\\`), strings.ReplaceAll(replacement, `\`, `\\`))
+				addOne(filepath.ToSlash(c), filepath.ToSlash(replacement))
+			}
+		}
+	}
+
+	// Replace more specific directories first (sorted by length descending below).
+	addVariants(r.projectsDir, r.relativeDirDisplay(r.projectsDir, "<ProjectsDir>"))
+	addVariants(r.activeLogDir, r.relativeDirDisplay(r.activeLogDir, "<LogDir>"))
+	addVariants(r.dataRoot, "<OmniForge_Data>")
+
+	if homeDir, err := os.UserHomeDir(); err == nil && strings.TrimSpace(homeDir) != "" {
+		addVariants(homeDir, homeToken)
+	}
+
+	sort.Slice(r.rules, func(i, j int) bool {
+		return len(r.rules[i].from) > len(r.rules[j].from)
+	})
+	return r
+}
+
+func (r *diagnosticRedactor) relativeDirDisplay(target, externalTag string) string {
+	cleanTarget := filepath.Clean(strings.TrimSpace(target))
+	if cleanTarget == "" || cleanTarget == "." {
+		return externalTag
+	}
+	if r.dataRoot != "" {
+		if pathIdentity(cleanTarget) == pathIdentity(r.dataRoot) {
+			return "<OmniForge_Data>"
+		}
+		if rel, err := filepath.Rel(sysinfo.ExpandLongPath(r.dataRoot), sysinfo.ExpandLongPath(cleanTarget)); err == nil &&
+			rel != "" && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(filepath.Join("<OmniForge_Data>", rel))
+		}
+	}
+	base := filepath.Base(cleanTarget)
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return externalTag
+	}
+	return externalTag + "/" + base
+}
+
+func (r *diagnosticRedactor) redactText(input string) string {
+	if r == nil || input == "" || len(r.rules) == 0 {
+		return input
+	}
+	out := input
+	for _, rule := range r.rules {
+		if runtime.GOOS == "windows" {
+			out = replaceAllFold(out, rule.from, rule.to)
+		} else {
+			out = strings.ReplaceAll(out, rule.from, rule.to)
+		}
+	}
+	return out
+}
+
+func replaceAllFold(s, old, replacement string) string {
+	if old == "" || len(old) > len(s) {
+		return s
+	}
+	lowerS := strings.ToLower(s)
+	lowerOld := strings.ToLower(old)
+	if !strings.Contains(lowerS, lowerOld) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	start := 0
+	for {
+		idx := strings.Index(lowerS[start:], lowerOld)
+		if idx < 0 {
+			b.WriteString(s[start:])
+			break
+		}
+		b.WriteString(s[start : start+idx])
+		b.WriteString(replacement)
+		start += idx + len(old)
+	}
+	return b.String()
+}
+
+func (s *Service) diagnosticLogFilePaths() []string {
+	recentLogs := s.logger.RecentLogFiles()
+	if len(recentLogs) > diagMaxLogFiles {
+		recentLogs = recentLogs[:diagMaxLogFiles]
+	}
+	usedLogNames := make(map[string]bool, len(recentLogs))
+	selected := make([]string, 0, len(recentLogs))
+	for _, logPath := range recentLogs {
+		base := filepath.Base(logPath)
+		if base == "" || base == "." || base == ".." || usedLogNames[strings.ToLower(base)] {
+			continue
+		}
+		usedLogNames[strings.ToLower(base)] = true
+		selected = append(selected, logPath)
+	}
+	return selected
+}
+
+// PreviewDiagnosticBundle returns the exact file manifest and redaction notice shown to the user before export.
+func (s *Service) PreviewDiagnosticBundle(filter applog.Filter) Response[DiagnosticBundlePreview] {
+	entries, err := s.logger.Query(filter)
+	if err != nil {
+		return errResp[DiagnosticBundlePreview](s.logger, "diagnostics", err)
+	}
+	taskCount := 0
+	if s.queue != nil {
+		taskCount = len(s.queue.List())
+	}
+	files := []string{
+		"ring-entries.json",
+		"tasks-snapshot.json",
+		"runtime-env.json",
+	}
+	for _, logPath := range s.diagnosticLogFilePaths() {
+		files = append(files, "logs/"+filepath.Base(logPath))
+	}
+	homePlaceholder := "~"
+	if runtime.GOOS == "windows" {
+		homePlaceholder = "%USERPROFILE%"
+	}
+	return okResp(DiagnosticBundlePreview{
+		Files:      files,
+		EntryCount: len(entries),
+		TaskCount:  taskCount,
+		RedactionNote: fmt.Sprintf(
+			"导出前会自动将用户主目录路径替换为 %s，并将数据/工程/日志目录脱敏为相对结构；分享前仍请检查并移除残留的私人固件文件名。",
+			homePlaceholder,
+		),
+	})
 }
 
 func trimAndCapRunes(raw string, maxRunes int) string {
@@ -181,6 +377,16 @@ func (s *Service) BuildDiagnosticBundleZip(destPath string, filter applog.Filter
 		entries = []applog.Entry{}
 	}
 
+	redactor := s.newDiagnosticRedactor()
+
+	redactedEntries := make([]applog.Entry, len(entries))
+	for i, e := range entries {
+		e.Caller = redactor.redactText(e.Caller)
+		e.Message = redactor.redactText(e.Message)
+		e.Detail = redactor.redactText(e.Detail)
+		redactedEntries[i] = e
+	}
+
 	var tasks []taskqueue.TaskSnapshot
 	if s.queue != nil {
 		tasks = s.queue.List()
@@ -188,8 +394,21 @@ func (s *Service) BuildDiagnosticBundleZip(destPath string, filter applog.Filter
 	if tasks == nil {
 		tasks = []taskqueue.TaskSnapshot{}
 	}
+	redactedTasks := make([]taskqueue.TaskSnapshot, len(tasks))
+	for i, t := range tasks {
+		t.Title = redactor.redactText(t.Title)
+		t.StageText = redactor.redactText(t.StageText)
+		if t.PublicError != nil {
+			pe := *t.PublicError
+			pe.UserMessage = redactor.redactText(pe.UserMessage)
+			t.PublicError = &pe
+		}
+		// Omit arbitrary ResultData payload paths from exported snapshots to avoid leaking raw file paths.
+		t.ResultData = nil
+		redactedTasks[i] = t
+	}
 
-	envSnap := s.collectDiagnosticRuntimeEnv()
+	envSnap := s.collectDiagnosticRuntimeEnv(redactor)
 
 	parentDir := filepath.Dir(cleaned)
 	if err := os.MkdirAll(parentDir, 0o755); err != nil {
@@ -211,11 +430,11 @@ func (s *Service) BuildDiagnosticBundleZip(destPath string, filter applog.Filter
 
 	zw := zip.NewWriter(tmpFile)
 
-	if err := writeJSONZipEntry(zw, "ring-entries.json", entries); err != nil {
+	if err := writeJSONZipEntry(zw, "ring-entries.json", redactedEntries); err != nil {
 		_ = zw.Close()
 		return 0, apperr.Wrap(apperr.CodeLogPersistFailed, "写入环形日志诊断数据失败。", cleaned, err)
 	}
-	if err := writeJSONZipEntry(zw, "tasks-snapshot.json", tasks); err != nil {
+	if err := writeJSONZipEntry(zw, "tasks-snapshot.json", redactedTasks); err != nil {
 		_ = zw.Close()
 		return 0, apperr.Wrap(apperr.CodeLogPersistFailed, "写入任务队列快照失败。", cleaned, err)
 	}
@@ -224,18 +443,9 @@ func (s *Service) BuildDiagnosticBundleZip(destPath string, filter applog.Filter
 		return 0, apperr.Wrap(apperr.CodeLogPersistFailed, "写入运行时环境信息失败。", cleaned, err)
 	}
 
-	recentLogs := s.logger.RecentLogFiles()
-	if len(recentLogs) > diagMaxLogFiles {
-		recentLogs = recentLogs[:diagMaxLogFiles]
-	}
-	usedLogNames := make(map[string]bool, len(recentLogs))
-	for _, logPath := range recentLogs {
+	for _, logPath := range s.diagnosticLogFilePaths() {
 		base := filepath.Base(logPath)
-		if base == "" || base == "." || base == ".." || usedLogNames[strings.ToLower(base)] {
-			continue
-		}
-		usedLogNames[strings.ToLower(base)] = true
-		if err := copyLogFileToZip(zw, "logs/"+base, logPath, diagMaxLogFileBytes); err != nil {
+		if err := copyLogFileToZip(zw, "logs/"+base, logPath, diagMaxLogFileBytes, redactor); err != nil {
 			// Best-effort per rotated log file so a transient lock never blocks diagnostic export
 			continue
 		}
@@ -254,18 +464,19 @@ func (s *Service) BuildDiagnosticBundleZip(destPath string, filter applog.Filter
 	return len(entries), nil
 }
 
-func (s *Service) collectDiagnosticRuntimeEnv() diagnosticRuntimeEnv {
+func (s *Service) collectDiagnosticRuntimeEnv(redactor *diagnosticRedactor) diagnosticRuntimeEnv {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 
 	s.workspaceMu.RLock()
 	cfg := s.settingsMgr.Get()
-	dataRoot := s.dataRoot
 	pluginHost := s.pluginHost
 	s.workspaceMu.RUnlock()
 
 	var diskPtr *sysinfo.DiskSpaceInfo
 	if ds, err := sysinfo.QueryDiskSpace(cfg.Paths.ProjectsDir); err == nil {
+		ds.TargetPath = redactor.relativeDirDisplay(ds.TargetPath, "<ProjectsDir>")
+		ds.ResolvedAnchor = redactor.redactText(ds.ResolvedAnchor)
 		diskPtr = &ds
 	}
 
@@ -295,9 +506,9 @@ func (s *Service) collectDiagnosticRuntimeEnv() diagnosticRuntimeEnv {
 			HeapObjects:     ms.HeapObjects,
 			NumGC:           ms.NumGC,
 		},
-		DataRoot:     dataRoot,
-		ProjectsDir:  cfg.Paths.ProjectsDir,
-		ActiveLogDir: s.logger.LogDir(),
+		DataRoot:     "<OmniForge_Data>",
+		ProjectsDir:  redactor.relativeDirDisplay(cfg.Paths.ProjectsDir, "<ProjectsDir>"),
+		ActiveLogDir: redactor.relativeDirDisplay(s.logger.LogDir(), "<LogDir>"),
 		LogLevel:     string(s.logger.MinLevel()),
 		ProjectsDisk: diskPtr,
 		PluginCount:  pluginCount,
@@ -305,8 +516,11 @@ func (s *Service) collectDiagnosticRuntimeEnv() diagnosticRuntimeEnv {
 }
 
 func writeJSONZipEntry(zw *zip.Writer, name string, payload any) error {
-	raw, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(payload); err != nil {
 		return err
 	}
 	hdr := &zip.FileHeader{
@@ -318,11 +532,11 @@ func writeJSONZipEntry(zw *zip.Writer, name string, payload any) error {
 	if err != nil {
 		return err
 	}
-	_, err = w.Write(raw)
+	_, err = w.Write(buf.Bytes())
 	return err
 }
 
-func copyLogFileToZip(zw *zip.Writer, zipName, srcPath string, maxBytes int64) error {
+func copyLogFileToZip(zw *zip.Writer, zipName, srcPath string, maxBytes int64, redactor *diagnosticRedactor) error {
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return err
@@ -348,6 +562,11 @@ func copyLogFileToZip(zw *zip.Writer, zipName, srcPath string, maxBytes int64) e
 	if maxBytes > 0 {
 		r = io.LimitReader(f, maxBytes)
 	}
-	_, err = io.Copy(w, r)
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	redacted := redactor.redactText(string(raw))
+	_, err = io.WriteString(w, redacted)
 	return err
 }

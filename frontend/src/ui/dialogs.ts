@@ -1,4 +1,4 @@
-import type { PublicError, TaskSnapshot } from '../types/models';
+import type { DiagnosticBundlePreview, PublicError, TaskSnapshot } from '../types/models';
 import { esc, taskStatusLabel } from './format';
 
 export function renderAlertsHtml(bannerError: PublicError | null, bannerNotice: string | null): string {
@@ -93,5 +93,25 @@ export function renderFactoryDialogHtml(
           <button type="submit" class="md3-btn md3-btn-danger" ${canSubmit ? '' : 'disabled'}>永久清理并重置</button>
         </div>
       </form>
+    </div>`;
+}
+
+export function renderDiagnosticExportDialogHtml(
+  preview: DiagnosticBundlePreview,
+  exporting: boolean,
+): string {
+  const fileItems = preview.files.map((name) => `<li class="md3-mono">${esc(name)}</li>`).join('');
+  return `
+    <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="diag-export-dlg-title">
+      <div class="md3-dialog">
+        <h3 id="diag-export-dlg-title">确认导出诊断包 (.zip)</h3>
+        <p>${esc(preview.redactionNote)}</p>
+        <p style="margin:6px 0 4px; font-weight:600;">将包含以下文件（日志 ${preview.entryCount} 条，任务 ${preview.taskCount} 项）：</p>
+        <ul style="margin:0 0 12px; padding-left:18px; max-height:180px; overflow:auto;">${fileItems}</ul>
+        <div class="md3-dialog-actions">
+          <button type="button" class="md3-btn md3-btn-outlined" data-action="cancel-diag-export" ${exporting ? 'disabled' : ''}>取消</button>
+          <button type="button" class="md3-btn md3-btn-filled" data-action="confirm-diag-export" ${exporting ? 'disabled' : ''}>${exporting ? '正在导出…' : '确认并选择保存位置'}</button>
+        </div>
+      </div>
     </div>`;
 }
