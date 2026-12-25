@@ -50,6 +50,12 @@ func main() {
 		defer instLock.Release()
 	}
 
+	if wv := sysinfo.DetectWebView2Runtime(); !wv.Installed {
+		_, _ = fmt.Fprintf(os.Stderr, "OmniForge 启动中止：未检测到 Microsoft Edge WebView2 运行时，请从 %s 安装。\n", wv.DownloadURL)
+		sysinfo.PromptWebView2Missing()
+		os.Exit(1)
+	}
+
 	webviewDataDir, err := app.EnsureInternalDataDir(dataRoot, "webview2")
 	if err != nil {
 		webviewDataDir = filepath.Join(dataRoot, ".internal", "webview2")
@@ -64,10 +70,10 @@ func main() {
 
 	err = wails.Run(&options.App{
 		Title:     appWindowTitle,
-		Width:     1240,
-		Height:    780,
-		MinWidth:  960,
-		MinHeight: 620,
+		Width:     1180,
+		Height:    680,
+		MinWidth:  860,
+		MinHeight: 560,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

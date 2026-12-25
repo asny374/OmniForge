@@ -21,6 +21,7 @@ import type {
   CompositeExport,
   CompositeReplaceExport,
   CompositeScan,
+  DataCleanupSummary,
   DebloatChecklistExport,
   DebloatPreset,
   DeviceLogAnalysis,
@@ -242,6 +243,8 @@ export class OmniForgeApp {
   public stagedUpdate: StagedUpdate | null = null;
   public showUpdateApplyConfirm = false;
   public updateApplying = false;
+  public dataCleanupSummary: DataCleanupSummary | null = null;
+  public dataCleanupBusy = false;
   public tarTool = '';
   public unpackOutputRoot = '';
   public compositeSelection = { scanId: '', indices: new Set<number>() };
@@ -1158,6 +1161,7 @@ export class OmniForgeApp {
           }
         })
         .catch(() => {});
+      void this.reloadDataCleanup(false);
       if (this.state.settings.updates?.checkOnStartup !== false && !this.state.appVersion.startsWith('0.0.0-dev')) {
         void this.checkForUpdates(true);
       }
@@ -1176,6 +1180,20 @@ export class OmniForgeApp {
       this.activeZone === 'device_log' ||
       (this.activeZone === 'projects' && this.projectTab === 'overview' && this.showProjectAudit)
     );
+  }
+
+  public async reloadDataCleanup(rerender = true): Promise<void> {
+    try {
+      const res = await Backend.inspectDataCleanup();
+      if (res.ok && res.data) {
+        this.dataCleanupSummary = res.data;
+        if (rerender && !this.shouldPreserveEmbeddedViewer()) {
+          this.render();
+        }
+      }
+    } catch {
+      // Ignore transient IPC errors
+    }
   }
 
   public async checkForUpdates(silent = false): Promise<void> {

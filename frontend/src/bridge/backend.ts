@@ -11,6 +11,8 @@ import type {
   BootRepackDirRequest,
   BootWorkDirSummary,
   BootstrapState,
+  DataCleanupResult,
+  DataCleanupSummary,
   DebloatChecklistExport,
   DebloatPreset,
   DeviceLogAnalysis,
@@ -111,6 +113,8 @@ interface WailsServiceBinding {
   ApplyStagedUpdate(): Promise<ApiResponse<boolean>>;
   ExportSettingsMigrationPackDialog(): Promise<ApiResponse<MigrationExportResult>>;
   ImportSettingsMigrationPackDialog(): Promise<ApiResponse<MigrationImportResult>>;
+  InspectDataCleanup(): Promise<ApiResponse<DataCleanupSummary>>;
+  RunDataCleanup(retentionDays: number, keepLatest: number): Promise<ApiResponse<DataCleanupResult>>;
   QueryDiskSpace(dirPath: string): Promise<ApiResponse<DiskSpaceInfo>>;
   GetTasks(): Promise<ApiResponse<TaskSnapshot[]>>;
   CancelTask(taskId: string): Promise<ApiResponse<boolean>>;
@@ -958,6 +962,8 @@ export const Backend = {
   openAppDirectory: () => getService().OpenAppDirectory(),
   exportSettingsMigrationPackDialog: () => getService().ExportSettingsMigrationPackDialog(),
   importSettingsMigrationPackDialog: () => getService().ImportSettingsMigrationPackDialog(),
+  inspectDataCleanup: () => getService().InspectDataCleanup(),
+  runDataCleanup: (retentionDays = 7, keepLatest = 10) => getService().RunDataCleanup(retentionDays, keepLatest),
   unpackFastbootSelection: (previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string) =>
     getService().UnpackFastbootSelection(previewId, members, penetrateSuper, outputRoot),
   unpackFastbootProjectBatch: (projectId: string, penetrateSuper: boolean) =>

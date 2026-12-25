@@ -113,6 +113,34 @@ export interface MigrationImportResult {
   importedAt: string;
 }
 
+export interface DataCleanupBucket {
+  id: string;
+  label: string;
+  path: string;
+  sizeBytes: number;
+  fileCount: number;
+  cleanableBytes: number;
+  cleanableFiles: number;
+  retentionRule: string;
+}
+
+export interface DataCleanupSummary {
+  dataRoot: string;
+  totalBytes: number;
+  cleanableBytes: number;
+  retentionDays: number;
+  keepLatest: number;
+  protectedNote: string;
+  buckets: DataCleanupBucket[];
+  scannedAt: string;
+}
+
+export interface DataCleanupResult {
+  freedBytes: number;
+  removedCount: number;
+  summary: DataCleanupSummary;
+}
+
 export interface SourcedValue<T> {
   value: T;
   source: ValueSource;

@@ -355,7 +355,53 @@ export function renderSettingsZone(app: OmniForgeApp): string {
       ${renderUpdateStatusPanelHtml(app)}
     </div>
 
-    <!-- 6. Factory Reset -->
+    <!-- 6. OmniForge_Data Subdirectory Usage & Safe Cleanup -->
+    <div class="md3-card" id="settings-cleanup">
+      <div class="md3-card-header">
+        <div>
+          <h2 class="md3-card-title">运行数据占用与一键安全清理</h2>
+          <p class="md3-card-desc">
+            ${
+              app.dataCleanupSummary
+                ? `可清理项总占用 <strong>${esc(formatBytes(app.dataCleanupSummary.totalBytes))}</strong>，其中过期可释放 <strong>${esc(formatBytes(app.dataCleanupSummary.cleanableBytes))}</strong>（统计时间 ${esc(app.dataCleanupSummary.scannedAt)}）`
+                : '查看 OmniForge_Data 各可清理子目录（日志、设备日志、历史报告、断点、更新缓存）占用。'
+            }
+          </p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="refresh-data-cleanup" ${app.dataCleanupBusy ? 'disabled' : ''}>刷新统计</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="run-data-cleanup" ${app.dataCleanupBusy ? 'disabled' : ''}>${app.dataCleanupBusy ? '正在清理…' : '一键清理旧数据（留近 7 天 / 10 份）'}</button>
+        </div>
+      </div>
+
+      <div class="of-setting-sub" style="margin-bottom:10px;">
+        ${esc(app.dataCleanupSummary?.protectedNote || '清理绝不删除工程目录 (projects/)、方案 (schemes/)、配方 (recipes/)、全局设置 (config/)、AVB 密钥库和自定义插件 (plugins/)；应用日志轮转保持现状。')}
+      </div>
+
+      ${
+        app.dataCleanupSummary
+          ? app.dataCleanupSummary.buckets
+              .map(
+                (b) => `
+          <div class="of-setting-row">
+            <div>
+              <div class="of-setting-label">
+                <span>${esc(b.label)}</span>
+                <span class="of-badge ${b.cleanableBytes > 0 ? 'of-badge-project' : 'of-badge-global'}">${esc(formatBytes(b.sizeBytes))} · ${b.fileCount} 个文件</span>
+              </div>
+              <div class="of-setting-sub">${esc(b.retentionRule)}</div>
+            </div>
+            <div class="of-setting-sub md3-mono" style="white-space:nowrap;">
+              ${b.cleanableBytes > 0 ? `可清理 ${esc(formatBytes(b.cleanableBytes))}（${b.cleanableFiles} 项）` : '无需清理'}
+            </div>
+          </div>`,
+              )
+              .join('')
+          : `<div class="of-setting-sub">点击「刷新统计」查看各子目录空间占用。</div>`
+      }
+    </div>
+
+    <!-- 7. Factory Reset -->
     <div class="md3-card" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 16px;">
       <div>
         <h2 class="md3-card-title">恢复默认设置</h2>
@@ -595,5 +641,32 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
     app.showNotice(
       `已导入配置迁移包（方案 ${res.data.schemeCount} 份，配方 ${res.data.recipeCount} 份${reloc}${bak}）。`,
     );
+  });
+
+  root.querySelector('[data-action="refresh-data-cleanup"]')?.addEventListener('click', async () => {
+    await app.reloadDataCleanup(true);
+    app.showNotice('已刷新 OmniForge_Data 运行数据空间统计。');
+  });
+
+  root.querySelector('[data-action="run-data-cleanup"]')?.addEventListener('click', async () => {
+    if (app.dataCleanupBusy) return;
+    app.dataCleanupBusy = true;
+    app.render();
+    try {
+      const res = await Backend.runDataCleanup(7, 10);
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.dataCleanupSummary = res.data.summary;
+      app.showNotice(
+        res.data.removedCount > 0
+          ? `已完成安全清理：删除 ${res.data.removedCount} 项过期文件，释放 ${formatBytes(res.data.freedBytes)}（工程、方案、配方、设置与自定义插件均已完整保留）。`
+          : '当前没有符合清理条件的过期数据（近 7 天 / 近 10 份及所有受保护数据均已保留）。',
+      );
+    } finally {
+      app.dataCleanupBusy = false;
+      app.render();
+    }
   });
 }

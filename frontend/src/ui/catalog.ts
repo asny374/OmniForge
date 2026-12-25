@@ -330,6 +330,14 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     keywords: 'update upgrade release github version check 更新 检查更新 升级 版本 下载',
   },
   {
+    id: 'data-cleanup',
+    title: '运行数据占用与一键安全清理',
+    groupLabel: '独立模块',
+    zone: 'settings',
+    anchor: 'settings-cleanup',
+    keywords: 'cleanup logs reports checkpoints disk space 清理 日志 缓存 占用 空间',
+  },
+  {
     id: 'app-logs',
     title: '程序运行日志',
     groupLabel: '独立模块',
