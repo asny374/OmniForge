@@ -39,7 +39,7 @@ func chainTarget(meta Metadata, name string) (Descriptor, error) {
 	return target, nil
 }
 
-// CheckChainRotation limits P1 suggestions to a new signing key on the same child policy.
+// CheckChainRotation limits chain key rotation to a new signing key on the same child policy.
 func CheckChainRotation(parent Metadata, name string, old, next Metadata) error {
 	d, err := chainTarget(parent, name)
 	if err != nil {

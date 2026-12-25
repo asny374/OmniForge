@@ -84,7 +84,7 @@ func TestBatch54StandaloneVBMetaFlagsAndFastbootFlagsEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected restore flags export: %+v", restoreExport)
 	}
 
-	// 2. End-to-end Fastboot P1 three-option flow: unchained cust + in-chain boot -> FlagsRepair -> ForceP1 repack.
+	// 2. End-to-end Fastboot AVB --flags flow: unchained cust + in-chain boot -> SignFastbootFlagsRepair -> RepackFastbootWithTrust.
 	meta, err := os.ReadFile(signed)
 	if err != nil {
 		t.Fatal(err)
