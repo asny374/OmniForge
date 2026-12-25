@@ -1,0 +1,32 @@
+schema_version: 1
+meta:
+  name: 单分区镜像通用
+  author: builtin
+  version: "1.0.0"
+  description: "独立 ext4 / EROFS / Sparse 单分区镜像解包、上下文锁定与回打包校验"
+applies_to:
+  package_features:
+    - "*.img"
+  models: []
+  version_range: ""
+overrides:
+  layer_name: 单分区镜像通用
+  compression_level: 6
+  output_format: single_img
+  precheck_rules:
+    P2: true
+    P3: true
+pipeline:
+  - step: unpack_image
+  - step: extract_context
+  - step: precheck
+    params:
+      rules: ["P2", "P3"]
+  - step: repack_image
+    params:
+      partition: "${partition}"
+  - step: verify_by_reunpack
+  - step: export
+    params:
+      dest: "${output_dir}"
+      name_template: "{model}_{version}_{date}"

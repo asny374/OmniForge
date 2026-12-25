@@ -1,0 +1,187 @@
+diff --git a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/ext4.go b/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/ext4.go
+index 3a54291..5d593a7 100644
+--- a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/ext4.go
++++ b/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/ext4.go
+@@ -721,7 +721,7 @@ func Create(b backend.Storage, size, start, sectorsize int64, p *Params) (*FileS
+ 	reservedInodes := firstNonReservedInode - 1 // inodes 1-10
+ 	bg0.freeInodes -= reservedInodes
+ 
+-	gdtByteCount := calculateGDTBytes(gdt, len(backupSuperblocks), sb.gdtChecksumType(), sb.checksumSeed)
++	gdtByteCount := calculateGDTBytes(gdt, len(backupSuperblocks), sb.gdtChecksumType(), sb.gdtChecksumSeed())
+ 	// gdtByteCount is in bytes; convert to blocks for freeBlocks accounting
+ 	gdtBlocks := (gdtByteCount + uint64(sb.blockSize) - 1) / uint64(sb.blockSize)
+ 	if sb.freeBlocks >= gdtBlocks {
+@@ -869,7 +869,7 @@ func Read(b backend.Storage, size, start, sectorsize int64) (*FileSystem, error)
+ 	if uint64(n) < gdtSize {
+ 		return nil, fmt.Errorf("only could read %d Group Descriptor Table bytes from file instead of %d", n, gdtSize)
+ 	}
+-	gdt, err := groupDescriptorsFromBytes(gdtBytes, sb.groupDescriptorSize, sb.checksumSeed, sb.gdtChecksumType())
++	gdt, err := groupDescriptorsFromBytes(gdtBytes, sb.groupDescriptorSize, sb.gdtChecksumSeed(), sb.gdtChecksumType())
+ 	if err != nil {
+ 		return nil, fmt.Errorf("could not interpret Group Descriptor Table data: %v", err)
+ 	}
+@@ -1586,7 +1586,7 @@ func (fs *FileSystem) getEntryAndParent(p string) (parent *Directory, entry *dir
+ 	// get the directory entries
+ 	parentDir, err := fs.readDirWithMkdir(dir, false)
+ 	if err != nil {
+-		return nil, nil, fmt.Errorf("could not read directory entries for %s", dir)
++		return nil, nil, fmt.Errorf("could not read directory entries for %s: %w", dir, err)
+ 	}
+ 	// we now know that the directory exists, see if the file exists
+ 	var targetEntry *directoryEntry
+@@ -2638,7 +2638,7 @@ func (fs *FileSystem) writeGDT() error {
+ 	// now calculate how many there should be in total
+ 	gdtSize := uint64(gdSize) * fs.superblock.blockGroupCount()
+ 	gdt := fs.groupDescriptors
+-	g := gdt.toBytes(fs.superblock.gdtChecksumType(), fs.superblock.checksumSeed)
++	g := gdt.toBytes(fs.superblock.gdtChecksumType(), fs.superblock.gdtChecksumSeed())
+ 
+ 	for _, bg := range fs.backupSuperblocks {
+ 		block := bg // backupSuperblocks already contains block numbers, not block group numbers
+@@ -3248,7 +3248,7 @@ func buildGroupDescriptorsFromSuperblock(sb *superblock) groupDescriptors {
+ 
+ 	for g := 0; g < groups; g++ {
+ 		var d groupDescriptor
+-		d.number = uint16(g)
++		d.number = uint32(g)
+ 		d.size = descSize
+ 
+ 		firstBlockOfGroup := uint64(sb.firstDataBlock) + uint64(g)*blocksPerGroup
+diff --git a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/groupdescriptors.go b/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/groupdescriptors.go
+index 70493ac..446a6b3 100644
+--- a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/groupdescriptors.go
++++ b/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/groupdescriptors.go
+@@ -57,7 +57,7 @@ type groupDescriptor struct {
+ 	inodeBitmapChecksum             uint32
+ 	unusedInodes                    uint32
+ 	size                            uint16
+-	number                          uint16
++	number                          uint32
+ }
+ 
+ func (gd *groupDescriptor) equal(other *groupDescriptor) bool {
+@@ -176,7 +176,7 @@ func groupDescriptorFromBytes(b []byte, gdSize uint16, number int, checksumType
+ 		checksumInput = b[0x0:0x40]
+ 	}
+ 
+-	gdNumber := uint16(number)
++	gdNumber := uint32(number)
+ 
+ 	gd := groupDescriptor{
+ 		size:                            gdSize,
+@@ -261,7 +261,7 @@ func (gd *groupDescriptor) toBytes(checksumType gdtChecksumType, hashSeed uint32
+ 		copy(b[0x3a:0x3c], inodeBitmapChecksum[2:4])
+ 	}
+ 
+-	checksum := groupDescriptorChecksum(b[0x0:0x40], hashSeed, gd.number, checksumType)
++	checksum := groupDescriptorChecksum(b, hashSeed, gd.number, checksumType)
+ 	binary.LittleEndian.PutUint16(b[0x1e:0x20], checksum)
+ 
+ 	return b
+@@ -295,19 +295,12 @@ func (f *blockGroupFlags) toInt() uint16 {
+ 	return flags
+ }
+ 
+-// groupDescriptorChecksum calculate the checksum for a block group descriptor
+-// NOTE: we are assuming that the block group number is uint64, but we do not know that to be true
+-//
+-//	it might be uint32 or uint64, and it might be in BigEndian as opposed to LittleEndian
+-//	just have to start with this and see
+-//	we do know that the maximum number of block groups in 32-bit mode is 2^19, which must be uint32
+-//	and in 64-bit mode it is 2^51 which must be uint64
+-//	So we start with uint32 = [4]byte{} for regular mode and [8]byte{} for mod32
+-func groupDescriptorChecksum(b []byte, hashSeed uint32, groupNumber uint16, checksumType gdtChecksumType) uint16 {
++// groupDescriptorChecksum calculates the checksum for a block group descriptor.
++func groupDescriptorChecksum(b []byte, hashSeed uint32, groupNumber uint32, checksumType gdtChecksumType) uint16 {
+ 	var checksum uint16
+ 
+ 	numBytes := make([]byte, 4)
+-	binary.LittleEndian.PutUint16(numBytes, groupNumber)
++	binary.LittleEndian.PutUint32(numBytes, groupNumber)
+ 	switch checksumType {
+ 	case gdtChecksumNone:
+ 		checksum = 0
+@@ -321,13 +314,24 @@ func groupDescriptorChecksum(b []byte, hashSeed uint32, groupNumber uint16, chec
+ 		crcResult = crc.CRC32c(crcResult, b2)
+ 		checksum = uint16(crcResult & 0xffff)
+ 	case gdtChecksumGdt:
+-		hashSeed16 := uint16(hashSeed & 0xffff)
+-		crcResult := crc.CRC16(hashSeed16, numBytes)
+-		b2 := make([]byte, len(b))
+-		copy(b2, b)
+-		b2[0x1e] = 0
+-		b2[0x1f] = 0
+-		checksum = crc.CRC16(crcResult, b)
++		checksum = legacyGDTCRC16(uint16(hashSeed), numBytes)
++		checksum = legacyGDTCRC16(checksum, b[:0x1e])
++		checksum = legacyGDTCRC16(checksum, b[0x20:])
+ 	}
+ 	return checksum
+ }
++
++// legacyGDTCRC16 implements the reflected CRC-16 used by ext4 GDT_CSUM.
++func legacyGDTCRC16(sum uint16, data []byte) uint16 {
++	for _, value := range data {
++		sum ^= uint16(value)
++		for bit := 0; bit < 8; bit++ {
++			lowBit := sum & 1
++			sum >>= 1
++			if lowBit != 0 {
++				sum ^= 0xa001
++			}
++		}
++	}
++	return sum
++}
+diff --git a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/inode.go b/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/inode.go
+index 21cc17e..5ace117 100644
+--- a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/inode.go
++++ b/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/inode.go
+@@ -386,11 +386,12 @@ func inodeFromBytes(b []byte, sb *superblock, number uint32) (*inode, error) {
+ 		blockPointers:          blockPointers,
+ 		linkTarget:             linkTarget,
+ 	}
+-	checksum := binary.LittleEndian.Uint32(checksumBytes)
+-	actualChecksum := inodeChecksum(b, sb.checksumSeed, number, i.nfsFileVersion)
+-
+-	if actualChecksum != checksum {
+-		return nil, fmt.Errorf("checksum mismatch, on-disk %x vs calculated %x", checksum, actualChecksum)
++	if sb.features.metadataChecksums {
++		checksum := binary.LittleEndian.Uint32(checksumBytes)
++		actualChecksum := inodeChecksum(b, sb.checksumSeed, number, i.nfsFileVersion)
++		if actualChecksum != checksum {
++			return nil, fmt.Errorf("checksum mismatch, on-disk %x vs calculated %x", checksum, actualChecksum)
++		}
+ 	}
+ 
+ 	return &i, nil
+diff --git a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/superblock.go b/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/superblock.go
+index 0475d69..c2bfad4 100644
+--- a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/superblock.go
++++ b/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/superblock.go
+@@ -388,8 +388,9 @@ func superblockFromBytes(b []byte) (*superblock, error) {
+ 
+ 	sb.logGroupsPerFlex = uint64(math.Exp2(float64(b[0x174])))
+ 
+-	sb.checksumType = b[0x175] // only valid one is 1
+-	if sb.checksumType != checkSumTypeCRC32c {
++	sb.checksumType = b[0x175]
++	// The field is only defined by ext4 when metadata_csum is enabled.
++	if sb.features.metadataChecksums && sb.checksumType != checkSumTypeCRC32c {
+ 		return nil, fmt.Errorf("cannot read superblock: invalid checksum type %d, only valid is %d", sb.checksumType, checkSumTypeCRC32c)
+ 	}
+ 
+@@ -717,6 +718,13 @@ func (sb *superblock) toBytes() ([]byte, error) {
+ 	return b, nil
+ }
+ 
++func (sb *superblock) gdtChecksumSeed() uint32 {
++	if sb.gdtChecksumType() == gdtChecksumGdt {
++		return uint32(legacyGDTCRC16(0xffff, sb.uuid[:]))
++	}
++	return sb.checksumSeed
++}
++
+ func (sb *superblock) gdtChecksumType() gdtChecksumType {
+ 	var gdtChecksumTypeInFS gdtChecksumType
+ 	switch {

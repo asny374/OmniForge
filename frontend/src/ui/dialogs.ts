@@ -1,0 +1,97 @@
+import type { PublicError, TaskSnapshot } from '../types/models';
+import { esc, taskStatusLabel } from './format';
+
+export function renderAlertsHtml(bannerError: PublicError | null, bannerNotice: string | null): string {
+  let html = '';
+  if (bannerError) {
+    const rulePart = bannerError.ruleId ? ` (${esc(bannerError.ruleId)})` : '';
+    html += `
+      <div class="of-alert-error" role="alert">
+        <div><strong>[${esc(bannerError.code)}${rulePart}]</strong> ${esc(bannerError.userMessage)}</div>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dismiss-alert">关闭</button>
+      </div>`;
+  }
+  if (bannerNotice) {
+    html += `
+      <div class="of-alert-info" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <span>${esc(bannerNotice)}</span>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dismiss-alert">知道了</button>
+      </div>`;
+  }
+  return html;
+}
+
+export function buildFooterInnerHtml(
+  tasks: TaskSnapshot[],
+  appVersion: string,
+  _goVersion?: string,
+): string {
+  const running = tasks.find((t) => t.status === 'running' || t.status === 'queued');
+  if (running) {
+    return `
+      <div style="display:flex; align-items:center; gap:12px; flex:1; min-width:0;">
+        <span class="of-pulse-dot" aria-hidden="true"></span>
+        <span class="of-badge of-badge-project">执行中</span>
+        <strong style="white-space:nowrap;">${esc(running.title)}</strong>
+        <span style="color:var(--md-sys-color-on-surface-variant); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+          ${esc(running.stageText)} (${running.percent.toFixed(0)}%)
+        </span>
+        <div class="md3-progress-track" style="max-width:180px;">
+          <div class="md3-progress-fill" style="width:${running.percent.toFixed(0)}%;"></div>
+        </div>
+      </div>
+      <button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-cancel-task="${esc(running.id)}">取消</button>
+    `;
+  }
+  const latest = tasks[0];
+  return `
+    <div style="color:var(--md-sys-color-on-surface-variant);">
+      后台队列空闲${
+        latest
+          ? ` · 最近任务：${esc(latest.title)}（${esc(taskStatusLabel(latest.status))}，${latest.elapsedMs} ms）`
+          : ''
+      }
+    </div>
+    <div class="md3-mono" style="color:var(--md-sys-color-on-surface-variant); font-size:11.5px;">
+      OmniForge v${esc(appVersion)}
+    </div>
+  `;
+}
+
+export function renderResetDialogHtml(): string {
+  return `
+    <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="reset-dlg-title">
+      <div class="md3-dialog">
+        <h3 id="reset-dlg-title">确认恢复默认设置？</h3>
+        <p>此操作会将莫奈取色、深色模式、预检规则开关、默认打包参数及目录配置全部重置为默认值并立即写入配置文件。已有日志与工程文件不受影响。</p>
+        <div class="md3-dialog-actions">
+          <button type="button" class="md3-btn md3-btn-outlined" data-action="cancel-reset">取消</button>
+          <button type="button" class="md3-btn md3-btn-danger" data-action="confirm-reset">确认恢复默认</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+export function renderFactoryDialogHtml(
+  factoryError: string,
+  factoryResetting: boolean,
+  confirmText = '',
+): string {
+  const canSubmit = !factoryResetting && confirmText === '恢复出厂设置';
+  return `
+    <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="factory-dlg-title">
+      <form class="md3-dialog" data-action="factory-reset">
+        <h3 id="factory-dlg-title">恢复出厂设置</h3>
+        <p>将永久清空 OmniForge_Data 内除内置文件外的全部数据（包括所有工程与产物、历史运行日志、第三方方案、缓存与内部索引，以及登记在外部目录的工程），并将全局设置和内置方案恢复为随程序提供的默认版本。外部目录的源镜像及已安装的厂商插件会保留。</p>
+        <p class="of-alert-error">本地 AVB 密钥库中的加密副本也会被永久删除，请确认已另存原始私钥。</p>
+        ${factoryError ? `<p class="of-alert-error" role="alert">${esc(factoryError)}</p>` : ''}
+        ${factoryResetting ? '<p role="status">正在清理工程和配置…</p>' : `
+          <label for="factory-confirmation">输入「恢复出厂设置」以确认</label>
+          <input id="factory-confirmation" name="confirmation" class="md3-input" autocomplete="off" value="${esc(confirmText)}" required />`}
+        <div class="md3-dialog-actions">
+          <button type="button" class="md3-btn md3-btn-outlined" data-action="cancel-factory-reset" ${factoryResetting ? 'disabled' : ''}>取消</button>
+          <button type="submit" class="md3-btn md3-btn-danger" ${canSubmit ? '' : 'disabled'}>永久清理并重置</button>
+        </div>
+      </form>
+    </div>`;
+}

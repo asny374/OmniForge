@@ -1,0 +1,38 @@
+diff --git a/vendor/github.com/erofs/go-erofs/erofs.go b/vendor/github.com/erofs/go-erofs/erofs.go
+index 9ecc491..d1e8807 100644
+--- a/vendor/github.com/erofs/go-erofs/erofs.go
++++ b/vendor/github.com/erofs/go-erofs/erofs.go
+@@ -139,7 +139,8 @@ type DataRange struct {
+ }
+ 
+ type options struct {
+-	extraDevices []io.ReaderAt
++	extraDevices            []io.ReaderAt
++	allowCompressedMetadata bool
+ }
+ 
+ // OpenOpt is an option for configuring the EROFS reader
+@@ -156,6 +157,12 @@ func WithExtraDevices(devices ...io.ReaderAt) OpenOpt {
+ 	}
+ }
+ 
++// WithCompressedMetadata permits inspecting metadata on compressed images.
++// Reading an inode with compressed data still returns ErrNotImplemented.
++func WithCompressedMetadata() OpenOpt {
++	return func(o *options) { o.allowCompressedMetadata = true }
++}
++
+ // Open returns a FileSystem reading from the given ReaderAt.
+ // The ReaderAt must be a valid EROFS block file.
+ // No additional memory mapping is done and must be handled by
+@@ -226,8 +233,8 @@ func Open(r io.ReaderAt, opts ...OpenOpt) (fs.FS, error) {
+ 	}
+ 
+ 	// Error out filesystems with unsupported compressed inodes
+-	if i.sb.FeatureIncompat&disk.FeatureIncompatLZ4_0Padding != 0 ||
+-		i.sb.ComprAlgs != 0 {
++	if !o.allowCompressedMetadata &&
++		(i.sb.FeatureIncompat&disk.FeatureIncompatLZ4_0Padding != 0 || i.sb.ComprAlgs != 0) {
+ 		return nil, fmt.Errorf("unsupported compressed filesystem (FeatureIncompat=0x%x, ComprAlgs=0x%x): %w",
+ 			i.sb.FeatureIncompat, i.sb.ComprAlgs, ErrNotImplemented)
+ 	}

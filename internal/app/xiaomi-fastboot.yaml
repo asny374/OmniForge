@@ -1,0 +1,42 @@
+schema_version: 1
+meta:
+  name: 小米线刷包通用
+  author: builtin
+  version: "1.0.0"
+  description: "tgz 线刷包：images 目录 + flash_all 脚本结构，默认保留原布局与厂商校验清单同步"
+applies_to:
+  package_features:
+    - "images/"
+    - "flash_all*.bat"
+  models: []
+  version_range: ""
+overrides:
+  layer_name: 小米线刷包通用
+  compression_level: 4
+  output_format: fastboot_script
+  precheck_rules:
+    P5: false
+pipeline:
+  - step: unpack_package
+    params:
+      format: xiaomi_tgz
+  - step: for_each_partition
+    steps:
+      - step: unpack_image
+      - step: extract_context
+  - step: precheck
+    params:
+      rules: ["P2", "P3"]
+  - step: for_each_partition
+    steps:
+      - step: repack_image
+        params:
+          partition: "${partition}"
+  - step: repack_package
+    params:
+      format: fastboot_script
+  - step: verify_by_reunpack
+  - step: export
+    params:
+      dest: "${output_dir}"
+      name_template: "{model}_{version}_{date}"

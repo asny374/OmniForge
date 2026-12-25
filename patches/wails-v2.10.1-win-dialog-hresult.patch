@@ -1,0 +1,91 @@
+diff --git a/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/vtblCommonFunc.go b/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/vtblCommonFunc.go
+index 9107c19..58102fa 100644
+--- a/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/vtblCommonFunc.go
++++ b/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/vtblCommonFunc.go
+@@ -11,8 +11,9 @@ import (
+ )
+ 
+ func hresultToError(hr uintptr) error {
+-	if hr < 0 {
+-		return ole.NewError(hr)
++	// Windows returns a signed 32-bit HRESULT even on 64-bit systems.
++	if int32(hr) < 0 {
++		return ole.NewError(uintptr(uint32(hr)))
+ 	}
+ 	return nil
+ }
+@@ -28,6 +29,10 @@ func (vtbl *iModalWindowVtbl) show(objPtr unsafe.Pointer, hwnd uintptr) error {
+ 	ret, _, _ := syscall.SyscallN(vtbl.Show,
+ 		uintptr(objPtr),
+ 		hwnd)
++	const cancelledHRESULT = 0x800704c7 // HRESULT_FROM_WIN32(ERROR_CANCELLED)
++	if uint32(ret) == cancelledHRESULT {
++		return ErrCancelled
++	}
+ 	return hresultToError(ret)
+ }
+ 
+diff --git a/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/iFileOpenDialog.go b/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/iFileOpenDialog.go
+index b1be23f..92b00f7 100644
+--- a/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/iFileOpenDialog.go
++++ b/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/iFileOpenDialog.go
+@@ -136,12 +136,12 @@ func (fileOpenDialog *iFileOpenDialog) SetSelectedFileFilterIndex(index uint) er
+ }
+ 
+ func (fileOpenDialog *iFileOpenDialog) setPickFolders(pickFolders bool) error {
+-	const FosPickfolders = 0x20
++	const FosPickFolders = 0x20
+ 	if pickFolders {
+-		return fileOpenDialog.vtbl.addOption(unsafe.Pointer(fileOpenDialog), FosPickfolders)
+-	} else {
+-		return fileOpenDialog.vtbl.removeOption(unsafe.Pointer(fileOpenDialog), FosPickfolders)
++		const FosForceFileSystem = 0x40
++		return fileOpenDialog.vtbl.addOption(unsafe.Pointer(fileOpenDialog), FosPickFolders|FosForceFileSystem)
+ 	}
++	return fileOpenDialog.vtbl.removeOption(unsafe.Pointer(fileOpenDialog), FosPickFolders)
+ }
+ 
+ const FosAllowMultiselect = 0x200
+diff --git a/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/hresult_windows_test.go b/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/hresult_windows_test.go
+new file mode 100644
+index 0000000..12a3b9c
+--- /dev/null
++++ b/vendor/github.com/wailsapp/wails/v2/internal/go-common-file-dialog/cfd/hresult_windows_test.go
+@@ -0,0 +1,37 @@
++package cfd
++
++import (
++	"errors"
++	"testing"
++
++	"github.com/go-ole/go-ole"
++	"golang.org/x/sys/windows"
++)
++
++func TestHResultDecodesWindowsFailures(t *testing.T) {
++	for _, hr := range []uintptr{0, 1} {
++		if err := hresultToError(hr); err != nil {
++			t.Errorf("success HRESULT %#x produced %v", hr, err)
++		}
++	}
++	const accessDenied = 0x80070005
++	failure := hresultToError(accessDenied)
++	var oleErr *ole.OleError
++	if !errors.As(failure, &oleErr) || oleErr.Code() != accessDenied {
++		t.Fatalf("HRESULT failure was lost: %v", failure)
++	}
++}
++
++func TestModalShowReturnsCancellationBeforeReadingResult(t *testing.T) {
++	view := iFileOpenDialog{vtbl: &iFileOpenDialogVtbl{}}
++	view.vtbl.GetOptions = windows.NewCallback(func(_, _ uintptr) uintptr { return 0 })
++	view.vtbl.Show = windows.NewCallback(func(_, _ uintptr) uintptr { return 0x800704c7 })
++	view.vtbl.GetResult = windows.NewCallback(func(_, _ uintptr) uintptr {
++		t.Error("GetResult was called after the dialog was cancelled")
++		return 0
++	})
++	result, err := view.ShowAndGetResult()
++	if result != "" || err != ErrCancelled {
++		t.Fatalf("cancellation yielded %q, %v", result, err)
++	}
++}

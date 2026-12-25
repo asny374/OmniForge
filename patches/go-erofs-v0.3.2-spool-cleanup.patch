@@ -1,0 +1,53 @@
+diff --git a/vendor/github.com/erofs/go-erofs/mkfs.go b/vendor/github.com/erofs/go-erofs/mkfs.go
+index 49e4646..45f7f76 100644
+--- a/vendor/github.com/erofs/go-erofs/mkfs.go
++++ b/vendor/github.com/erofs/go-erofs/mkfs.go
+@@ -42,6 +42,7 @@ type Writer struct {
+ 	dataFile     *os.File // external data file (nil = spool mode)
+ 	dataOff      int64    // current byte offset in data file
+ 	spool        *os.File // temp spool (created lazily)
++	spoolPath    string   // name retained when the open spool could not be unlinked
+ 	spoolOff     int64    // current byte offset in spool
+ 	tempDir      string   // from WithTempDir
+ 	noInlineData bool     // from WithNoInlineData
+@@ -596,7 +597,7 @@ func (fsys *Writer) CopyFrom(src fs.FS, opts ...CopyOpt) error {
+ // --- Writer finalization ---
+ 
+ // Close writes the EROFS image. The FS must not be used after Close.
+-func (fsys *Writer) Close() error {
++func (fsys *Writer) Close() (err error) {
+ 	if fsys.wErr != nil {
+ 		return fsys.wErr
+ 	}
+@@ -606,7 +607,18 @@ func (fsys *Writer) Close() error {
+ 	fsys.closed = true
+ 
+ 	if fsys.spool != nil {
+-		defer func() { _ = fsys.spool.Close() }()
++		defer func() {
++			cleanupErr := fsys.spool.Close()
++			if fsys.spoolPath != "" {
++				removeErr := os.Remove(fsys.spoolPath)
++				if !errors.Is(removeErr, os.ErrNotExist) {
++					cleanupErr = errors.Join(cleanupErr, removeErr)
++				}
++			}
++			if cleanupErr != nil {
++				err = errors.Join(err, fmt.Errorf("mkfs: clean up spool: %w", cleanupErr))
++			}
++		}()
+ 	}
+ 
+ 	fsys.resolveBlockSize()
+@@ -1775,7 +1787,10 @@ func (fsys *Writer) ensureSpool() error {
+ 	if err != nil {
+ 		return fmt.Errorf("mkfs: create spool: %w", err)
+ 	}
+-	_ = os.Remove(tmp.Name()) // unlink immediately; fd keeps data accessible
++	// Unlink early where supported. Windows can require closing the handle first.
++	if err := os.Remove(tmp.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
++		fsys.spoolPath = tmp.Name()
++	}
+ 	fsys.spool = tmp
+ 	return nil
+ }

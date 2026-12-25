@@ -1,0 +1,17 @@
+# Dependencies and local toolchains
+frontend/node_modules/
+.toolchain/
+vendor/
+
+# Build outputs
+frontend/dist/
+build/
+*.exe
+*.dll
+OmniForge_Data/
+
+# Logs and temp files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
