@@ -63,13 +63,22 @@ func TestDLLInitRecovery(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tc.mode == "cancel" {
-				ch, unsub := log.Subscribe(2)
+				ch, unsub := log.Subscribe(8)
 				defer unsub()
 				go func() {
-					select {
-					case <-ctx.Done():
-					case <-ch:
-						cancel()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case rec, ok := <-ch:
+							if !ok {
+								return
+							}
+							if rec.Level == applog.LevelWarn {
+								cancel()
+								return
+							}
+						}
 					}
 				}()
 			}

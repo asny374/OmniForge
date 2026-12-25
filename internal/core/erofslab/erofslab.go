@@ -345,11 +345,12 @@ func (l *Lab) repackTarStream(
 		tarPath,
 	)
 
+	env := append(toolset.DefaultEnv(), "TMPDIR="+filepath.Dir(outImg))
 	if _, err := l.runner.Run(ctx, executil.Request{
 		BinaryPath:   mkfsBin,
 		RetryDLLInit: strings.TrimSpace(req.MinGWMkfsBinary) == "",
 		Args:         args,
-		Env:          toolset.DefaultEnv(),
+		Env:          env,
 		Timeout:      time.Hour,
 		OutputLimit:  65536,
 	}); err != nil {
