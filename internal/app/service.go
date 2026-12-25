@@ -34,7 +34,9 @@ import (
 	"omniforge/internal/core/toolset"
 )
 
-const AppVersion = "1.0.1"
+// AppVersion is the application version shown in the UI, logs, and diagnostic bundles.
+// Official builds inject the release version via -ldflags "-X omniforge/internal/app.AppVersion=<version>".
+var AppVersion = "0.0.0-dev"
 
 // Response wraps every frontend-callable API result so errors are always delivered as
 // sanitized OF-xxxx PublicError objects without raw Go stack traces (Spec Section 13).

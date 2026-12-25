@@ -2,20 +2,32 @@
 
 Windows 11（x64）安卓固件拆解、编辑、预检、AVB 签名与打包桌面工作台（Go + Wails v2 + TypeScript）。
 
-## 下载成品
+## 快速开始
 
-到 [Releases](https://github.com/asny374/OmniForge/releases) 下载 `OmniForge-v*-win-x64.zip`，解压后运行 `OmniForge.exe`，`plugins` 文件夹保持与 exe 同级。运行时会在同级生成 `OmniForge_Data\`。
-
-未做代码签名，SmartScreen 拦截时点「更多信息 → 仍要运行」。
+1. 到 [Releases](https://github.com/asny374/OmniForge/releases) 下载 `OmniForge-v*-win-x64.zip` 并解压。
+2. 保持 `plugins\` 目录与 `OmniForge.exe` 同级，直接运行 `OmniForge.exe`。程序运行时会在同级目录生成 `OmniForge_Data\` 保存配置、日志与工程状态。
+3. 基本流程：导入整包或单分区镜像 → 解包与编辑 → 运行预检并查看报告 → 将成品导出到新目录。
+4. 修改和刷机前请保留原始固件包备份。
 
 ## 功能
 
-- 固件包拆解与打包：payload、super 动态分区、sparse、sdat、boot 镜像
-- 文件系统浏览与编辑：ext4 / EROFS / F2FS
-- AVB 签名与 vbmeta 处理
-- 打包前预检、prop 编辑、ROM 元数据与差异对比
-- 系统精简、方案与配方、设备日志分析
-- 厂商插件：三星 Odin、华为 Update.app、OPPO OFP
+- **固件包处理**：小米线刷包（TGZ / ZIP）、`payload.bin` 提取与结构生成、远程 URL 单分区直提（HTTP Range）、`sdat` 转换、双包差异对比
+- **镜像与分区**：`super` 动态分区、`boot` / `vendor_boot`、`fstab` 修补、镜像分段、`sparse` 转换
+- **文件系统**：`ext4` / `EROFS` 可浏览、编辑与回打包，`F2FS` 只读体检与提取
+- **系统定制与批量操作**：`prop` 编辑、预装精简、通用模块导出、离线 Root 注入、开机动画/字体等语义编辑、修改配方与批量重放
+- **校验与签名**：AVB 离线重签与 P1–P8 预检
+- **厂商插件**：三星 Odin、华为 `UPDATE.APP`、OPPO `OFP` / `OPS` / `OZIP`
+- **工作流与排障**：方案管线、断点续做、ADB 设备日志、诊断包导出
+
+## 支持范围与限制
+
+- 仅支持 Windows 11 x64。
+- F2FS 仅支持只读体检与提取，不支持编辑和回打包。
+- 生成的 `payload.bin` 没有厂商 release-key 签名，官方 Recovery 和系统更新器不会接受，不能作为官方可刷 OTA 包使用。
+- `OZIP` 仅支持只读解密提取，不做官方加密回打包。
+- 预检通过不等于真机一定能开机，设备信任公钥、ARB/回滚值和厂商校验仍需自行确认。
+- 插件是本机 `.exe` 程序，与主程序同权限，扫描时会被启动探测，只能放入可信插件。
+- 程序未做代码签名，SmartScreen 拦截时点「更多信息 → 仍要运行」。
 
 ## 从源码构建
 
@@ -35,6 +47,16 @@ cd OmniForge
 .\scripts\build.ps1 -OutputDirectory D:\OmniForge-Program
 ```
 
+### 版本号注入
+
+正式构建通过 `-Version` 注入版本号（支持 `v` 前缀，脚本会自动去掉 `v`）：
+
+```powershell
+.\scripts\build.ps1 -Version 1.4.2
+```
+
+不传 `-Version` 时，若当前 `HEAD` 存在版本 tag 则使用该 tag；否则显示 `0.0.0-dev+<短提交号>`（无 Git 信息时为 `0.0.0-dev`）。界面、日志和诊断包统一使用同一个注入版本。
+
 > 若 PowerShell 执行策略为 `Restricted`，用 `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1` 调用。
 
 ## 测试
@@ -46,7 +68,7 @@ node frontend/batch-remove.test.cjs
 node frontend/frontend-fixes.test.cjs
 ```
 
-`test.ps1` 同样会自动准备 vendor 与补丁。注意主程序包用 `go:embed` 嵌入 `frontend/dist`，单独跑 `go vet ./...` 前需先构建一次前端。
+`test.ps1` 同样会自动准备 vendor 与补丁。运行前端测试前需确保 `frontend` 已执行 `npm ci`。主程序包用 `go:embed` 嵌入 `frontend/dist`，单独跑 `go vet ./...` 前需先构建一次前端。
 
 ## 源码结构
 

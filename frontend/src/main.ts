@@ -1340,7 +1340,7 @@ export class OmniForgeApp {
       <div class="of-shell ${this.sidebarCollapsed ? 'sidebar-collapsed' : ''}">
         <aside class="of-sidebar" aria-label="主导航">
           <div class="of-sidebar-head">
-            <div class="of-brand-row" title="OmniForge v${esc(this.state.appVersion || '1.0.1')}">
+            <div class="of-brand-row" title="OmniForge v${esc(this.state.appVersion || '0.0.0-dev')}">
               <span class="of-brand-mark">OF</span>
               <span class="of-brand-name">OmniForge</span>
             </div>
@@ -1689,7 +1689,7 @@ export class OmniForgeApp {
       <div class="md3-card">
         <div class="md3-card-header">
           <h2 class="md3-card-title">快捷工作区</h2>
-          <span class="of-badge of-badge-scheme">v${esc(this.state?.appVersion ?? '1.0.1')}</span>
+          <span class="of-badge of-badge-scheme">v${esc(this.state?.appVersion ?? '0.0.0-dev')}</span>
         </div>
         <div class="of-hub-grid">
           ${tiles.map(t => `
