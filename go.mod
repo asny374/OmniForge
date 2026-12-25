@@ -5,7 +5,7 @@ go 1.25.0
 toolchain go1.27.5
 
 require (
-	github.com/diskfs/go-diskfs v1.9.4
+	github.com/diskfs/go-diskfs v1.9.6
 	github.com/erofs/go-erofs v0.3.2
 	github.com/wailsapp/wails/v2 v2.10.1
 	golang.org/x/sys v0.43.0
