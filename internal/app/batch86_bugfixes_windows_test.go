@@ -377,8 +377,8 @@ func TestBug5AndBug6BootCustomDirAndFactoryResetCacheCleanup(t *testing.T) {
 	if st := svc.GetDeviceLogStatus(); !st.OK || st.Data.TotalLines != 0 || st.Data.SourceFile != "" {
 		t.Fatalf("FactoryReset did not clear in-memory device log status: %+v", st)
 	}
-	if ana := svc.AnalyzeCurrentDeviceLogs(); !ana.OK || ana.Data.TotalLines != 0 {
-		t.Fatalf("FactoryReset did not clear in-memory device log analysis buffer: %+v", ana)
+	if ana := svc.AnalyzeCurrentDeviceLogs(); ana.OK {
+		t.Fatalf("expected AnalyzeCurrentDeviceLogs to fail after FactoryReset cleared logs, got %+v", ana)
 	}
 	if exp := svc.ExportDeviceLogs(filepath.Join(root, "should-fail.log"), false); exp.OK {
 		t.Fatalf("expected ExportDeviceLogs to fail after FactoryReset cleared logs")

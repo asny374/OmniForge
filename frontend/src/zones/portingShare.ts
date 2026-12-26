@@ -289,11 +289,12 @@ export function renderPortingShareModalHtml(app: OmniForgeApp): string {
                   </div>
 
                   <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
-                    <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-share-generate>生成分享码与分享图</button>
-                    <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-share-export-file>导出配方 JSON 文件</button>
+                    <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-share-generate ${active.cards.length === 0 ? 'disabled' : ''}>生成分享码与分享图</button>
+                    <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-share-export-file ${active.cards.length === 0 ? 'disabled' : ''}>导出配方 JSON 文件</button>
                     <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-share-copy-text ${exp?.shareText ? '' : 'disabled'}>复制分享码文本</button>
                     <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-share-download-png ${exp?.shareText ? '' : 'disabled'}>保存酷安分享图 PNG</button>
                   </div>
+                  ${active.cards.length === 0 ? `<div class="of-setting-sub">当前看板为空（0 张卡片），请先添加卡片再导出配方。</div>` : ''}
 
                   ${
                     exp?.shareText

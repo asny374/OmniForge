@@ -256,6 +256,24 @@ func (s *Service) GeneratePortingReleaseNotes(boardID, cardID string) Response[s
 	if idx < 0 {
 		return errResp[string](s.logger, "porting", apperr.New(apperr.CodeFileNotFound, "找不到指定的发布说明卡片。", cardID))
 	}
+	card := board.Cards[idx]
+	hasContent := strings.TrimSpace(firstNonEmptyStr(cfgStr(card.Config, "donorModel"), board.DonorModel)) != "" ||
+		strings.TrimSpace(firstNonEmptyStr(cfgStr(card.Config, "targetModel"), board.TargetModel)) != "" ||
+		strings.TrimSpace(cfgStr(card.Config, "knownIssues")) != "" ||
+		strings.TrimSpace(cfgStr(card.Config, "extraNotes")) != ""
+	if !hasContent {
+		var cl []porting.HardwareCheckItem
+		_ = decodeConfigField(card.Config["checklist"], &cl)
+		for _, it := range cl {
+			if it.Status == "ok" || it.Status == "warn" || strings.TrimSpace(it.Note) != "" {
+				hasContent = true
+				break
+			}
+		}
+	}
+	if !hasContent {
+		return errResp[string](s.logger, "porting", apperr.New(apperr.CodeInvalidPath, "发布说明卡片尚未填写供体/目标机型、已知问题或勾选任何硬件测试项，请先补充内容后再生成。", cardID))
+	}
 	md := porting.RenderReleaseNotesMarkdown(board, board.Cards[idx])
 	if board.Cards[idx].Config == nil {
 		board.Cards[idx].Config = map[string]any{}

@@ -74,6 +74,9 @@ func (s *Service) PickSemanticFile(kind string) Response[string] {
 // ScanWorkTreeResources scans an unpacked partition worktree for boot animations, wallpapers/images
 // (with real thumbnails), fonts, and ART Odex/VDex artifacts.
 func (s *Service) ScanWorkTreeResources(workTree string) Response[semantic.WorkTreeResourceScan] {
+	if strings.TrimSpace(workTree) == "" {
+		return errResp[semantic.WorkTreeResourceScan](s.logger, "semantic", apperr.New(apperr.CodeInvalidPath, "请先选择已解包的分区工程目录。", ""))
+	}
 	res, err := semantic.ScanWorkTreeResources(workTree)
 	if err != nil {
 		return errResp[semantic.WorkTreeResourceScan](s.logger, "semantic", err)
@@ -83,6 +86,9 @@ func (s *Service) ScanWorkTreeResources(workTree string) Response[semantic.WorkT
 
 // ReplaceWorkTreeBootAnimation validates & replaces a bootanimation.zip inside workTree (optionally repacking STORE-only).
 func (s *Service) ReplaceWorkTreeBootAnimation(workTree, targetRelPath, replacementZipPath string, enforceStore bool) Response[semantic.ReplaceResult] {
+	if strings.TrimSpace(workTree) == "" {
+		return errResp[semantic.ReplaceResult](s.logger, "semantic", apperr.New(apperr.CodeInvalidPath, "请先选择已解包的分区工程目录。", ""))
+	}
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	canonTree, err := canonicalDir(workTree)
@@ -102,6 +108,9 @@ func (s *Service) ReplaceWorkTreeBootAnimation(workTree, targetRelPath, replacem
 
 // ReplaceWorkTreeFont validates & replaces a TTF/OTF/TTC font inside workTree.
 func (s *Service) ReplaceWorkTreeFont(workTree, targetRelPath, replacementFontPath string) Response[semantic.ReplaceResult] {
+	if strings.TrimSpace(workTree) == "" {
+		return errResp[semantic.ReplaceResult](s.logger, "semantic", apperr.New(apperr.CodeInvalidPath, "请先选择已解包的分区工程目录。", ""))
+	}
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	canonTree, err := canonicalDir(workTree)
@@ -121,6 +130,9 @@ func (s *Service) ReplaceWorkTreeFont(workTree, targetRelPath, replacementFontPa
 
 // ReplaceWorkTreeImage validates & replaces a PNG/JPEG wallpaper or image asset inside workTree.
 func (s *Service) ReplaceWorkTreeImage(workTree, targetRelPath, replacementImgPath string) Response[semantic.ReplaceResult] {
+	if strings.TrimSpace(workTree) == "" {
+		return errResp[semantic.ReplaceResult](s.logger, "semantic", apperr.New(apperr.CodeInvalidPath, "请先选择已解包的分区工程目录。", ""))
+	}
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	canonTree, err := canonicalDir(workTree)
@@ -231,6 +243,12 @@ func (s *Service) ApplyGAppsPackage(workTree, zipPath, mode, outputRoot string) 
 
 // StripRedundantOdex safely removes selected redundant Odex/VDex files whose paired APK/JAR verifiedly contains classes.dex.
 func (s *Service) StripRedundantOdex(workTree string, relPaths []string) Response[semantic.OdexStripResult] {
+	if strings.TrimSpace(workTree) == "" {
+		return errResp[semantic.OdexStripResult](s.logger, "semantic", apperr.New(apperr.CodeInvalidPath, "请先选择已解包的分区工程目录。", ""))
+	}
+	if len(relPaths) == 0 {
+		return errResp[semantic.OdexStripResult](s.logger, "semantic", apperr.New(apperr.CodeInvalidPath, "请先勾选至少一项待清理的 Odex/VDex 文件。", ""))
+	}
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	canonTree, err := canonicalDir(workTree)

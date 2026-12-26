@@ -328,6 +328,10 @@ func (s *Service) PatchFstabInDir(rootDir, relPath string, opts bootimg.FstabPat
 	if cleanRoot == "" || strings.TrimSpace(relPath) == "" {
 		return errResp[bootimg.FstabPatchResult](s.logger, "fstab", apperr.New(apperr.CodeInvalidPath, "请指定 fstab 所在目录与目标文件相对路径。", ""))
 	}
+	hasFsConv := strings.TrimSpace(opts.ConvertFsFrom) != "" && strings.TrimSpace(opts.ConvertFsTo) != "" && !strings.EqualFold(opts.ConvertFsFrom, opts.ConvertFsTo)
+	if !opts.DisableAVB && !opts.DisableEncryption && !hasFsConv {
+		return errResp[bootimg.FstabPatchResult](s.logger, "fstab", apperr.New(apperr.CodeInvalidPath, "请至少选择一项 fstab 修补选项（去 AVB、去强制加密或文件系统转换）。", ""))
+	}
 
 	lockTarget := cleanRoot
 	if project, err := s.resolvePartitionProject(cleanRoot); err == nil {

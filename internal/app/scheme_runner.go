@@ -96,6 +96,19 @@ func validatePartitionName(part string) error {
 	return nil
 }
 
+func pipelineRequiresPackageInput(steps []scheme.PipelineStep) bool {
+	for _, st := range steps {
+		switch strings.TrimSpace(st.Step) {
+		case "unpack_package", "unpack_image":
+			return true
+		}
+		if len(st.Steps) > 0 && pipelineRequiresPackageInput(st.Steps) {
+			return true
+		}
+	}
+	return false
+}
+
 func validatePipelineLiteralPartitions(steps []scheme.PipelineStep) error {
 	for _, st := range steps {
 		if st.Params != nil {
@@ -184,11 +197,17 @@ func (s *Service) runSchemePipelineWithCheckpoint(req SchemeRunRequest, resumeCP
 		return errResp[string](s.logger, "scheme", apperr.New(apperr.CodeConfigParseFailed, "请先选择要运行的方案或提供有效 YAML。", ""))
 	}
 
+	if len(doc.Pipeline) == 0 {
+		return errResp[string](s.logger, "scheme", apperr.New(apperr.CodeConfigParseFailed, "该方案没有配置任何管线步骤，无法执行。", schemeID))
+	}
 	if err := validatePipelineLiteralPartitions(doc.Pipeline); err != nil {
 		return errResp[string](s.logger, "scheme", err)
 	}
 
 	pkgPath := strings.TrimSpace(req.PackagePath)
+	if pkgPath == "" && resumeCPID == "" && pipelineRequiresPackageInput(doc.Pipeline) {
+		return errResp[string](s.logger, "scheme", apperr.New(apperr.CodeInvalidPath, "该方案包含解包步骤，请先选择输入的固件包或分区镜像文件。", schemeID))
+	}
 	if pkgPath != "" {
 		absPkg, err := filepath.Abs(filepath.Clean(pkgPath))
 		if err != nil {
@@ -478,6 +497,14 @@ func (s *Service) runSchemePipelineWithCheckpoint(req SchemeRunRequest, resumeCP
 			}
 		}
 		finished = true
+		if runReport.SucceededCount == 0 && runReport.FailedCount == 0 {
+			return SchemeRunExport{
+				RunReport:    runReport,
+				ReportDir:    reportDir,
+				ReportPath:   reportPath,
+				MarkdownPath: mdPath,
+			}, apperr.New(apperr.CodeBlocked, fmt.Sprintf("方案管线未执行任何有效步骤（共 %d 步全部被条件跳过），请检查输入包、目标分区或方案条件。", runReport.SkippedCount), doc.Meta.Name)
+		}
 
 		s.logger.Info("scheme", "方案管线执行完成",
 			fmt.Sprintf("scheme=%s succeeded=%d skipped=%d artifacts=%d out=%s report=%s",

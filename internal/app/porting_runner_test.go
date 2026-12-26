@@ -146,3 +146,120 @@ func TestPortingRunnerSequentialStopOnFailureResumeAndRollback(t *testing.T) {
 		t.Fatalf("earlier prop step should remain intact when rolling back later patch step")
 	}
 }
+
+func TestPortingEmptyBoardAndCardsRejectFalseSuccess(t *testing.T) {
+	tmp := sysinfo.ExpandLongPath(t.TempDir())
+	dataRoot := filepath.Join(tmp, "OmniForge_Data")
+	svc, err := NewService(dataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Shutdown(nil)
+
+	// 1. Completely empty board (0 cards) must fail validation and fail execution.
+	created := svc.CreatePortingBoard("空看板测试", string(porting.PortSameBrand))
+	if !created.OK {
+		t.Fatalf("CreatePortingBoard: %+v", created.Error)
+	}
+	emptyBoard := created.Data
+	emptyBoard.Cards = nil
+	if resp := svc.SavePortingBoard(emptyBoard); !resp.OK {
+		t.Fatalf("SavePortingBoard empty: %+v", resp.Error)
+	}
+	valEmpty := svc.ValidatePortingBoard(emptyBoard.ID)
+	if !valEmpty.OK {
+		t.Fatalf("ValidatePortingBoard failed: %+v", valEmpty.Error)
+	}
+	hasEmptyErr := false
+	for _, iss := range valEmpty.Data {
+		if iss.Severity == "error" {
+			hasEmptyErr = true
+			break
+		}
+	}
+	if !hasEmptyErr {
+		t.Fatalf("expected validation error for 0-card empty board, got %+v", valEmpty.Data)
+	}
+	if runEmpty := svc.RunPortingBoard(emptyBoard.ID, ""); runEmpty.OK {
+		t.Fatalf("expected RunPortingBoard on 0-card board to reject, got task %s", runEmpty.Data)
+	}
+
+	// 2. Unconfigured cards across every column must report validation errors AND fail execution (never StatusSucceeded).
+	cardTypes := []struct {
+		ct  porting.CardType
+		col porting.ColumnID
+	}{
+		{porting.CardInputDonor, porting.ColInput},
+		{porting.CardInputBase, porting.ColInput},
+		{porting.CardInputExternal, porting.ColInput},
+		{porting.CardDecisionPartitions, porting.ColDecision},
+		{porting.CardDecisionProps, porting.ColDecision},
+		{porting.CardDecisionFeatures, porting.ColDecision},
+		{porting.CardModifyFilePatch, porting.ColModify},
+		{porting.CardModifyFstab, porting.ColModify},
+		{porting.CardModifyVintf, porting.ColModify},
+		{porting.CardModifySELinux, porting.ColModify},
+		{porting.CardModifyDebloat, porting.ColModify},
+		{porting.CardModifyRoot, porting.ColModify},
+		{porting.CardModifyScript, porting.ColModify},
+		{porting.CardOutputSuper, porting.ColOutput},
+		{porting.CardOutputAVB, porting.ColOutput},
+		{porting.CardOutputExportFastboot, porting.ColOutput},
+		{porting.CardOutputReleaseNotes, porting.ColOutput},
+	}
+
+	cards := make([]porting.Card, 0, len(cardTypes))
+	for _, spec := range cardTypes {
+		cards = append(cards, porting.NewCard(spec.ct, spec.col))
+	}
+	emptyBoard.Cards = cards
+	if resp := svc.SavePortingBoard(emptyBoard); !resp.OK {
+		t.Fatalf("SavePortingBoard unconfigured cards: %+v", resp.Error)
+	}
+
+	valCards := svc.ValidatePortingBoard(emptyBoard.ID)
+	if !valCards.OK {
+		t.Fatalf("ValidatePortingBoard cards failed: %+v", valCards.Error)
+	}
+	errByCard := map[string]bool{}
+	for _, iss := range valCards.Data {
+		if iss.Severity == "error" && iss.CardID != "" {
+			errByCard[iss.CardID] = true
+		}
+	}
+	for _, c := range cards {
+		if !errByCard[c.ID] {
+			t.Errorf("expected ValidatePortingBoard error for unconfigured card type=%s id=%s", c.Type, c.ID)
+		}
+	}
+
+	// Execute each unconfigured card individually: EVERY ONE must fail (never StatusSucceeded).
+	for _, c := range cards {
+		runResp := svc.RunPortingCard(emptyBoard.ID, c.ID)
+		if !runResp.OK {
+			continue // Rejected synchronously before enqueue — also valid!
+		}
+		snap := waitPortingTask(t, svc, runResp.Data)
+		if snap.Status != taskqueue.StatusFailed {
+			t.Errorf("unconfigured card type=%s falsely ended with status=%s (%+v)", c.Type, snap.Status, snap)
+		}
+		latest := svc.GetPortingBoard(emptyBoard.ID).Data
+		for _, lc := range latest.Cards {
+			if lc.ID == c.ID && lc.Status == porting.StatusSucceeded {
+				t.Errorf("unconfigured card type=%s falsely persisted StatusSucceeded", c.Type)
+			}
+		}
+	}
+
+	// 3. Manual GeneratePortingReleaseNotes on blank release-notes card must also reject.
+	var rnCardID string
+	for _, c := range cards {
+		if c.Type == porting.CardOutputReleaseNotes {
+			rnCardID = c.ID
+			break
+		}
+	}
+	if rnResp := svc.GeneratePortingReleaseNotes(emptyBoard.ID, rnCardID); rnResp.OK {
+		t.Fatalf("expected GeneratePortingReleaseNotes on empty card to fail, got: %q", rnResp.Data)
+	}
+}

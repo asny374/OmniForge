@@ -350,6 +350,9 @@ func (s *Service) UnpackPartitionsBatch(sources []string, outputRoot string) Res
 			Failed:    failed,
 			Items:     items,
 		}
+		if res.Succeeded == 0 && res.Failed > 0 {
+			return res, apperr.New(apperr.CodeImageUnpackFailed, fmt.Sprintf("批量解包全部失败（成功 0 / 失败 %d），请检查输入镜像格式与完整性。", res.Failed), "")
+		}
 		rep.Report(100, fmt.Sprintf("批量解包完成：成功 %d / 失败 %d", res.Succeeded, res.Failed))
 		return res, nil
 	})

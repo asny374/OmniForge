@@ -168,7 +168,10 @@ func (s *Service) RemoveAVBKey(sha string) Response[bool] {
 	if err == nil {
 		err = root.Remove(name)
 	}
-	if err != nil && !os.IsNotExist(err) {
+	if os.IsNotExist(err) {
+		return errResp[bool](s.logger, "avb", apperr.New(apperr.CodeFileNotFound, "本地密钥库中不存在该指纹对应的密钥副本。", sha))
+	}
+	if err != nil {
 		return errResp[bool](s.logger, "avb", apperr.Wrap(apperr.CodeStateSaveFailed, "无法移除本地密钥副本。", sha, err))
 	}
 	s.logger.Info("avb", "已移除本地密钥副本", "keySha256="+sha)

@@ -24,7 +24,7 @@ function renderUpdateStatusPanelHtml(app: OmniForgeApp): string {
             <span class="of-setting-sub">已完成 SHA-256 校验，可离线直接原地安装（保留 OmniForge_Data/）。</span>
           </div>
           <div style="margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="ask-update-apply">立即退出并安装 ${esc(staged.tag)}</button>
+            <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="ask-apply-update">立即退出并安装 ${esc(staged.tag)}</button>
             <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="open-release-url">前往 GitHub Releases</button>
           </div>
         </div>
@@ -384,7 +384,7 @@ export function renderSettingsZone(app: OmniForgeApp): string {
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="refresh-data-cleanup" ${app.dataCleanupBusy ? 'disabled' : ''}>刷新统计</button>
-          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="run-data-cleanup" ${app.dataCleanupBusy ? 'disabled' : ''}>${app.dataCleanupBusy ? '正在清理…' : '一键清理旧数据（留近 7 天 / 10 份）'}</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="run-data-cleanup" ${app.dataCleanupBusy || !app.dataCleanupSummary || app.dataCleanupSummary.cleanableBytes <= 0 ? 'disabled' : ''}>${app.dataCleanupBusy ? '正在清理…' : '一键清理旧数据（留近 7 天 / 10 份）'}</button>
         </div>
       </div>
 

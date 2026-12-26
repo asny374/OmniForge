@@ -572,10 +572,10 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
         <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="dev-start-capture" ${app.devSelectedSerial ? '' : 'disabled'} style="${st.capturing ? 'display:none;' : ''}">开始实时抓取</button>
         <button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-action="dev-stop-capture" style="${st.capturing ? '' : 'display:none;'}">停止抓取</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-load-replay">打开日志回放 (.log)</button>
-        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dev-analyze">运行崩溃与开机分析</button>
-        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dev-retranslate">重译当前日志</button>
-        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-export-raw">导出原始日志</button>
-        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="dev-export-translated">导出中文翻译版</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dev-analyze" ${st.totalLines > 0 ? '' : 'disabled'}>运行崩溃与开机分析</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dev-retranslate" ${st.totalLines > 0 ? '' : 'disabled'}>重译当前日志</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-export-raw" ${st.totalLines > 0 || st.sourceFile ? '' : 'disabled'}>导出原始日志</button>
+        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="dev-export-translated" ${st.totalLines > 0 || st.sourceFile ? '' : 'disabled'}>导出中文翻译版</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dev-open-dir">打开日志目录</button>
       </div>
 
@@ -1052,7 +1052,10 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
   });
   const runPreview = async (line: string) => {
     const trimmed = line.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      app.showNotice('请先输入一条日志样本再试译。');
+      return;
+    }
     app.devTransTestInput = trimmed;
     const res = await Backend.previewLogTranslation(trimmed);
     if (res.error) return app.showError(res.error);
@@ -1187,7 +1190,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     try {
       const res = await Backend.importLogDictionaryDialog();
       if (res.error) return app.showError(res.error);
-      if (res.data) {
+      if (res.data && res.data.length > 0) {
         app.devDict = res.data;
         await syncRetranslateCurrentLogs(app, true);
         app.showNotice(`已导入并保存 ${app.devDict.length} 条关键词词典`);

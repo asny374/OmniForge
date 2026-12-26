@@ -77,7 +77,11 @@ func (s *Service) ScanDebloatApps(workTree string) Response[string] {
 func (s *Service) ExportDebloatChecklist(workTree, mode string, relPaths []string) Response[DebloatChecklistExport] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
-	cleanTree := filepath.Clean(strings.TrimSpace(workTree))
+	trimmedTree := strings.TrimSpace(workTree)
+	if trimmedTree == "" {
+		return errResp[DebloatChecklistExport](s.logger, "debloat", apperr.New(apperr.CodeInvalidPath, "请先选择已解包的分区工作树目录。", ""))
+	}
+	cleanTree := filepath.Clean(trimmedTree)
 	partition := s.inferWorkTreePartition(cleanTree)
 	scan, selected, err := debloat.SelectApps(context.Background(), cleanTree, partition, relPaths)
 	if err != nil {

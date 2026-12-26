@@ -175,7 +175,7 @@ export function renderComparison(app: OmniForgeApp, tasks: TaskSnapshot[]): stri
         <option value="archive" ${directory ? '' : 'selected'}>小米线刷包</option>
         <option value="directory" ${directory ? 'selected' : ''}>解包目录</option>
       </select>
-      <button class="md3-btn md3-btn-outlined" data-compare-swap ${disabled}>交换基准与对照</button>
+      <button class="md3-btn md3-btn-outlined" data-compare-swap ${busy || (!app.comparePaths[0] && !app.comparePaths[1]) ? 'disabled' : ''}>交换基准与对照</button>
       <button class="md3-btn md3-btn-filled" data-compare-run ${busy || !app.comparePaths.every(Boolean) ? 'disabled' : ''}>开始对比</button>
     </div>
     ${app.comparePaths
@@ -911,7 +911,7 @@ export function renderCheckpointAndAuditCard(app: OmniForgeApp): string {
         </div>
         <div class="of-super-controls">
           <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="cp-refresh">刷新检查点 (${app.taskCheckpoints.length})</button>
-          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="cp-clear-done">清除已完成</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="cp-clear-done" ${app.taskCheckpoints.some((c) => c.status === 'completed') ? '' : 'disabled'}>清除已完成</button>
           <button type="button" class="md3-btn ${app.showProjectAudit ? 'md3-btn-filled' : 'md3-btn-tonal'} md3-btn-sm" data-action="audit-toggle">${app.showProjectAudit ? '收起操作留痕' : '查看操作留痕'}</button>
         </div>
       </div>
@@ -1745,6 +1745,10 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
     app.romLookupInput = (ev.currentTarget as HTMLInputElement).value;
   });
   root.querySelector('[data-action="rom-lookup"]')?.addEventListener('click', async () => {
+    if (!app.romLookupInput.trim()) {
+      app.showNotice('请先输入固件文件名、版本号或机型代号再查询。');
+      return;
+    }
     const res = await Backend.inspectROMIdentifier(app.romLookupInput);
     if (res.error) return app.showError(res.error);
     app.romLookupResult = res.data ?? null;

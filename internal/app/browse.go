@@ -7,11 +7,15 @@ import (
 	"omniforge/internal/core/imgengine"
 	"omniforge/internal/core/taskqueue"
 	"path/filepath"
+	"strings"
 )
 
 func (s *Service) BrowsePartition(source, dir, leaf string, page int) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
+	if strings.TrimSpace(source) == "" {
+		return errResp[string](s.logger, "browse", apperr.New(apperr.CodeInvalidPath, "请先选择要只读浏览的分区镜像文件。", ""))
+	}
 	id, err := s.queue.Submit("partition_browse", "只读浏览 · "+filepath.Base(source), func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
 		rep.Report(5, "正在按需读取镜像目录")
 		result, err := imgengine.Browse(ctx, source, dir, leaf, page)

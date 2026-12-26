@@ -248,9 +248,16 @@ func (s *Service) ExtractPayloadPartitions(inputPath string, partitions []string
 func (s *Service) GeneratePayloadStructure(partitionPaths []string, outputRoot string) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
-	if len(partitionPaths) == 0 {
-		return errResp[string](s.logger, "payload", apperr.New(apperr.CodeInvalidPath, "请至少选择一个分区 .img 文件用于 payload.bin 结构生成。", ""))
+	cleanPaths := make([]string, 0, len(partitionPaths))
+	for _, p := range partitionPaths {
+		if t := strings.TrimSpace(p); t != "" {
+			cleanPaths = append(cleanPaths, t)
+		}
 	}
+	if len(cleanPaths) == 0 {
+		return errResp[string](s.logger, "payload", apperr.New(apperr.CodeInvalidPath, "请至少选择一个有效的分区 .img 文件用于 payload.bin 结构生成。", ""))
+	}
+	partitionPaths = cleanPaths
 	outRoot := strings.TrimSpace(outputRoot)
 	if outRoot == "" {
 		outRoot = s.settingsMgr.Get().Paths.ProjectsDir

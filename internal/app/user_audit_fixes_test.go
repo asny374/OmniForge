@@ -208,11 +208,10 @@ func TestExportFilteredDeviceLogsAndAudit(t *testing.T) {
 		MinLevel: applog.LevelDebug,
 		Tag:      "nonexistent_module",
 	})
-	if !auditEmpty.OK {
-		t.Fatalf("ExportProjectAuditToFile(empty) failed: %+v", auditEmpty.Error)
+	if auditEmpty.OK {
+		t.Fatalf("expected ExportProjectAuditToFile with 0 matched records to reject instead of writing empty file, got %+v", auditEmpty)
 	}
-	emptyBytes, _ := os.ReadFile(auditEmptyDst)
-	if strings.TrimSpace(string(emptyBytes)) != "" {
-		t.Fatalf("expected empty filtered audit export for unmatched tag, got %q", string(emptyBytes))
+	if _, statErr := os.Stat(auditEmptyDst); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no empty audit file to be written when 0 records match, statErr=%v", statErr)
 	}
 }

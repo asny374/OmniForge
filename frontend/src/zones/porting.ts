@@ -834,11 +834,15 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     }
     const issues = res.data ?? [];
     if (issues.length === 0) {
-      app.showNotice('配置完整性检查通过：未发现缺失路径或空字段。');
+      app.showNotice('配置完整性检查通过：所有已启用卡片均具备执行条件。');
     } else {
-      app.showNotice(
-        `检查发现 ${issues.length} 项配置提醒：${issues.map((i) => `[${i.cardName}] ${i.message}`).join('；')}`,
-      );
+      const hasErr = issues.some((i) => i.severity === 'error');
+      const summary = `配置检查发现 ${issues.length} 项未满足的前置条件：${issues.map((i) => `[${i.cardName}] ${i.message}`).join('；')}`;
+      if (hasErr) {
+        app.showError({ code: 'OF-1005', userMessage: summary });
+      } else {
+        app.showNotice(summary);
+      }
     }
   });
 

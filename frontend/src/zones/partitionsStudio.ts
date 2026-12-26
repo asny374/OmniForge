@@ -2105,7 +2105,11 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       app.fstabLastPatch = res.data;
       const rescanned = await Backend.scanFstabInDir(app.fstabRootDir);
       if (rescanned.ok && rescanned.data) app.fstabFiles = rescanned.data;
-      app.showNotice(`已完成 fstab 修补（修改 ${res.data.changedLines} 行，原文件已备份为 .bak）`);
+      if (res.data.changedLines > 0) {
+        app.showNotice(`已完成 fstab 修补（修改 ${res.data.changedLines} 行，原文件已备份为 .bak）`);
+      } else {
+        app.showNotice('未检出需要修改的 fstab 挂载项（修改 0 行，原文件保持未改动）。');
+      }
       app.render();
     }
   });

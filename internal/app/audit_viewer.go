@@ -166,6 +166,18 @@ func (s *Service) ExportProjectAuditFilteredDialog(filter applog.Filter) Respons
 	if ctx == nil {
 		return errResp[string](s.logger, "audit", apperr.New(apperr.CodeInternalError, "桌面窗口尚未就绪。", "nil wailsCtx"))
 	}
+	// Pre-check before opening Save dialog so empty workspaces never produce 0-byte "success" exports.
+	probeRes := s.GetProjectAuditEntries()
+	if !probeRes.OK {
+		return errResp[string](s.logger, "audit", apperr.New(apperr.CodeLogPersistFailed, "采集工程操作留痕失败。", ""))
+	}
+	exportFilter := filter
+	exportFilter.Limit = 0
+	if filtered, fErr := applog.FilterEntries(probeRes.Data, exportFilter); fErr != nil {
+		return errResp[string](s.logger, "audit", fErr)
+	} else if len(filtered) == 0 {
+		return errResp[string](s.logger, "audit", apperr.New(apperr.CodeFileNotFound, "当前没有可导出的工程操作留痕记录。", ""))
+	}
 	dst, err := wailsruntime.SaveFileDialog(ctx, wailsruntime.SaveDialogOptions{
 		Title:           "导出工程操作留痕记录",
 		DefaultFilename: fmt.Sprintf("omniforge-project-audit-%s.log", time.Now().Format("20060102-150405")),
@@ -182,6 +194,10 @@ func (s *Service) ExportProjectAuditFilteredDialog(filter applog.Filter) Respons
 
 // ExportProjectAuditToFile writes project operation audit entries matching filter to dst.
 func (s *Service) ExportProjectAuditToFile(dst string, filter applog.Filter) Response[string] {
+	trimmedDst := strings.TrimSpace(dst)
+	if trimmedDst == "" {
+		return errResp[string](s.logger, "audit", apperr.New(apperr.CodeInvalidPath, "导出目标文件路径不能为空。", ""))
+	}
 	res := s.GetProjectAuditEntries()
 	if !res.OK {
 		return errResp[string](s.logger, "audit", apperr.New(apperr.CodeLogPersistFailed, "采集工程操作留痕失败。", ""))
@@ -192,12 +208,15 @@ func (s *Service) ExportProjectAuditToFile(dst string, filter applog.Filter) Res
 	if fErr != nil {
 		return errResp[string](s.logger, "audit", fErr)
 	}
+	if len(filtered) == 0 {
+		return errResp[string](s.logger, "audit", apperr.New(apperr.CodeFileNotFound, "当前没有可导出的工程操作留痕记录。", ""))
+	}
 	var b strings.Builder
 	for _, e := range filtered {
 		b.WriteString(e.FormatLine())
 		b.WriteByte('\n')
 	}
-	cleanDst := filepath.Clean(dst)
+	cleanDst := filepath.Clean(trimmedDst)
 	if err := os.MkdirAll(filepath.Dir(cleanDst), 0o755); err != nil {
 		return errResp[string](s.logger, "audit", apperr.Wrap(apperr.CodeLogPersistFailed, "创建留痕导出目录失败。", cleanDst, err))
 	}

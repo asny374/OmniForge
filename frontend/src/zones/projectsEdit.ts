@@ -1897,7 +1897,10 @@ export function bindProjectsEditEvents(app: OmniForgeApp, root: HTMLElement): vo
   });
   root.querySelector('[data-action="sysmod-add-prop"]')?.addEventListener('click', () => {
     const key = (app.sysModNewPropKey || '').trim();
-    if (!key) return;
+    if (!key) {
+      app.showNotice('请先输入要添加的 Prop 键名。');
+      return;
+    }
     app.sysModCustomProps = (app.sysModCustomProps ?? []).filter((p) => p.key !== key);
     app.sysModCustomProps.push({ key, value: app.sysModNewPropVal ?? '', sourceFile: '自定义' });
     app.sysModSelectedProps.add(key);

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -58,6 +59,10 @@ func (s *Service) CheckForUpdates() Response[updater.CheckResult] {
 func (s *Service) DownloadUpdate(req updater.DownloadRequest) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
+
+	if strings.TrimSpace(req.AssetDownloadURL) == "" || strings.TrimSpace(req.ChecksumsURL) == "" || strings.TrimSpace(req.AssetName) == "" {
+		return errResp[string](s.logger, "updater", apperr.New(apperr.CodeInvalidPath, "更新下载参数不完整（缺少更新包或校验文件地址），请先执行检查更新。", ""))
+	}
 
 	for _, t := range s.queue.List() {
 		if t.Kind == "app_update" && (t.Status == taskqueue.StatusRunning || t.Status == taskqueue.StatusQueued) {

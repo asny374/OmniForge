@@ -470,6 +470,13 @@ func (s *Service) ExportAppLogsDialog(filter applog.Filter) Response[string] {
 	if ctx == nil {
 		return errResp[string](s.logger, "applog", apperr.New(apperr.CodeInternalError, "桌面窗口上下文尚未就绪。", "nil wails context"))
 	}
+	probeFilter := filter
+	probeFilter.Limit = 1
+	if matched, qErr := s.logger.Query(probeFilter); qErr != nil {
+		return errResp[string](s.logger, "applog", qErr)
+	} else if len(matched) == 0 {
+		return errResp[string](s.logger, "applog", apperr.New(apperr.CodeFileNotFound, "当前筛选条件下没有可导出的程序运行日志。", ""))
+	}
 	defaultName := fmt.Sprintf("omniforge-logs-%s.log", time.Now().Format("20060102-150405"))
 	chosen, err := wailsruntime.SaveFileDialog(ctx, wailsruntime.SaveDialogOptions{
 		Title:           "导出程序运行日志",
@@ -541,6 +548,9 @@ func (s *Service) requestOpenDirectory(dirPath string, open func(string) error) 
 
 // QueryDiskSpace inspects free and total disk capacity for any target directory.
 func (s *Service) QueryDiskSpace(dirPath string) Response[sysinfo.DiskSpaceInfo] {
+	if strings.TrimSpace(dirPath) == "" {
+		return errResp[sysinfo.DiskSpaceInfo](s.logger, "sysinfo", apperr.New(apperr.CodeInvalidPath, "目标目录路径不能为空。", ""))
+	}
 	ds, err := sysinfo.QueryDiskSpace(dirPath)
 	if err != nil {
 		return errResp[sysinfo.DiskSpaceInfo](s.logger, "sysinfo", err)

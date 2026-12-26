@@ -38,12 +38,18 @@ func (s *Service) ValidatePortingBoard(boardID string) Response[[]porting.Valida
 
 // ScanPortingVintf scans etc/vintf/*.xml differences between donorRoot and baseRoot.
 func (s *Service) ScanPortingVintf(donorRoot, baseRoot string) Response[porting.VintfDiffReport] {
+	if strings.TrimSpace(donorRoot) == "" && strings.TrimSpace(baseRoot) == "" {
+		return errResp[porting.VintfDiffReport](s.logger, "porting", apperr.New(apperr.CodeInvalidPath, "请先指定供体或底包解包目录后再扫描 VINTF 差异。", ""))
+	}
 	rep := porting.ScanVintfDiff(donorRoot, baseRoot)
 	return okResp(rep)
 }
 
 // ScanPortingFstab reuses bootimg.ScanFstabFiles for the fstab alignment card.
 func (s *Service) ScanPortingFstab(rootDir string) Response[[]bootimg.FstabFileInfo] {
+	if strings.TrimSpace(rootDir) == "" {
+		return errResp[[]bootimg.FstabFileInfo](s.logger, "porting", apperr.New(apperr.CodeInvalidPath, "请先指定要扫描 fstab 的解包目录。", ""))
+	}
 	files, err := bootimg.ScanFstabFiles(rootDir)
 	if err != nil {
 		return errResp[[]bootimg.FstabFileInfo](s.logger, "porting", err)
@@ -129,6 +135,37 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 	s.workspaceMu.RUnlock()
 	if err != nil {
 		return errResp[string](s.logger, "porting", err)
+	}
+
+	preOrdered := board.ExecutionOrder()
+	var prePlan []porting.Card
+	if singleOnly {
+		for _, c := range preOrdered {
+			if c.ID == targetCardID {
+				prePlan = append(prePlan, c)
+				break
+			}
+		}
+		if len(prePlan) == 0 {
+			return errResp[string](s.logger, "porting", apperr.New(apperr.CodeFileNotFound, "找不到指定的移植卡片。", targetCardID))
+		}
+	} else {
+		started := strings.TrimSpace(targetCardID) == ""
+		for _, c := range preOrdered {
+			if !started {
+				if c.ID == targetCardID {
+					started = true
+				} else {
+					continue
+				}
+			}
+			if c.Enabled {
+				prePlan = append(prePlan, c)
+			}
+		}
+		if len(prePlan) == 0 {
+			return errResp[string](s.logger, "porting", apperr.New(apperr.CodeInvalidPath, "当前看板没有任何可执行的启用卡片，请先添加并配置步骤卡片。", boardID))
+		}
 	}
 
 	title := fmt.Sprintf("执行移植看板 · %s", board.Name)
@@ -362,7 +399,7 @@ func (s *Service) executeSinglePortingCard(
 			files, _ = card.Config["externalFiles"].([]any)
 		}
 		if len(files) == 0 {
-			return porting.CardRunSummary{Summary: "无外部文件（已跳过）"}, "", nil
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "外部文件卡片尚未添加任何文件，请先添加外部文件或关闭此卡开关。", card.ID)
 		}
 		var snap *porting.SnapshotManifest
 		var changed []string
@@ -429,6 +466,9 @@ func (s *Service) executeSinglePortingCard(
 			board.SuperBudgetBytes = plan.SuperBudgetBytes
 			board.SuperUsedBytes = plan.SuperUsedBytes
 		}
+		if len(rows) == 0 {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "尚未导入包含有效分区的供体包、底包或 GSI，无法执行分区取舍。", card.ID)
+		}
 		donorCnt, baseCnt := 0, 0
 		for _, r := range rows {
 			if r.Action == "donor" {
@@ -442,22 +482,28 @@ func (s *Service) executeSinglePortingCard(
 		}, "", nil
 
 	case porting.CardDecisionProps:
+		propDonor := firstNonEmptyStr(cfgStr(card.Config, "donorRoot"), donorRoot)
+		propBase := firstNonEmptyStr(cfgStr(card.Config, "baseRoot"), baseRoot)
+		propTarget := firstNonEmptyStr(targetWorkTree, propBase, propDonor)
 		var items []porting.PropDiffItem
 		_ = decodeConfigField(card.Config["items"], &items)
 		if len(items) == 0 {
-			if donorRoot != "" || baseRoot != "" {
-				if pr, err := porting.CompareProps(donorRoot, baseRoot); err == nil {
-					items = pr.Items
-					card.Config["groups"] = pr.Groups
-					card.Config["items"] = items
-				}
+			if propDonor == "" && propBase == "" {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "Prop 合并卡片缺少供体或目标已解包工程目录，请先导入并解包固件。", card.ID)
 			}
+			pr, err := porting.CompareProps(propDonor, propBase)
+			if err != nil {
+				return porting.CardRunSummary{}, "", err
+			}
+			items = pr.Items
+			card.Config["groups"] = pr.Groups
+			card.Config["items"] = items
 		}
 		if len(items) == 0 {
-			return porting.CardRunSummary{Summary: "未检测到需要写回的 Prop 差异"}, "", nil
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound, "在指定工程目录中未扫描到任何 .prop 差异项，请确认已选择正确的已解包分区目录。", card.ID)
 		}
 		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
-		changed, err := porting.ApplyPropDecisions(targetWorkTree, items, s.portingSnaps, snap)
+		changed, err := porting.ApplyPropDecisions(propTarget, items, s.portingSnaps, snap)
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
@@ -469,22 +515,30 @@ func (s *Service) executeSinglePortingCard(
 		}, snap.ID, nil
 
 	case porting.CardDecisionFeatures:
+		featDonor := firstNonEmptyStr(cfgStr(card.Config, "donorRoot"), donorRoot)
+		featBase := firstNonEmptyStr(cfgStr(card.Config, "baseRoot"), baseRoot)
+		featTarget := firstNonEmptyStr(targetWorkTree, featBase, featDonor)
 		var items []porting.FeatureDiffItem
 		_ = decodeConfigField(card.Config["items"], &items)
-		if len(items) == 0 && (donorRoot != "" || baseRoot != "") {
-			if fr, err := porting.CompareFeatures(donorRoot, baseRoot); err == nil {
-				items = fr.Items
-				card.Config["items"] = items
+		if len(items) == 0 {
+			if featDonor == "" && featBase == "" {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "特性开关卡片缺少供体或目标已解包工程目录，请先导入并解包固件。", card.ID)
 			}
+			fr, err := porting.CompareFeatures(featDonor, featBase)
+			if err != nil {
+				return porting.CardRunSummary{}, "", err
+			}
+			items = fr.Items
+			card.Config["items"] = items
 		}
 		if len(items) == 0 {
-			return porting.CardRunSummary{Summary: "未检测到需要写回的特性 XML 差异"}, "", nil
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound, "在指定工程目录中未扫描到任何特性 XML 差异项，请确认已选择正确的已解包目录。", card.ID)
 		}
-		if targetWorkTree == "" {
-			return porting.CardRunSummary{Summary: fmt.Sprintf("特性开关决策已记录（%d 项，暂无已解包目标目录可写回）", len(items))}, "", nil
+		if featTarget == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "特性开关缺少目标已解包工作树目录，无法写回 XML 改动。", card.ID)
 		}
 		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
-		changed, err := porting.ApplyFeatureDecisions(donorRoot, targetWorkTree, items, s.portingSnaps, snap)
+		changed, err := porting.ApplyFeatureDecisions(featDonor, featTarget, items, s.portingSnaps, snap)
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
@@ -499,7 +553,7 @@ func (s *Service) executeSinglePortingCard(
 		var rules []porting.FilePatchRule
 		_ = decodeConfigField(card.Config["rules"], &rules)
 		if len(rules) == 0 {
-			return porting.CardRunSummary{Summary: "未配置补丁规则（无文件改动）"}, "", nil
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "文件补丁卡片尚未配置任何补丁规则，请先添加规则或关闭此卡开关。", card.ID)
 		}
 		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		changed, err := porting.ApplyFilePatches(donorRoot, targetWorkTree, rules, s.portingSnaps, snap)
@@ -516,6 +570,9 @@ func (s *Service) executeSinglePortingCard(
 	case porting.CardModifyFstab:
 		relPath := strings.TrimSpace(cfgStr(card.Config, "relPath"))
 		rootDir := firstNonEmptyStr(cfgStr(card.Config, "rootDir"), targetWorkTree)
+		if rootDir == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "fstab 对齐卡片未指定已解包目录，请先导入工程或在卡片详情中选择扫描目录。", card.ID)
+		}
 		if relPath == "" {
 			// Auto-pick first fstab file if present
 			if files, fErr := bootimg.ScanFstabFiles(rootDir); fErr == nil && len(files) > 0 {
@@ -524,11 +581,10 @@ func (s *Service) executeSinglePortingCard(
 			}
 		}
 		if relPath == "" {
-			return porting.CardRunSummary{Summary: "目标目录中未发现 fstab 文件（无需修补）"}, "", nil
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound, fmt.Sprintf("在目录「%s」中未找到任何 fstab 文件，无法执行修补。", rootDir), rootDir)
 		}
-		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
-		fullTarget := filepath.Join(rootDir, filepath.FromSlash(relPath))
-		_ = s.portingSnaps.RecordBeforeWrite(snap, fullTarget)
+		disableAvb := cfgBool(card.Config, "disableAvb", true)
+		disableEnc := cfgBool(card.Config, "disableEnc", false)
 		convertFrom, convertTo := "", ""
 		switch cfgStr(card.Config, "convertFs") {
 		case "erofs_to_ext4":
@@ -536,9 +592,15 @@ func (s *Service) executeSinglePortingCard(
 		case "ext4_to_erofs":
 			convertFrom, convertTo = "ext4", "erofs"
 		}
+		if !disableAvb && !disableEnc && convertFrom == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "请至少勾选一项 fstab 修补选项（移除 AVB / 强制加密 / 文件系统转换）。", card.ID)
+		}
+		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+		fullTarget := filepath.Join(rootDir, filepath.FromSlash(relPath))
+		_ = s.portingSnaps.RecordBeforeWrite(snap, fullTarget)
 		res, err := bootimg.PatchFstabFile(rootDir, relPath, bootimg.FstabPatchOptions{
-			DisableAVB:        cfgBool(card.Config, "disableAvb", true),
-			DisableEncryption: cfgBool(card.Config, "disableEnc", false),
+			DisableAVB:        disableAvb,
+			DisableEncryption: disableEnc,
 			ConvertFsFrom:     convertFrom,
 			ConvertFsTo:       convertTo,
 		})
@@ -555,6 +617,12 @@ func (s *Service) executeSinglePortingCard(
 	case porting.CardModifyVintf:
 		mergeHals := cfgBool(card.Config, "mergeMissingHals", true)
 		relaxMatrix := cfgBool(card.Config, "relaxMatrix", false)
+		if !mergeHals && !relaxMatrix {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "VINTF 卡片未勾选任何处理选项，请至少勾选合并 HAL 或放宽 matrix。", card.ID)
+		}
+		if mergeHals && !relaxMatrix && donorRoot == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "合并供体 HAL 需要先在输入列提供供体已解包目录。", card.ID)
+		}
 		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		changed, err := porting.ApplyVintfMerge(donorRoot, targetWorkTree, mergeHals, relaxMatrix, s.portingSnaps, snap)
 		if err != nil {
@@ -570,35 +638,39 @@ func (s *Service) executeSinglePortingCard(
 	case porting.CardModifySELinux:
 		permissive := cfgBool(card.Config, "permissive", false)
 		policyFile := strings.TrimSpace(cfgStr(card.Config, "policyPatchPath"))
+		if targetWorkTree == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 配置卡片缺少目标已解包工作树目录，请先导入并解包固件。", card.ID)
+		}
+		if !permissive && policyFile == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 卡片未开启 Permissive 且未导入策略补丁文件，请先配置或关闭此卡开关。", card.ID)
+		}
 		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		var changed []string
-		if targetWorkTree != "" {
-			if permissive {
-				cfgDst := filepath.Join(targetWorkTree, "etc", "selinux", "omniforge_selinux_mode.conf")
-				_ = s.portingSnaps.RecordBeforeWrite(snap, cfgDst)
-				if err := os.MkdirAll(filepath.Dir(cfgDst), 0o755); err != nil {
-					return porting.CardRunSummary{}, "", err
-				}
-				if err := os.WriteFile(cfgDst, []byte("SELINUX=permissive\nANDROIDBOOT_CMDLINE_APPEND=androidboot.selinux=permissive\n"), 0o644); err != nil {
-					return porting.CardRunSummary{}, "", err
-				}
-				changed = append(changed, cfgDst)
+		if permissive {
+			cfgDst := filepath.Join(targetWorkTree, "etc", "selinux", "omniforge_selinux_mode.conf")
+			_ = s.portingSnaps.RecordBeforeWrite(snap, cfgDst)
+			if err := os.MkdirAll(filepath.Dir(cfgDst), 0o755); err != nil {
+				return porting.CardRunSummary{}, "", err
 			}
-			if policyFile != "" {
-				dst := filepath.Join(targetWorkTree, "etc", "selinux", filepath.Base(policyFile))
-				_ = s.portingSnaps.RecordBeforeWrite(snap, dst)
-				raw, rErr := os.ReadFile(policyFile)
-				if rErr != nil {
-					return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeFileNotFound, "找不到 SELinux 策略补丁文件。", policyFile, rErr)
-				}
-				if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-					return porting.CardRunSummary{}, "", err
-				}
-				if err := os.WriteFile(dst, raw, 0o644); err != nil {
-					return porting.CardRunSummary{}, "", err
-				}
-				changed = append(changed, dst)
+			if err := os.WriteFile(cfgDst, []byte("SELINUX=permissive\nANDROIDBOOT_CMDLINE_APPEND=androidboot.selinux=permissive\n"), 0o644); err != nil {
+				return porting.CardRunSummary{}, "", err
 			}
+			changed = append(changed, cfgDst)
+		}
+		if policyFile != "" {
+			dst := filepath.Join(targetWorkTree, "etc", "selinux", filepath.Base(policyFile))
+			_ = s.portingSnaps.RecordBeforeWrite(snap, dst)
+			raw, rErr := os.ReadFile(policyFile)
+			if rErr != nil {
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeFileNotFound, "找不到 SELinux 策略补丁文件。", policyFile, rErr)
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return porting.CardRunSummary{}, "", err
+			}
+			if err := os.WriteFile(dst, raw, 0o644); err != nil {
+				return porting.CardRunSummary{}, "", err
+			}
+			changed = append(changed, dst)
 		}
 		snap.Summary = fmt.Sprintf("SELinux 配置已应用（permissive=%v，文件 %d）", permissive, len(changed))
 		_ = s.portingSnaps.Commit(snap)
@@ -608,8 +680,11 @@ func (s *Service) executeSinglePortingCard(
 		wt := firstNonEmptyStr(cfgStr(card.Config, "workTree"), targetWorkTree)
 		var targets []string
 		_ = decodeConfigField(card.Config["targets"], &targets)
-		if wt == "" || len(targets) == 0 {
-			return porting.CardRunSummary{Summary: "未勾选需要精简的应用（已跳过）"}, "", nil
+		if wt == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "应用精简卡片未选择分区工作树目录，请先导入工程或在卡片详情中指定目录。", card.ID)
+		}
+		if len(targets) == 0 {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "应用精简卡片尚未填写任何待精简应用路径，请先配置清单或关闭此卡开关。", card.ID)
 		}
 		mode := firstNonEmptyStr(cfgStr(card.Config, "mode"), "module")
 		partName := filepath.Base(wt)
@@ -858,6 +933,23 @@ func (s *Service) executeSinglePortingCard(
 		}
 
 	case porting.CardOutputReleaseNotes:
+		hasContent := strings.TrimSpace(firstNonEmptyStr(cfgStr(card.Config, "donorModel"), board.DonorModel)) != "" ||
+			strings.TrimSpace(firstNonEmptyStr(cfgStr(card.Config, "targetModel"), board.TargetModel)) != "" ||
+			strings.TrimSpace(cfgStr(card.Config, "knownIssues")) != "" ||
+			strings.TrimSpace(cfgStr(card.Config, "extraNotes")) != ""
+		if !hasContent {
+			var cl []porting.HardwareCheckItem
+			_ = decodeConfigField(card.Config["checklist"], &cl)
+			for _, it := range cl {
+				if it.Status == "ok" || it.Status == "warn" || strings.TrimSpace(it.Note) != "" {
+					hasContent = true
+					break
+				}
+			}
+		}
+		if !hasContent {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "发布说明卡片尚未填写供体/目标机型、已知问题或勾选任何硬件测试项，请先补充内容后再生成。", card.ID)
+		}
 		text := porting.RenderReleaseNotesMarkdown(*board, *card)
 		card.Config["generatedText"] = text
 		return porting.CardRunSummary{Summary: "发布说明文本已生成，可直接复制"}, "", nil

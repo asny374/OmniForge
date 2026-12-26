@@ -276,6 +276,9 @@ func (s *Service) GetADBDeviceInfo(backend, adbPath, serverAddr, serial string) 
 
 // ExportDeviceInfoDialog saves the current Android device overview snapshot as formatted JSON.
 func (s *Service) ExportDeviceInfoDialog(info devicelog.DeviceInfo) Response[string] {
+	if strings.TrimSpace(info.Serial) == "" && strings.TrimSpace(info.Brand) == "" && strings.TrimSpace(info.Model) == "" && info.AllPropsCount == 0 {
+		return errResp[string](s.logger, "devicelog", apperr.New(apperr.CodeInvalidPath, "当前没有已读取的设备全景信息，请先连接 ADB 设备并读取设备概览。", ""))
+	}
 	ctx := s.wailsCtx()
 	if ctx == nil {
 		return errResp[string](s.logger, "devicelog", apperr.New(apperr.CodeInternalError, "桌面窗口尚未就绪。", "nil wailsCtx"))
@@ -732,6 +735,9 @@ func (s *Service) AnalyzeCurrentDeviceLogs() Response[devicelog.LogAnalysis] {
 	snapshot := make([]devicelog.ParsedLine, len(s.devLog.lines))
 	copy(snapshot, s.devLog.lines)
 	s.devLog.mu.Unlock()
+	if len(snapshot) == 0 {
+		return errResp[devicelog.LogAnalysis](s.logger, "devicelog", apperr.New(apperr.CodeFileNotFound, "当前没有已捕获或已载入的设备日志，无法执行崩溃与开机分析。", ""))
+	}
 	return okResp(devicelog.AnalyzeLines(snapshot))
 }
 
@@ -915,6 +921,12 @@ func exportRawLogStreamAtomic(r io.Reader, cleanDst string) (int, error) {
 
 // ExportDeviceLogsDialog opens a native save dialog to export raw or dictionary-translated logs.
 func (s *Service) ExportDeviceLogsDialog(translated bool) Response[DeviceLogExportResult] {
+	s.devLog.mu.Lock()
+	hasLogs := len(s.devLog.lines) > 0 || strings.TrimSpace(s.devLog.sourceFile) != ""
+	s.devLog.mu.Unlock()
+	if !hasLogs {
+		return errResp[DeviceLogExportResult](s.logger, "devicelog", apperr.New(apperr.CodeFileNotFound, "当前没有可导出的设备日志，请先开始抓取或载入日志文件。", ""))
+	}
 	ctx := s.wailsCtx()
 	if ctx == nil {
 		return errResp[DeviceLogExportResult](s.logger, "devicelog", apperr.New(apperr.CodeInternalError, "桌面窗口尚未就绪。", "nil wailsCtx"))
@@ -1076,6 +1088,9 @@ func (s *Service) ExportFilteredDeviceLogs(dstPath string, filter applog.Filter)
 	if err := bw.Flush(); err != nil {
 		return errResp[DeviceLogExportResult](s.logger, "devicelog", apperr.Wrap(apperr.CodeLogPersistFailed, "刷盘筛选后的设备日志失败。", cleanDst, err))
 	}
+	if exportedCount == 0 {
+		return errResp[DeviceLogExportResult](s.logger, "devicelog", apperr.New(apperr.CodeFileNotFound, "当前筛选条件未命中任何设备日志行，未生成空文件。", cleanDst))
+	}
 	if err := tmpFile.Sync(); err != nil {
 		return errResp[DeviceLogExportResult](s.logger, "devicelog", apperr.Wrap(apperr.CodeLogPersistFailed, "同步设备日志临时文件失败。", cleanDst, err))
 	}
@@ -1099,6 +1114,12 @@ func (s *Service) ExportFilteredDeviceLogs(dstPath string, filter applog.Filter)
 func (s *Service) ExportFilteredDeviceLogsDialog(filter applog.Filter) Response[DeviceLogExportResult] {
 	if !hasActiveDeviceLogFilter(filter) {
 		return s.ExportDeviceLogsDialog(filter.IncludeTranslation)
+	}
+	s.devLog.mu.Lock()
+	hasLogs := len(s.devLog.lines) > 0 || strings.TrimSpace(s.devLog.sourceFile) != ""
+	s.devLog.mu.Unlock()
+	if !hasLogs {
+		return errResp[DeviceLogExportResult](s.logger, "devicelog", apperr.New(apperr.CodeFileNotFound, "当前没有可导出的设备日志，请先开始抓取或载入日志文件。", ""))
 	}
 	ctx := s.wailsCtx()
 	if ctx == nil {
@@ -1232,7 +1253,7 @@ func (s *Service) ImportLogDictionaryDialog() Response[[]devicelog.DictEntry] {
 		return errResp[[]devicelog.DictEntry](s.logger, "devicelog", apperr.Wrap(apperr.CodeInvalidPath, "打开词典选择器失败。", "", err))
 	}
 	if strings.TrimSpace(picked) == "" {
-		return s.GetLogDictionary()
+		return okResp[[]devicelog.DictEntry](nil)
 	}
 	loaded, err := devicelog.LoadDictionary(picked)
 	if err != nil {

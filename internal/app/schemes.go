@@ -219,6 +219,9 @@ func (s *Service) DryRunScheme(rawYAML string, input scheme.DryRunInput) Respons
 func (s *Service) MatchSchemes(input scheme.MatchInput) Response[scheme.MatchResult] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
+	if len(input.PackageFeatures) == 0 && strings.TrimSpace(input.Model) == "" && strings.TrimSpace(input.Version) == "" {
+		return errResp[scheme.MatchResult](s.logger, "scheme", apperr.New(apperr.CodeInvalidPath, "请至少输入机型代号、系统版本或勾选一项包体特征后再测试方案命中。", ""))
+	}
 	entries, err := s.schemeStore.List()
 	if err != nil {
 		return errResp[scheme.MatchResult](s.logger, "scheme", err)

@@ -199,8 +199,7 @@ func (s *Service) smartUnpackFileList(
 
 	inspectSpan := 0.35
 	if len(inputs) == 0 {
-		reportSub(1, "没有可处理的镜像文件")
-		return res, nil
+		return res, apperr.New(apperr.CodeInvalidPath, "没有可处理的镜像文件，请先选择有效的固件包或分区镜像。", "")
 	}
 
 	// Helper to route a single image file (top-level or penetrated from super.img).
@@ -1414,6 +1413,9 @@ func (s *Service) RunSdatZipBatch(zipPath string, partitions []string, brotliToo
 			Items:       items,
 		}
 		tallySmartUnpackResult(&res)
+		if res.ExtractedCount == 0 && res.UnpackedCount == 0 && res.FailedCount > 0 {
+			return res, apperr.New(apperr.CodeImageUnpackFailed, fmt.Sprintf("sdat 批量转换全部失败（成功 0 / 失败 %d），请检查压缩包完整性或 brotli 工具。", res.FailedCount), cleanZip)
+		}
 		writeWorkspaceGuide(outDir, res)
 		rep.Report(100, fmt.Sprintf("sdat 批量还原完成：成功 %d / 失败 %d", res.ExtractedCount, res.FailedCount))
 		s.logger.LogSpan(

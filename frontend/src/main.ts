@@ -2804,8 +2804,8 @@ export class OmniForgeApp {
           : entry
             ? '摘要一致，文件名不同'
             : '未收录，来源待核实';
-    const btn = (key: string, text: string) =>
-      `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-hash-op="${key}">${text}</button>`;
+    const btn = (key: string, text: string, disabled = false) =>
+      `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-hash-op="${key}"${disabled ? ' disabled' : ''}>${text}</button>`;
     const start = this.hashPage * 10;
     return `<div class="md3-card-filled">
       <h3 class="md3-card-title">本地固件哈希库</h3>
@@ -2820,7 +2820,7 @@ export class OmniForgeApp {
       <p class="of-setting-sub">JSON 数组字段为 name、sha256、source，可选 model 和 version。最多 2000 条，2 MiB。同名冲突会取消整批导入。</p>
       <div class="of-super-controls">
       ${preview ? btn('fill', '填入当前预览的文件名和摘要') : ''}
-      ${btn('load', '导入 JSON')}${btn('export', '导出 JSON')}${btn('reload', '刷新')}
+      ${btn('load', '导入 JSON')}${btn('export', '导出 JSON', this.hashRows.length === 0)}${btn('reload', '刷新')}
       <input type="file" hidden data-hash-file accept=".json"></div>
       <div class="of-super-controls">${Object.entries({
         name: '完整文件名（含扩展名）',
@@ -5205,6 +5205,10 @@ export class OmniForgeApp {
         } else if (op === 'save') await this.updateHashes('merge', JSON.stringify([this.hashDraft]));
         else if (op === 'reload') await this.updateHashes();
         else if (op === 'export') {
+          if (this.hashRows.length === 0) {
+            this.showNotice('当前本地固件哈希库为空，暂无可导出记录。');
+            return;
+          }
           const dest = await Backend.pickDirectoryDialog('导出固件哈希库到目录', '');
           if (dest.error) return this.showError(dest.error);
           if (!dest.data) return;

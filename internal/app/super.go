@@ -62,6 +62,9 @@ func (s *Service) ExtractSuperPartition(previewID, name string) Response[string]
 	if !ok || task.Status != taskqueue.StatusSucceeded {
 		return errResp[string](s.logger, "super", apperr.New(apperr.CodeInvalidPath, "请先预览目标 super 镜像。", previewID))
 	}
+	if strings.TrimSpace(name) == "" {
+		return errResp[string](s.logger, "super", apperr.New(apperr.CodeInvalidPath, "请先选择要提取的逻辑分区名称。", ""))
+	}
 	outName := name + ".img"
 	if !filepath.IsLocal(outName) || filepath.Base(outName) != outName {
 		return errResp[string](s.logger, "super", apperr.New(apperr.CodeInvalidPath, "该分区名不能用作 Windows 文件名。", name))
