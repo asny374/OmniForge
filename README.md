@@ -28,6 +28,20 @@ Windows 11（x64）安卓固件拆解、编辑、AVB 签名与打包桌面工作
 - **厂商插件**：三星 Odin、华为 `UPDATE.APP`（只读提取）、OPPO `OFP` / `OPS` / `OZIP`
 - **工作流与排障**：方案管线、断点续做、ADB 设备日志、诊断包导出、在线检查更新与原地安全替换
 
+## 界面预览
+
+![工作台总览](docs/images/overview.png)
+
+![整包与 OTA](docs/images/package-ota.png)
+
+![分区与 Super](docs/images/partitions-super.png)
+
+![改包与注入](docs/images/edit-inject.png)
+
+![AVB 签名](docs/images/avb-signing.png)
+
+![厂商插件](docs/images/vendor-plugins.png)
+
 ## 能力边界
 
 - 生成的 `payload.bin` 为结构包，未做厂商签名。
