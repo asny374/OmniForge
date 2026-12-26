@@ -231,7 +231,8 @@ func parseWinProxyServer(rawServer, reqScheme string) (*url.URL, error) {
 	if strings.Contains(raw, "=") {
 		selected = ""
 		parts := strings.Split(raw, ";")
-		var fallback string
+		var httpFallback string
+		var socksFallback string
 		for _, p := range parts {
 			kv := strings.SplitN(strings.TrimSpace(p), "=", 2)
 			if len(kv) != 2 {
@@ -246,12 +247,23 @@ func parseWinProxyServer(rawServer, reqScheme string) (*url.URL, error) {
 				selected = v
 				break
 			}
-			if k == "http" && fallback == "" {
-				fallback = v
+			if k == "http" && httpFallback == "" {
+				httpFallback = v
+			}
+			if (k == "socks" || k == "socks5") && socksFallback == "" {
+				if !strings.Contains(v, "://") {
+					socksFallback = "socks5://" + v
+				} else {
+					socksFallback = v
+				}
 			}
 		}
 		if selected == "" {
-			selected = fallback
+			if httpFallback != "" {
+				selected = httpFallback
+			} else {
+				selected = socksFallback
+			}
 		}
 	}
 	if selected == "" {

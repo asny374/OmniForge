@@ -42,8 +42,8 @@ func main() {
 
 	instLock, alreadyRunning, lockErr := sysinfo.AcquireSingleInstance(dataRoot)
 	if lockErr == nil && alreadyRunning {
+		sysinfo.ShowInfoMessageBox("OmniForge", "OmniForge 已在运行。为防止同时写入同一数据目录，点击确定后将切换至已有窗口。")
 		sysinfo.FocusExistingWindow(appWindowTitle)
-		sysinfo.ShowInfoMessageBox("OmniForge", "OmniForge 已在运行，已切换至已有窗口。为防止同时写入同一数据目录，本次启动已退出。")
 		os.Exit(0)
 	}
 	if instLock != nil {

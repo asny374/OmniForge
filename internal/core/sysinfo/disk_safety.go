@@ -70,7 +70,8 @@ func ResolveUniqueOutputPath(desiredPath string) (string, bool, error) {
 	if cleaned == "" || cleaned == "." {
 		return "", false, apperr.New(apperr.CodeInvalidPath, "输出路径不能为空。", desiredPath)
 	}
-	if _, err := os.Lstat(cleaned); os.IsNotExist(err) {
+	st, err := os.Lstat(cleaned)
+	if os.IsNotExist(err) {
 		return cleaned, false, nil
 	} else if err != nil {
 		return "", false, apperr.Wrap(apperr.CodeInvalidPath, "检查目标输出路径状态失败。", cleaned, err)
@@ -78,7 +79,14 @@ func ResolveUniqueOutputPath(desiredPath string) (string, bool, error) {
 
 	dir := filepath.Dir(cleaned)
 	base := filepath.Base(cleaned)
-	stem, ext := splitCompoundExt(base)
+	var stem, ext string
+	if st.IsDir() {
+		// Never split dots inside a directory name (e.g. "miui_V14.0.8" -> "miui_V14.0.8-2").
+		stem = base
+		ext = ""
+	} else {
+		stem, ext = splitCompoundExt(base)
+	}
 
 	for i := 2; i <= 10000; i++ {
 		candidate := filepath.Join(dir, fmt.Sprintf("%s-%d%s", stem, i, ext))

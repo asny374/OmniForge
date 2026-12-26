@@ -177,12 +177,8 @@ func (s *Service) ExtractSuperPartitionsBatch(previewID string, names []string, 
 			}
 			totalNeed += uint64(p.SizeBytes)
 		}
-		space, err := sysinfo.QueryDiskSpace(root)
-		if err != nil {
+		if err := sysinfo.CheckRequiredDiskSpace(root, totalNeed, "批量提取 super 逻辑分区"); err != nil {
 			return nil, err
-		}
-		if totalNeed > space.FreeBytes {
-			return nil, apperr.New(apperr.CodeImageUnpackFailed, "工程所在磁盘空间不足，无法批量提取所选逻辑分区。", fmt.Sprintf("need=%d available=%d", totalNeed, space.FreeBytes))
 		}
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法创建工程目录。", root, err)

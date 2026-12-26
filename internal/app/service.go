@@ -139,14 +139,15 @@ func NewService(dataRoot string) (*Service, error) {
 	}
 	absRoot = sysinfo.ExpandLongPath(absRoot)
 
-	// Run updater startup confirmation / crash recovery BEFORE loading settings.yaml
-	// so any rolled-back settings.yaml & schemes/ are loaded immediately on this boot.
+	// Run updater crash/interruption recovery BEFORE loading settings.yaml so any rolled-back
+	// settings.yaml & schemes/ are loaded immediately. Successful update confirmation & cleanup
+	// are deferred to Startup() so backups remain intact if WebView2/GUI fails to initialize.
 	var startupNotices []string
 	installDirForRecovery := filepath.Dir(absRoot)
 	if exePath, exeErr := os.Executable(); exeErr == nil && exePath != "" {
 		installDirForRecovery = sysinfo.ExpandLongPath(filepath.Dir(exePath))
 	}
-	recoveryRep, _ := updater.ReconcileOnStartup(installDirForRecovery, absRoot, AppVersion)
+	recoveryRep, _ := updater.RecoverInterruptedOnStartup(installDirForRecovery, absRoot, AppVersion)
 	if recoveryRep.Notice != "" {
 		startupNotices = append(startupNotices, recoveryRep.Notice)
 	}
@@ -230,6 +231,11 @@ func NewService(dataRoot string) (*Service, error) {
 	svc.images = imgengine.New(logger, svc.tools, svc.runner)
 	svc.devLog = newDeviceLogManager()
 	svc.migrateLegacyInternalDirs()
+	if relocatedProjects := svc.relocateMovedProjectRegistries(); relocatedProjects > 0 {
+		msg := formatProjectRelocationNotice(relocatedProjects)
+		svc.startupNotices = append(svc.startupNotices, msg)
+		logger.Info("workspace", msg, fmt.Sprintf("relocated=%d dataRoot=%s", relocatedProjects, absRoot))
+	}
 	svc.checkpoints = checkpoint.NewStore(filepath.Join(absRoot, checkpointsDir))
 	if recovered, rErr := svc.checkpoints.MarkOrphanedInProgressAsInterrupted(); rErr == nil && recovered > 0 {
 		logger.Warn("checkpoint", "", fmt.Sprintf("检测到 %d 个上次未完成的断点任务，已标记为可续做状态", recovered), svc.checkpoints.Dir())
@@ -299,6 +305,18 @@ func (s *Service) Startup(ctx context.Context) {
 	wailsruntime.OnFileDrop(ctx, func(x, y int, paths []string) {
 		s.handleDroppedFiles(paths)
 	})
+
+	// Confirm pending update ONLY once Wails WebView2 desktop shell is up and running.
+	if confirmRep, _ := updater.ConfirmUpdateIfReady(s.resolveInstallDir(), s.dataRoot, AppVersion); confirmRep.Action != "" {
+		if confirmRep.LogNote != "" {
+			s.logger.Info("updater", confirmRep.Notice, confirmRep.LogNote)
+		}
+		if confirmRep.Notice != "" {
+			s.updateMu.Lock()
+			s.startupNotices = append(s.startupNotices, confirmRep.Notice)
+			s.updateMu.Unlock()
+		}
+	}
 
 	s.logger.Info("gui", "Wails WebView2 桌面视图已就绪", "MD3 Monet shell connected")
 }

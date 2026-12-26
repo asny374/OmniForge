@@ -110,6 +110,7 @@ export interface MigrationImportResult {
   schemeCount: number;
   recipeCount: number;
   relocatedFields?: string[];
+  missingPaths?: string[];
   importedAt: string;
 }
 

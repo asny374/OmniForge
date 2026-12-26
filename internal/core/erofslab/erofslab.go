@@ -171,8 +171,12 @@ func (l *Lab) Repack(ctx context.Context, req RepackRequest) (RepackOutcome, err
 		if rel == "." {
 			rel = ""
 		}
-		if _, ok := bundle.FsConfig[filepath.ToSlash(rel)]; !ok {
-			return apperr.New(apperr.CodeContextMissing, "文件缺少原始权限记录。", rel)
+		origRel := ""
+		if rel != "" {
+			origRel = bundle.OrigPath(filepath.ToSlash(rel))
+		}
+		if _, ok := bundle.FsConfig[origRel]; !ok {
+			return apperr.New(apperr.CodeContextMissing, "文件缺少原始权限记录。", origRel)
 		}
 		return nil
 	}); err != nil {
@@ -419,8 +423,9 @@ func (l *Lab) repackGoErofsPlain(
 		if rErr != nil {
 			return rErr
 		}
+		hostRel := strings.Trim(filepath.ToSlash(rel), "/")
 		nodes = append(nodes, node{
-			relPosix: strings.Trim(filepath.ToSlash(rel), "/"),
+			relPosix: bundle.OrigPath(hostRel),
 			fullPath: p,
 			isDir:    d.IsDir(),
 		})
@@ -744,7 +749,7 @@ func (l *Lab) RunThreeRouteExperiment(
 	if err != nil {
 		return ExperimentReport{}, err
 	}
-	baseDigests, err := computeTreeFileDigests(ctx, baseWorkDir)
+	baseDigests, err := computeTreeFileDigests(ctx, baseWorkDir, baseBundle)
 	if err != nil {
 		return ExperimentReport{}, err
 	}
@@ -933,7 +938,7 @@ func compareRouteAgainstBaseline(
 		rv.Mismatches = append(rv.Mismatches, "读取解回上下文失败: "+err.Error())
 		return
 	}
-	gotDigests, err := computeTreeFileDigests(ctx, verifyTree)
+	gotDigests, err := computeTreeFileDigests(ctx, verifyTree, gotBundle)
 	if err != nil {
 		rv.Mismatches = append(rv.Mismatches, "计算解回文件哈希失败: "+err.Error())
 		return
@@ -983,7 +988,8 @@ func compareRouteAgainstBaseline(
 		_, isFile := baseDigests[rel]
 		_, isLink := baseBundle.Symlinks[rel]
 		if !isFile && !isLink {
-			info, err := os.Lstat(filepath.Join(verifyTree, filepath.FromSlash(rel)))
+			hostDirRel := gotBundle.HostPath(rel)
+			info, err := os.Lstat(filepath.Join(verifyTree, filepath.FromSlash(hostDirRel)))
 			if err != nil || !info.IsDir() {
 				rv.Mismatches = appendMismatch(rv.Mismatches, "解回缺少原目录 /"+rel)
 			}
@@ -1037,7 +1043,7 @@ func appendMismatch(list []string, item string) []string {
 	return list
 }
 
-func computeTreeFileDigests(ctx context.Context, root string) (map[string]string, error) {
+func computeTreeFileDigests(ctx context.Context, root string, bundle *fsctx.ContextBundle) (map[string]string, error) {
 	out := make(map[string]string)
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1064,7 +1070,12 @@ func computeTreeFileDigests(ctx context.Context, root string) (map[string]string
 		if err != nil {
 			return err
 		}
-		out[strings.Trim(filepath.ToSlash(rel), "/")] = h
+		hostRel := strings.Trim(filepath.ToSlash(rel), "/")
+		key := hostRel
+		if bundle != nil {
+			key = bundle.OrigPath(hostRel)
+		}
+		out[key] = h
 		return nil
 	})
 	return out, err

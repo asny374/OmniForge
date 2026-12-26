@@ -79,7 +79,7 @@ func (l *Lab) RepackProject(ctx context.Context, req ProjectRequest, report func
 	if err != nil {
 		return ProjectRepackResult{}, err
 	}
-	digests, err := computeTreeFileDigests(ctx, tree)
+	digests, err := computeTreeFileDigests(ctx, tree, expected)
 	if err != nil {
 		return ProjectRepackResult{}, err
 	}

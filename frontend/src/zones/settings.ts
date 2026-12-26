@@ -16,7 +16,7 @@ function renderUpdateStatusPanelHtml(app: OmniForgeApp): string {
     return `<div class="of-setting-sub" style="margin-top:12px;">正在连接 GitHub Releases 检查最新版本…</div>`;
   }
   if (!chk) {
-    return `<div class="of-setting-sub" style="margin-top:12px;">点击右上角「检查更新」可查询 GitHub Releases 最新版本。</div>`;
+    return `<div class="of-setting-sub" style="margin-top:12px;">点击上方「检查更新」可查询 GitHub Releases 最新版本。</div>`;
   }
   if (chk.skipped && chk.isDevBuild) {
     return `
@@ -72,11 +72,11 @@ function renderUpdateStatusPanelHtml(app: OmniForgeApp): string {
 
       ${
         dlTask
-          ? `<div style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          ? `<div data-role="update-download-progress" style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
               <span class="of-pulse-dot" aria-hidden="true"></span>
-              <span class="of-setting-sub">${esc(dlTask.stageText)} (${dlTask.percent.toFixed(0)}%)</span>
+              <span class="of-setting-sub" data-role="update-dl-stage">${esc(dlTask.stageText)} (${dlTask.percent.toFixed(0)}%)</span>
               <div class="md3-progress-track" style="max-width:220px;">
-                <div class="md3-progress-fill" style="width:${dlTask.percent.toFixed(0)}%;"></div>
+                <div class="md3-progress-fill" data-role="update-dl-bar" style="width:${dlTask.percent.toFixed(0)}%;"></div>
               </div>
             </div>`
           : ''
@@ -632,14 +632,18 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
       return;
     }
     if (!res.data?.zipPath) return;
-    await Promise.all([app.reloadSchemes(), app.reloadRecipes()]);
+    await Promise.all([app.reloadSchemes(), app.reloadRecipes(), app.reloadDataCleanup(false)]);
     const reloc =
       res.data.relocatedFields && res.data.relocatedFields.length > 0
         ? `；已自动重定位本机路径：${res.data.relocatedFields.join('、')}`
         : '';
+    const missing =
+      res.data.missingPaths && res.data.missingPaths.length > 0
+        ? `；注意：以下外部目录在本机不存在，请在下方路径设置中调整：${res.data.missingPaths.join('、')}`
+        : '';
     const bak = res.data.backupDir ? `；旧文件已备份至 ${res.data.backupDir}` : '';
     app.showNotice(
-      `已导入配置迁移包（方案 ${res.data.schemeCount} 份，配方 ${res.data.recipeCount} 份${reloc}${bak}）。`,
+      `已导入配置迁移包（方案 ${res.data.schemeCount} 份，配方 ${res.data.recipeCount} 份${reloc}${missing}${bak}）。`,
     );
   });
 

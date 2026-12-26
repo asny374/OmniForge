@@ -52,6 +52,7 @@ type MigrationImportResult struct {
 	SchemeCount      int      `json:"schemeCount"`
 	RecipeCount      int      `json:"recipeCount"`
 	RelocatedFields  []string `json:"relocatedFields,omitempty"`
+	MissingPaths     []string `json:"missingPaths,omitempty"`
 	ImportedAt       string   `json:"importedAt"`
 }
 
@@ -282,6 +283,7 @@ func ImportMigrationPack(
 	// Validate ALL payloads before touching disk!
 	var parsedSettings *GlobalSettings
 	var relocatedFields []string
+	var missingPaths []string
 	if len(settingsBytes) > 0 {
 		s := GlobalSettings{Updates: UpdatesConfig{CheckOnStartup: true}}
 		if err := yaml.Unmarshal(settingsBytes, &s); err != nil {
@@ -292,6 +294,33 @@ func ImportMigrationPack(
 		}
 		// Relocate any paths anchored in source OmniForge_Data onto local dataRoot (external paths untouched).
 		relocatedFields = RelocateMovedDataPaths(&s, dataRoot, false)
+		// Check if any external custom path does not exist on this machine so UI can alert the user.
+		for _, chk := range []struct {
+			label string
+			path  string
+		}{
+			{"工程目录", s.Paths.ProjectsDir},
+			{"日志目录", s.Logging.LogDir},
+			{"工具目录", s.Paths.ToolsWorkDir},
+		} {
+			p := strings.TrimSpace(chk.path)
+			if p == "" {
+				continue
+			}
+			if _, ok := relocateIfInsideOtherDataDir(p, dataRoot); ok {
+				continue
+			}
+			// Paths inside current dataRoot will be created automatically; warn only for missing external paths.
+			curBase := sysinfo.ExpandLongPath(filepath.Clean(dataRoot))
+			pClean := sysinfo.ExpandLongPath(filepath.Clean(p))
+			if strings.HasPrefix(strings.ToLower(pClean), strings.ToLower(curBase)+string(filepath.Separator)) ||
+				strings.EqualFold(pClean, curBase) {
+				continue
+			}
+			if _, statErr := os.Stat(pClean); os.IsNotExist(statErr) {
+				missingPaths = append(missingPaths, fmt.Sprintf("%s (%s)", chk.label, pClean))
+			}
+		}
 		parsedSettings = &s
 	}
 	for name, raw := range schemes {
@@ -311,7 +340,10 @@ func ImportMigrationPack(
 
 	// Backup any existing files that will be overwritten
 	ts := time.Now().Format("20060102-150405")
-	backupRoot := filepath.Join(dataRoot, "migration-backup-"+ts)
+	backupRoot, _, _ := sysinfo.ResolveUniqueOutputPath(filepath.Join(dataRoot, "migration-backup-"+ts))
+	if backupRoot == "" {
+		backupRoot = filepath.Join(dataRoot, "migration-backup-"+ts)
+	}
 	backupCreated := false
 	backupFile := func(src, relDst string) error {
 		if st, err := os.Stat(src); err != nil || st.IsDir() {
@@ -396,6 +428,7 @@ func ImportMigrationPack(
 		SchemeCount:      len(schemes),
 		RecipeCount:      len(recipes),
 		RelocatedFields:  relocatedFields,
+		MissingPaths:     missingPaths,
 		ImportedAt:       time.Now().Format("2006-01-02 15:04:05"),
 	}, nil
 }

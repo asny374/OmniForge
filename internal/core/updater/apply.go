@@ -414,6 +414,8 @@ if (-not $SkipRelaunch -and (Test-Path -LiteralPath $TargetExe)) {
     Write-UpdateLog "Relaunching updated $TargetExe (watch=${ConfirmWaitSec}s)"
     $newProc = Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir -PassThru
     if ($ConfirmWaitSec -gt 0 -and $null -ne $newProc) {
+        # Cache Process.Handle on PowerShell 5.1 so ExitCode is populated reliably after process exit.
+        try { $null = $newProc.Handle } catch {}
         $watchDeadline = (Get-Date).AddSeconds($ConfirmWaitSec)
         while ((Get-Date) -lt $watchDeadline) {
             Start-Sleep -Milliseconds 300
@@ -426,9 +428,10 @@ if (-not $SkipRelaunch -and (Test-Path -LiteralPath $TargetExe)) {
                     }
                 } catch {}
             }
+            $newProc.Refresh()
             if ($newProc.HasExited) {
+                try { $newProc.WaitForExit(100) | Out-Null } catch {}
                 $code = $newProc.ExitCode
-                Write-UpdateLog "ERROR: New version exited immediately before confirming startup (exitCode=$code)"
                 $confirmedNow = $false
                 if (Test-Path -LiteralPath $StatePath) {
                     try {
@@ -436,14 +439,16 @@ if (-not $SkipRelaunch -and (Test-Path -LiteralPath $TargetExe)) {
                         if ($curState.phase -eq "confirmed") { $confirmedNow = $true }
                     } catch {}
                 }
-                if (-not $confirmedNow) {
-                    Invoke-FullRollback -Reason "新版程序启动后异常退出（退出码 $code），已自动回滚旧版本与旧配置。"
-                    if (Test-Path -LiteralPath $TargetExe) {
-                        Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir | Out-Null
-                    }
-                    exit 1
+                if ($confirmedNow) {
+                    Write-UpdateLog "New version confirmed startup before exiting (exitCode=$code)."
+                    exit 0
                 }
-                exit 0
+                Write-UpdateLog "ERROR: New version exited immediately before confirming startup (exitCode=$code)"
+                Invoke-FullRollback -Reason "新版程序启动后异常退出（退出码 $code），已自动回滚旧版本与旧配置。"
+                if (Test-Path -LiteralPath $TargetExe) {
+                    Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir | Out-Null
+                }
+                exit 1
             }
         }
     }

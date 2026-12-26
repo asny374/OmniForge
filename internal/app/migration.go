@@ -13,6 +13,7 @@ import (
 	"omniforge/internal/core/recipe"
 	"omniforge/internal/core/scheme"
 	"omniforge/internal/core/settings"
+	"omniforge/internal/core/taskqueue"
 )
 
 // ExportSettingsMigrationPack packages settings.yaml, user schemes, and recipes into destZip.
@@ -59,6 +60,9 @@ func (s *Service) ExportSettingsMigrationPackDialog() Response[settings.Migratio
 	if dest == "" {
 		return okResp(settings.MigrationExportResult{})
 	}
+	if !strings.HasSuffix(strings.ToLower(dest), ".zip") {
+		dest += ".zip"
+	}
 	return s.ExportSettingsMigrationPack(dest)
 }
 
@@ -67,6 +71,16 @@ func (s *Service) ExportSettingsMigrationPackDialog() Response[settings.Migratio
 func (s *Service) ImportSettingsMigrationPack(srcZip string) Response[settings.MigrationImportResult] {
 	s.workspaceMu.Lock()
 	defer s.workspaceMu.Unlock()
+
+	for _, task := range s.queue.List() {
+		if task.Status == taskqueue.StatusQueued || task.Status == taskqueue.StatusRunning {
+			return errResp[settings.MigrationImportResult](
+				s.logger,
+				"migration",
+				apperr.New(apperr.CodeBlocked, fmt.Sprintf("当前仍有后台任务「%s」在运行，请等待完成或取消后再导入配置迁移包。", task.Title), task.ID),
+			)
+		}
+	}
 
 	validateScheme := func(raw []byte) error {
 		_, err := scheme.ParseYAML(raw)

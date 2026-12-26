@@ -483,9 +483,6 @@ func fetchAtomEntryForTag(ctx context.Context, client *http.Client, atomURL, cur
 			return e, true
 		}
 	}
-	if len(feed.Entries) > 0 {
-		return feed.Entries[0], true
-	}
 	return atomEntry{}, false
 }
 

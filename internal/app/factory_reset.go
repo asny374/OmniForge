@@ -40,6 +40,10 @@ func (s *Service) FactoryReset(confirmation string) Response[BootstrapState] {
 		return errResp[BootstrapState](s.logger, "factory", apperr.Wrap(apperr.CodeStateSaveFailed, "清理未完成。请关闭占用工程或配置文件的程序后重试，详情见运行日志。", "", err))
 	}
 	ResetWorkspaceStorageCache()
+	s.updateMu.Lock()
+	s.stagedUpdate = nil
+	s.startupNotices = nil
+	s.updateMu.Unlock()
 	s.settingsMgr.SetActiveOverrides(nil, nil)
 	if s.schemeStore != nil {
 		_ = s.schemeStore.EnsureBuiltins()

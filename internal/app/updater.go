@@ -59,6 +59,16 @@ func (s *Service) DownloadUpdate(req updater.DownloadRequest) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 
+	for _, t := range s.queue.List() {
+		if t.Kind == "app_update" && (t.Status == taskqueue.StatusRunning || t.Status == taskqueue.StatusQueued) {
+			return errResp[string](
+				s.logger,
+				"updater",
+				apperr.New(apperr.CodeBlocked, "已有更新下载任务正在进行，请等待完成或取消后再试。", t.ID),
+			)
+		}
+	}
+
 	stagingDir, err := s.ensureInternalDir("update_staging")
 	if err != nil {
 		return errResp[string](s.logger, "updater", apperr.Wrap(apperr.CodeInvalidPath, "无法初始化更新暂存目录。", "update_staging", err))
@@ -69,6 +79,11 @@ func (s *Service) DownloadUpdate(req updater.DownloadRequest) Response[string] {
 	if preErr := updater.PrecheckInstallTarget(installDir, stagingDir, req.ExpectedSize); preErr != nil {
 		return errResp[string](s.logger, "updater", preErr)
 	}
+
+	// Clear any previously staged update in memory because DownloadAndStage replaces staging files.
+	s.updateMu.Lock()
+	s.stagedUpdate = nil
+	s.updateMu.Unlock()
 
 	title := "下载并校验 OmniForge 更新包"
 	if req.Tag != "" {

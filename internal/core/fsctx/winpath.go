@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -140,7 +141,7 @@ func (m *HostPathMapper) allocateHostSegment(parentHost, origSeg string) string 
 		if existing, taken := used[strings.ToLower(candidate)]; !taken || existing == origSeg {
 			return candidate
 		}
-		candidate = stem + "__of_" + suffix + "_" + string(rune('0'+i))
+		candidate = stem + "__of_" + suffix + "_" + strconv.Itoa(i)
 	}
 }
 
@@ -183,6 +184,7 @@ func (b *ContextBundle) OrigPath(hostRelPosix string) string {
 }
 
 // HostPath resolves an original POSIX path inside the image to its NTFS worktree relative path.
+// Supports exact matches as well as child paths nested under an escaped ancestor directory.
 func (b *ContextBundle) HostPath(origRelPosix string) string {
 	cleaned := strings.Trim(filepath.ToSlash(origRelPosix), "/")
 	if cleaned == "" || cleaned == "." || b == nil || len(b.Meta.HostPathMap) == 0 {
@@ -191,6 +193,15 @@ func (b *ContextBundle) HostPath(origRelPosix string) string {
 	for hostRel, orig := range b.Meta.HostPathMap {
 		if orig == cleaned {
 			return hostRel
+		}
+	}
+	parts := strings.Split(cleaned, "/")
+	for i := len(parts) - 1; i > 0; i-- {
+		prefix := strings.Join(parts[:i], "/")
+		for hostRel, orig := range b.Meta.HostPathMap {
+			if orig == prefix {
+				return hostRel + "/" + strings.Join(parts[i:], "/")
+			}
 		}
 	}
 	return cleaned

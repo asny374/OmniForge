@@ -126,6 +126,7 @@ func (s *Service) scanDataCleanupLocked(retentionDays, keepLatest int, _ bool) D
 			fmt.Sprintf("保留最近 %d 天或最新 %d 份报告", retentionDays, keepLatest)),
 		s.inspectCheckpointBucket(cpDir, cutoff, retentionDays),
 		s.inspectUpdateStagingBucket(updateStageDir),
+		s.inspectBackupArtifactsBucket(cutoff, retentionDays),
 	}
 
 	var total, cleanable int64
@@ -182,7 +183,19 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 			freed += c.size
 		}
 	}
-	for _, c := range collectUpdateStagingCandidates(filepath.Join(s.dataRoot, internalDataDir, "update_staging")) {
+	for _, c := range s.collectUpdateStagingCandidatesLocked(filepath.Join(s.dataRoot, internalDataDir, "update_staging")) {
+		var err error
+		if c.isDir {
+			err = os.RemoveAll(c.path)
+		} else {
+			err = os.Remove(c.path)
+		}
+		if err == nil {
+			removed += max(1, c.files)
+			freed += c.size
+		}
+	}
+	for _, c := range s.collectBackupArtifactCandidates(cutoff, 3) {
 		var err error
 		if c.isDir {
 			err = os.RemoveAll(c.path)
@@ -372,7 +385,7 @@ func (s *Service) collectCheckpointCleanupCandidates(cpDir string, cutoff time.T
 
 func (s *Service) inspectUpdateStagingBucket(stageDir string) DataCleanupBucket {
 	totalBytes, fileCount := measureCleanupDirUsage(stageDir)
-	cands := collectUpdateStagingCandidates(stageDir)
+	cands := s.collectUpdateStagingCandidatesLocked(stageDir)
 	var cleanBytes int64
 	cleanFiles := 0
 	for _, c := range cands {
@@ -387,14 +400,28 @@ func (s *Service) inspectUpdateStagingBucket(stageDir string) DataCleanupBucket 
 		FileCount:      fileCount,
 		CleanableBytes: cleanBytes,
 		CleanableFiles: cleanFiles,
-		RetentionRule:  "仅清理非进行中的旧更新包与解包缓存，保留 apply.log 更新日志",
+		RetentionRule:  "仅清理已完成/旧更新缓存；保留已就绪待安装更新包及 apply.log 更新日志",
 	}
+}
+
+func (s *Service) collectUpdateStagingCandidatesLocked(stageDir string) []cleanupCandidate {
+	s.updateMu.Lock()
+	hasStaged := s.stagedUpdate != nil
+	s.updateMu.Unlock()
+	if hasStaged {
+		return nil
+	}
+	return collectUpdateStagingCandidates(stageDir)
 }
 
 func collectUpdateStagingCandidates(stageDir string) []cleanupCandidate {
 	st, _ := updater.ReadUpdateState(updater.StateFilePath(stageDir))
-	if st != nil && (st.Phase == updater.PhaseBackedUp || st.Phase == updater.PhaseReplaced || st.Phase == updater.PhasePendingConfirm) {
-		return nil // Never clean staging while an update awaits confirmation or recovery
+	if st != nil && (st.Phase == updater.PhaseDownloaded ||
+		st.Phase == updater.PhaseVerified ||
+		st.Phase == updater.PhaseBackedUp ||
+		st.Phase == updater.PhaseReplaced ||
+		st.Phase == updater.PhasePendingConfirm) {
+		return nil // Never clean staging while an update is downloaded/verified/pending install or recovery
 	}
 	targets := []struct {
 		name  string
@@ -416,6 +443,95 @@ func collectUpdateStagingCandidates(stageDir string) []cleanupCandidate {
 			out = append(out, cleanupCandidate{path: full, isDir: true, size: sz, files: cnt, modTime: info.ModTime()})
 		} else if !t.isDir && !info.IsDir() {
 			out = append(out, cleanupCandidate{path: full, isDir: false, size: info.Size(), files: 1, modTime: info.ModTime()})
+		}
+	}
+	return out
+}
+
+func (s *Service) inspectBackupArtifactsBucket(cutoff time.Time, retentionDays int) DataCleanupBucket {
+	allItems := s.listBackupArtifactItems()
+	var totalBytes int64
+	totalFiles := 0
+	for _, it := range allItems {
+		totalBytes += it.size
+		totalFiles += max(1, it.files)
+	}
+	cands := s.collectBackupArtifactCandidates(cutoff, 3)
+	var cleanBytes int64
+	cleanFiles := 0
+	for _, c := range cands {
+		cleanBytes += c.size
+		cleanFiles += max(1, c.files)
+	}
+	return DataCleanupBucket{
+		ID:             "backups",
+		Label:          "历史配置备份 (migration-backup / settings.yaml.bak)",
+		Path:           s.dataRoot,
+		SizeBytes:      totalBytes,
+		FileCount:      totalFiles,
+		CleanableBytes: cleanBytes,
+		CleanableFiles: cleanFiles,
+		RetentionRule:  fmt.Sprintf("保留最近 %d 天或最新 3 份迁移/自愈备份，绝不动当前生效配置", retentionDays),
+	}
+}
+
+func (s *Service) listBackupArtifactItems() []cleanupCandidate {
+	var items []cleanupCandidate
+	if entries, err := os.ReadDir(s.dataRoot); err == nil {
+		for _, de := range entries {
+			if !de.IsDir() || !strings.HasPrefix(strings.ToLower(de.Name()), "migration-backup-") {
+				continue
+			}
+			full := filepath.Join(s.dataRoot, de.Name())
+			info, iErr := de.Info()
+			if iErr != nil {
+				continue
+			}
+			sz, cnt := measureCleanupDirUsage(full)
+			items = append(items, cleanupCandidate{
+				path:    full,
+				isDir:   true,
+				size:    sz,
+				files:   cnt,
+				modTime: info.ModTime(),
+			})
+		}
+	}
+	cfgDir := filepath.Join(s.dataRoot, "config")
+	if entries, err := os.ReadDir(cfgDir); err == nil {
+		for _, de := range entries {
+			if de.IsDir() || !strings.HasPrefix(strings.ToLower(de.Name()), "settings.yaml.bak-") {
+				continue
+			}
+			full := filepath.Join(cfgDir, de.Name())
+			info, iErr := de.Info()
+			if iErr != nil {
+				continue
+			}
+			items = append(items, cleanupCandidate{
+				path:    full,
+				isDir:   false,
+				size:    info.Size(),
+				files:   1,
+				modTime: info.ModTime(),
+			})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].modTime.After(items[j].modTime)
+	})
+	return items
+}
+
+func (s *Service) collectBackupArtifactCandidates(cutoff time.Time, keepLatest int) []cleanupCandidate {
+	items := s.listBackupArtifactItems()
+	var out []cleanupCandidate
+	for idx, it := range items {
+		if idx < keepLatest {
+			continue
+		}
+		if it.modTime.Before(cutoff) {
+			out = append(out, it)
 		}
 	}
 	return out

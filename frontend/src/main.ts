@@ -230,6 +230,7 @@ export class OmniForgeApp {
   public highlightedAnchor = '';
   public bannerError: PublicError | null = null;
   public bannerNotice: string | null = null;
+  public startupNotice: string | null = null;
   public showResetConfirm = false;
   public showFactoryConfirm = false;
   public factoryResetting = false;
@@ -710,6 +711,18 @@ export class OmniForgeApp {
       if (fill) fill.style.width = `${Math.min(100, Math.max(0, snap.percent)).toFixed(1)}%`;
       patchedBanner = true;
     });
+    if (snap.kind === 'app_update') {
+      const dlStage = document.querySelector<HTMLElement>('[data-role="update-dl-stage"]');
+      if (dlStage) {
+        dlStage.textContent = `${snap.stageText} (${snap.percent.toFixed(0)}%)`;
+        patchedBanner = true;
+      }
+      const dlBar = document.querySelector<HTMLElement>('[data-role="update-dl-bar"]');
+      if (dlBar) {
+        dlBar.style.width = `${Math.min(100, Math.max(0, snap.percent)).toFixed(1)}%`;
+        patchedBanner = true;
+      }
+    }
     return patchedBanner;
   }
 
@@ -853,7 +866,7 @@ export class OmniForgeApp {
       }
       this.state = boot.data;
       if (boot.data.startupNotices && boot.data.startupNotices.length > 0) {
-        this.bannerNotice = boot.data.startupNotices.join(' ');
+        this.startupNotice = boot.data.startupNotices.join(' ');
       }
       this.nameTemplateDraft = boot.data.settings.paths.outputNameTemplate;
       this.appLogViewer.setCurrentLogLevel(boot.data.settings.logging.level);
@@ -1249,6 +1262,7 @@ export class OmniForgeApp {
       });
       return;
     }
+    this.stagedUpdate = null;
     const res = await Backend.downloadUpdate({
       version: chk.latestVersion,
       tag: chk.latestTag,
@@ -1302,7 +1316,7 @@ export class OmniForgeApp {
   }
 
   public renderAlertsWithJumpHtml(): string {
-    const base = renderAlertsHtml(this.bannerError, this.bannerNotice);
+    const base = renderAlertsHtml(this.bannerError, this.bannerNotice, this.startupNotice);
     if (!this.bannerError) return base;
     return base.replace(
       '<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dismiss-alert">关闭</button>',
@@ -1339,6 +1353,10 @@ export class OmniForgeApp {
     host.querySelector('[data-action="jump-error-log"]')?.addEventListener('click', () => {
       this.jumpToErrorLog(this.bannerError?.code);
     });
+    host.querySelector('[data-action="dismiss-startup-notice"]')?.addEventListener('click', () => {
+      this.startupNotice = null;
+      this.renderAlertsOnly();
+    });
     host.querySelector('[data-action="dismiss-alert"]')?.addEventListener('click', () => {
       this.bannerError = null;
       this.bannerNotice = null;
@@ -1360,6 +1378,9 @@ export class OmniForgeApp {
     this.featureSearchActiveIdx = 0;
     this.activeZone = zone;
     this.render();
+    if (zone === 'settings') {
+      void this.reloadDataCleanup(true);
+    }
   }
 
   public saveSettings(mutator: (draft: GlobalSettings) => void): Promise<boolean> {
@@ -3934,6 +3955,11 @@ export class OmniForgeApp {
       this.jumpToErrorLog(this.bannerError?.code);
     });
 
+    root.querySelector('[data-action="dismiss-startup-notice"]')?.addEventListener('click', () => {
+      this.startupNotice = null;
+      this.render();
+    });
+
     root.querySelector('[data-action="dismiss-alert"]')?.addEventListener('click', () => {
       this.bannerError = null;
       this.bannerNotice = null;
@@ -5038,6 +5064,10 @@ export class OmniForgeApp {
         }
         this.showFactoryConfirm = false;
         this.factoryConfirmText = '';
+        this.stagedUpdate = null;
+        this.showUpdateApplyConfirm = false;
+        this.dataCleanupSummary = null;
+        this.startupNotice = null;
         this.state = res.data;
         this.nameTemplateDraft = res.data.settings.paths.outputNameTemplate;
         this.demoSchemeEnabled = false;
@@ -5225,6 +5255,7 @@ export class OmniForgeApp {
           this.reloadPlugins(false),
           Backend.getLogDictionary(),
           Backend.queryAppLogs({ minLevel: 'DEBUG', tag: '', keyword: '', useRegex: false, afterId: 0, limit: 5000 }),
+          this.reloadDataCleanup(false),
         ]);
         if (dictResp.ok && dictResp.data) {
           this.devDict = dictResp.data;

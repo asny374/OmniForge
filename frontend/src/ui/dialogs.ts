@@ -1,8 +1,19 @@
 import type { DiagnosticBundlePreview, PublicError, StagedUpdate, TaskSnapshot } from '../types/models';
 import { esc, taskStatusLabel } from './format';
 
-export function renderAlertsHtml(bannerError: PublicError | null, bannerNotice: string | null): string {
+export function renderAlertsHtml(
+  bannerError: PublicError | null,
+  bannerNotice: string | null,
+  startupNotice: string | null = null,
+): string {
   let html = '';
+  if (startupNotice) {
+    html += `
+      <div class="of-alert-info" role="status" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <div><strong>[启动状态提示]</strong> ${esc(startupNotice)}</div>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dismiss-startup-notice">知道了</button>
+      </div>`;
+  }
   if (bannerError) {
     const rulePart = bannerError.ruleId ? ` (${esc(bannerError.ruleId)})` : '';
     html += `

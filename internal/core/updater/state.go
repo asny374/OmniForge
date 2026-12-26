@@ -217,20 +217,37 @@ func RestoreUserConfigAndSchemes(dataRoot, configBackupDir string) error {
 	return nil
 }
 
-// ReconcileOnStartup runs during application boot (before loading settings.yaml) to:
-//  1. Confirm a successful update (pending_confirm + running targetVersion) and clean old backups/.old files.
-//  2. Recover from an interrupted mid-swap (backed_up / replaced) by restoring a complete, consistent old version
-//     (exe + plugins + settings.yaml + schemes/) so half-baked mixed installations never persist.
-//  3. Surface a one-time UI notice when a previous update automatically rolled back.
+// ReconcileOnStartup runs both startup recovery and immediate confirmation in one call.
+// Production desktop boot splits these into RecoverInterruptedOnStartup (before loading settings.yaml)
+// and ConfirmUpdateIfReady (inside Service.Startup after Wails WebView2 is ready).
 func ReconcileOnStartup(installDir, dataRoot, currentVersion string) (RecoveryReport, error) {
+	rep, err := RecoverInterruptedOnStartup(installDir, dataRoot, currentVersion)
+	if rep.Action != "" || err != nil {
+		return rep, err
+	}
+	return ConfirmUpdateIfReady(installDir, dataRoot, currentVersion)
+}
+
+// RecoverInterruptedOnStartup runs BEFORE loading settings.yaml to:
+//  1. Recover from an interrupted mid-swap (backed_up / replaced) or failed boot (pending_confirm
+//     running an older version) by restoring a complete, consistent old version (exe + plugins +
+//     settings.yaml + schemes/).
+//  2. Surface a one-time UI notice when a previous update automatically rolled back.
+//
+// It intentionally does NOT confirm a successful update yet so backups stay intact if GUI startup fails.
+func RecoverInterruptedOnStartup(installDir, dataRoot, currentVersion string) (RecoveryReport, error) {
 	stagingDir := filepath.Join(dataRoot, ".internal", "update_staging")
 	statePath := StateFilePath(stagingDir)
+	inst := sysinfo.ExpandLongPath(strings.TrimSpace(installDir))
+	if inst != "" {
+		// Clean up any renamed running-exe artifact left by a prior Windows crash recovery.
+		_ = os.Remove(filepath.Join(inst, "OmniForge.exe.broken"))
+	}
+
 	st, err := ReadUpdateState(statePath)
 	if err != nil || st == nil {
 		return RecoveryReport{}, nil
 	}
-
-	inst := sysinfo.ExpandLongPath(strings.TrimSpace(installDir))
 	if inst == "" {
 		inst = sysinfo.ExpandLongPath(strings.TrimSpace(st.InstallDir))
 	}
@@ -246,52 +263,44 @@ func ReconcileOnStartup(installDir, dataRoot, currentVersion string) (RecoveryRe
 		return RecoveryReport{}, nil
 
 	case PhasePendingConfirm:
-		// Check if the running binary matches the target version (or is newer).
-		matchesTarget := targetNorm != "" && (strings.EqualFold(curNorm, targetNorm) ||
-			func() bool {
-				c, e := CompareVersions(curNorm, targetNorm)
-				return e == nil && c >= 0
-			}())
-		if matchesTarget {
-			st.Phase = PhaseConfirmed
-			st.LastError = ""
-			_ = WriteUpdateState(statePath, *st)
-			cleanupAfterConfirmedUpdate(inst, stagingDir, st.BackupDir, cfgBackup)
-			tag := st.TargetTag
-			if tag == "" && targetNorm != "" {
-				tag = "v" + targetNorm
-			}
-			return RecoveryReport{
-				Action:  "confirmed",
-				Notice:  fmt.Sprintf("已成功更新到 OmniForge %s，原有配置、工程与 OmniForge_Data 已完整保留。", tag),
-				LogNote: fmt.Sprintf("update confirmed target=%s cleaned_old_backups=true", tag),
-			}, nil
+		if versionMatchesOrExceeds(curNorm, targetNorm) {
+			// Wait for ConfirmUpdateIfReady once Wails WebView2 window has started cleanly.
+			return RecoveryReport{}, nil
 		}
 		// Running old version while state is still pending_confirm -> ensure complete old version + config restored.
-		restoreErr := restoreOldBinariesAndConfig(inst, dataRoot, st.BackupDir, cfgBackup)
+		swappedRunning, restoreErr := restoreOldBinariesAndConfig(inst, dataRoot, st.BackupDir, cfgBackup)
 		st.Phase = PhaseRecovered
 		if restoreErr != nil {
 			st.LastError = restoreErr.Error()
 		}
 		_ = WriteUpdateState(statePath, *st)
+		notice := "检测到上次更新未能正常完成启动，已自动恢复为完整旧版本及原有配置与方案，请检查日志后重试或手动更新。"
+		if swappedRunning {
+			notice = "检测到上次更新未能正常完成启动，已自动还原旧版主程序与插件，请关闭后重新打开 OmniForge 使旧版主程序生效。"
+		}
 		return RecoveryReport{
 			Action:  "recovered_old",
-			Notice:  "检测到上次更新未能正常完成启动，已自动恢复为完整旧版本及原有配置与方案，请检查日志后重试或手动更新。",
-			LogNote: fmt.Sprintf("recovered pending_confirm mismatch cur=%s target=%s err=%v", curNorm, targetNorm, restoreErr),
+			Notice:  notice,
+			LogNote: fmt.Sprintf("recovered pending_confirm mismatch cur=%s target=%s swappedRunning=%v err=%v", curNorm, targetNorm, swappedRunning, restoreErr),
 		}, restoreErr
 
 	case PhaseBackedUp, PhaseReplaced:
 		// Power loss / process killed mid-swap! Reconcile strictly so new exe + old plugins never coexist.
-		restoreErr := restoreOldBinariesAndConfig(inst, dataRoot, st.BackupDir, cfgBackup)
+		origPhase := st.Phase
+		swappedRunning, restoreErr := restoreOldBinariesAndConfig(inst, dataRoot, st.BackupDir, cfgBackup)
 		st.Phase = PhaseRecovered
 		if restoreErr != nil {
 			st.LastError = restoreErr.Error()
 		}
 		_ = WriteUpdateState(statePath, *st)
+		notice := "检测到上次更新过程被意外中断（可能断电或强制结束），已自动恢复为完整旧版本及原有配置，不会出现新旧文件混用状态。"
+		if swappedRunning {
+			notice = "检测到上次更新过程被意外中断，已将磁盘上的主程序、插件与配置全部还原为旧版本，请退出并重新打开 OmniForge 以运行完整旧版。"
+		}
 		return RecoveryReport{
 			Action:  "recovered_old",
-			Notice:  "检测到上次更新过程被意外中断（可能断电或强制结束），已自动恢复为完整旧版本及原有配置，不会出现新旧文件混用状态。",
-			LogNote: fmt.Sprintf("recovered interrupted phase=%s installDir=%s err=%v", st.Phase, inst, restoreErr),
+			Notice:  notice,
+			LogNote: fmt.Sprintf("recovered interrupted phase=%s installDir=%s swappedRunning=%v err=%v", origPhase, inst, swappedRunning, restoreErr),
 		}, restoreErr
 
 	case PhaseRolledBack:
@@ -314,6 +323,56 @@ func ReconcileOnStartup(installDir, dataRoot, currentVersion string) (RecoveryRe
 	return RecoveryReport{}, nil
 }
 
+// ConfirmUpdateIfReady marks a pending_confirm update as confirmed and removes old backups/.old
+// files ONLY after the desktop shell (WebView2) has initialized cleanly.
+func ConfirmUpdateIfReady(installDir, dataRoot, currentVersion string) (RecoveryReport, error) {
+	stagingDir := filepath.Join(dataRoot, ".internal", "update_staging")
+	statePath := StateFilePath(stagingDir)
+	st, err := ReadUpdateState(statePath)
+	if err != nil || st == nil || st.Phase != PhasePendingConfirm {
+		return RecoveryReport{}, nil
+	}
+
+	inst := sysinfo.ExpandLongPath(strings.TrimSpace(installDir))
+	if inst == "" {
+		inst = sysinfo.ExpandLongPath(strings.TrimSpace(st.InstallDir))
+	}
+	curNorm := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(currentVersion), "v"), "V")
+	targetNorm := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(st.TargetVersion), "v"), "V")
+	cfgBackup := st.ConfigBackupDir
+	if strings.TrimSpace(cfgBackup) == "" {
+		cfgBackup = ConfigBackupPath(dataRoot)
+	}
+
+	if !versionMatchesOrExceeds(curNorm, targetNorm) {
+		return RecoveryReport{}, nil
+	}
+	st.Phase = PhaseConfirmed
+	st.LastError = ""
+	_ = WriteUpdateState(statePath, *st)
+	cleanupAfterConfirmedUpdate(inst, stagingDir, st.BackupDir, cfgBackup)
+	tag := st.TargetTag
+	if tag == "" && targetNorm != "" {
+		tag = "v" + targetNorm
+	}
+	return RecoveryReport{
+		Action:  "confirmed",
+		Notice:  fmt.Sprintf("已成功更新到 OmniForge %s，原有配置、工程与 OmniForge_Data 已完整保留。", tag),
+		LogNote: fmt.Sprintf("update confirmed target=%s cleaned_old_backups=true", tag),
+	}, nil
+}
+
+func versionMatchesOrExceeds(curNorm, targetNorm string) bool {
+	if targetNorm == "" {
+		return false
+	}
+	if strings.EqualFold(curNorm, targetNorm) {
+		return true
+	}
+	c, e := CompareVersions(curNorm, targetNorm)
+	return e == nil && c >= 0
+}
+
 func cleanupAfterConfirmedUpdate(installDir, stagingDir, backupDir, configBackupDir string) {
 	if installDir != "" {
 		_ = os.Remove(filepath.Join(installDir, "OmniForge.exe.old"))
@@ -333,8 +392,7 @@ func cleanupAfterConfirmedUpdate(installDir, stagingDir, backupDir, configBackup
 	}
 }
 
-func restoreOldBinariesAndConfig(installDir, dataRoot, backupDir, configBackupDir string) error {
-	var firstErr error
+func restoreOldBinariesAndConfig(installDir, dataRoot, backupDir, configBackupDir string) (swappedRunning bool, firstErr error) {
 	recordErr := func(e error) {
 		if e != nil && firstErr == nil {
 			firstErr = e
@@ -362,26 +420,51 @@ func restoreOldBinariesAndConfig(installDir, dataRoot, backupDir, configBackupDi
 		}
 		_ = os.RemoveAll(filepath.Join(installDir, "plugins.updating"))
 
-		// Restore OmniForge.exe if backup/.old exists and target isn't currently locked (e.g. non-running or test)
+		// Restore OmniForge.exe. If exeDst is currently running on Windows, NTFS allows renaming
+		// the running exe aside to .broken so the old binary can be placed back into OmniForge.exe.
 		exeDst := filepath.Join(installDir, "OmniForge.exe")
 		exeOld := filepath.Join(installDir, "OmniForge.exe.old")
 		exeBak := ""
 		if backupDir != "" {
 			exeBak = filepath.Join(backupDir, "OmniForge.exe")
 		}
-		if st, err := os.Stat(exeOld); err == nil && !st.IsDir() {
-			if err := copyFileAtomic(exeOld, exeDst); err == nil {
-				_ = os.Remove(exeOld)
+		restoreExe := func(src string, removeSrc bool) {
+			if err := copyFileAtomic(src, exeDst); err == nil {
+				if removeSrc {
+					_ = os.Remove(src)
+				}
+				return
 			}
+			// Direct overwrite failed (likely currently running on Windows) -> rename running exe aside.
+			brokenPath := exeDst + ".broken"
+			_ = os.Remove(brokenPath)
+			if renErr := os.Rename(exeDst, brokenPath); renErr == nil {
+				if cpErr := copyFileAtomic(src, exeDst); cpErr == nil {
+					swappedRunning = true
+					if removeSrc {
+						_ = os.Remove(src)
+					}
+					return
+				} else {
+					// Put original exe back so installDir is never left without OmniForge.exe.
+					_ = os.Rename(brokenPath, exeDst)
+					recordErr(cpErr)
+				}
+			} else {
+				recordErr(renErr)
+			}
+		}
+		if st, err := os.Stat(exeOld); err == nil && !st.IsDir() {
+			restoreExe(exeOld, true)
 		} else if exeBak != "" {
 			if st, err := os.Stat(exeBak); err == nil && !st.IsDir() {
-				_ = copyFileAtomic(exeBak, exeDst)
+				restoreExe(exeBak, false)
 			}
 		}
 	}
 
 	recordErr(RestoreUserConfigAndSchemes(dataRoot, configBackupDir))
-	return firstErr
+	return swappedRunning, firstErr
 }
 
 func copyFileAtomic(src, dst string) error {

@@ -123,6 +123,12 @@ func RelocateMovedDataPaths(s *GlobalSettings, currentBaseDataDir string, onlyIf
 	return relocated
 }
 
+// RelocatePathInsideDataDir rewrites rawPath onto currentBaseDataDir ONLY when rawPath
+// was anchored inside another OmniForge_Data directory. Paths outside OmniForge_Data are never touched.
+func RelocatePathInsideDataDir(rawPath, currentBaseDataDir string) (string, bool) {
+	return relocateIfInsideOtherDataDir(rawPath, currentBaseDataDir)
+}
+
 func relocateIfInsideOtherDataDir(rawPath, currentBaseDataDir string) (string, bool) {
 	norm := strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/")
 	parts := strings.Split(norm, "/")
