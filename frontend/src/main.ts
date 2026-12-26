@@ -45,6 +45,7 @@ import type {
   GAppsInspectResult,
   GlobalSettings,
   LogDictEntry,
+  LogEntry,
   LogFilter,
   LogLevel,
   PartitionWorkTreeSummary,
@@ -277,6 +278,10 @@ export class OmniForgeApp {
   public portingImportRawText = '';
   public portingImportPreview: PortingRecipeDiffPreview | null = null;
   public portingImportTargetCol: PortingColumnId = 'modify';
+  public portingCardSearch = '';
+  public portingComboMenuOpen = false;
+  public portingLogDrawerOpen = false;
+  private portingLogs: LogEntry[] = [];
   private portingAutoSaveTimer: number | null = null;
   public tarTool = '';
   public unpackOutputRoot = '';
@@ -923,6 +928,7 @@ export class OmniForgeApp {
 
       if (initLogs.ok && initLogs.data) {
         this.appLogViewer.setEntries(initLogs.data);
+        this.portingLogs = initLogs.data.filter((e) => e.tag === 'porting' || e.message.includes('移植')).slice(-60);
       }
       if (projects.ok && projects.data) this.fastbootProjects = projects.data;
       if (workTreesResp.ok && workTreesResp.data) {
@@ -947,6 +953,18 @@ export class OmniForgeApp {
       });
       Backend.onAppLogBatch((batch) => {
         this.appLogViewer.appendBatch(batch);
+        const portEntries = batch.filter((e) => e.tag === 'porting' || e.message.includes('移植'));
+        if (portEntries.length > 0) {
+          this.portingLogs = [...this.portingLogs, ...portEntries].slice(-60);
+          if (
+            this.activeZone === 'porting' &&
+            this.portingLogDrawerOpen &&
+            !this.isTextEntryElement(document.activeElement) &&
+            !this.imeComposing
+          ) {
+            this.render();
+          }
+        }
       });
       Backend.onPortingUpdated((updatedBoard) => {
         const idx = this.portingBoards.findIndex((b) => b.id === updatedBoard.id);
@@ -1495,6 +1513,24 @@ export class OmniForgeApp {
     this.portingConfirmDeleteId = '';
     this.render();
     this.schedulePortingAutoSave();
+  }
+
+  public insertPortingCardsBatch(cards: Omit<PortingCard, 'id'>[]): void {
+    if (!cards.length) return;
+    this.mutateActivePortingBoard((b) => {
+      cards.forEach((tpl, idx) => {
+        const id = `card-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+        b.cards.push({
+          ...tpl,
+          id,
+          config: JSON.parse(JSON.stringify(tpl.config ?? {})) as Record<string, unknown>,
+        });
+      });
+    });
+  }
+
+  public getPortingRecentLogs(): LogEntry[] {
+    return this.portingLogs.slice(-30).reverse();
   }
 
   public addPortingCard(cardType: string, col: PortingColumnId): void {

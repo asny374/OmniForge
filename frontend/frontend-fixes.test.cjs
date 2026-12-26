@@ -1374,6 +1374,42 @@ async function testUserPerspectiveAuditFixes() {
   console.log('User-perspective 15-item audit regression checks passed');
 }
 
+function testPortingKanbanBoardRegressions() {
+  // 1. Pure-TS QR code encoder generates valid square matrices for compact share codes
+  const qrMod = loadTs('src/ui/qrcode.ts');
+  const qr = qrMod.encodeQRCode('OMNIFORGE-PORT-V1:H4sIAAAAAAAA_demo_payload_test_12345');
+  assert.ok(qr && qr.size >= 21 && qr.modules.length === qr.size, 'QR encoder must produce valid square matrix');
+  assert.equal(qr.modules[0][0], true, 'QR top-left finder corner must be dark');
+  assert.equal(qr.modules[0][qr.size - 1], true, 'QR top-right finder corner must be dark');
+  assert.equal(qr.modules[qr.size - 1][0], true, 'QR bottom-left finder corner must be dark');
+
+  // 2. Porting Kanban zone renders 4 columns, templates, card search, combos, failed-card locator, and log drawer
+  const portingSrc = fs.readFileSync(__dirname + '/src/zones/porting.ts', 'utf8');
+  const shareSrc = fs.readFileSync(__dirname + '/src/zones/portingShare.ts', 'utf8');
+  const css = fs.readFileSync(__dirname + '/src/style.css', 'utf8');
+
+  assert.ok(portingSrc.includes("id: 'input'") && portingSrc.includes("id: 'output'"), 'Porting must define 4 columns');
+  assert.ok(portingSrc.includes('data-porting-new-template="same_brand"'), 'Porting must expose same_brand template');
+  assert.ok(portingSrc.includes('data-porting-new-template="cross_brand"'), 'Porting must expose cross_brand template');
+  assert.ok(portingSrc.includes('data-porting-new-template="gsi"'), 'Porting must expose GSI template');
+  assert.ok(portingSrc.includes('data-porting-role="card-search"'), 'Porting must expose card search input');
+  assert.ok(portingSrc.includes('data-porting-combo-save'), 'Porting must expose favorite card combos');
+  assert.ok(portingSrc.includes('data-porting-focus-card='), 'Porting must support log/error to card focus linkage');
+
+  assert.ok(shareSrc.includes('data-porting-rn-generate'), 'Release notes panel must expose generator button');
+  assert.ok(shareSrc.includes('of-porting-share-canvas'), 'Share modal must render QR share card canvas');
+  assert.ok(shareSrc.includes('data-porting-recipe-preview'), 'Import tab must preview diff before confirming');
+  assert.ok(shareSrc.includes('data-porting-recipe-dropzone'), 'Import tab must support recipe file drag-and-drop');
+
+  assert.match(css, /\.of-kanban-board-scroll\s*\{[^}]*overflow-x:\s*auto;/, 'Kanban board must scroll horizontally');
+  assert.match(
+    css,
+    /\.of-kanban-columns\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(224px,\s*1fr\)\);/,
+    'Kanban 4 columns must fit 150% DPI narrow windows',
+  );
+  console.log('Porting Kanban Board regression checks passed');
+}
+
 (async () => {
   await testLogViewerOverrides();
   await testPropEditorFixes();
@@ -1385,6 +1421,7 @@ async function testUserPerspectiveAuditFixes() {
   await testPillar3And4Regressions();
   testLayoutOverflowRegressions();
   await testUserPerspectiveAuditFixes();
+  testPortingKanbanBoardRegressions();
   console.log('All frontend regression checks passed');
 })().catch((err) => {
   console.error(err);

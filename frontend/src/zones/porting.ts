@@ -56,6 +56,119 @@ function defaultCardSubtitle(card: PortingCard, catalog: PortingCatalogEntry[]):
   return entry?.shortDesc || '点击卡片打开右侧详情面板配置参数';
 }
 
+const PORTING_COMBOS_STORAGE_KEY = 'omniforge.porting.combos.v1';
+
+export interface PortingCardCombo {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  cards: Omit<PortingCard, 'id'>[];
+}
+
+const BUILTIN_PORTING_COMBOS: PortingCardCombo[] = [
+  {
+    id: 'builtin-cross-align',
+    name: '跨品牌底层对齐组（fstab + VINTF + SELinux）',
+    builtin: true,
+    cards: [
+      {
+        type: 'modify_fstab',
+        column: 'modify',
+        title: 'fstab 对齐',
+        subtitle: '默认关闭 AVB 校验标志',
+        status: 'configured',
+        enabled: true,
+        config: { disableAvb: true, disableEnc: false, convertFs: '' },
+      },
+      {
+        type: 'modify_vintf',
+        column: 'modify',
+        title: 'VINTF 处理',
+        subtitle: '补齐缺失 HAL manifest',
+        status: 'configured',
+        enabled: true,
+        config: { mergeMissingHals: true, relaxMatrix: false },
+      },
+      {
+        type: 'modify_selinux',
+        column: 'modify',
+        title: 'SELinux 配置',
+        subtitle: '开启 permissive 便于首次点亮排查',
+        status: 'configured',
+        enabled: true,
+        config: { permissive: true },
+      },
+    ],
+  },
+  {
+    id: 'builtin-gsi-release',
+    name: 'GSI 收尾输出组（AVB flags=3 + 导出镜像 + 发布说明）',
+    builtin: true,
+    cards: [
+      {
+        type: 'output_avb',
+        column: 'output',
+        title: 'AVB 重签',
+        subtitle: '关闭 verity / verification（flags=3）',
+        status: 'configured',
+        enabled: true,
+        config: { mode: 'vbmeta', flags: '3' },
+      },
+      {
+        type: 'output_export_images',
+        column: 'output',
+        title: '导出分区镜像',
+        subtitle: '导出修改后的分区 .img',
+        status: 'configured',
+        enabled: true,
+        config: {},
+      },
+      {
+        type: 'output_release_notes',
+        column: 'output',
+        title: '发布说明生成',
+        subtitle: '硬件点亮清单与已知问题',
+        status: 'configured',
+        enabled: true,
+        config: {},
+      },
+    ],
+  },
+];
+
+export function loadPortingCombos(): PortingCardCombo[] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PORTING_COMBOS_STORAGE_KEY) : null;
+    if (!raw) return BUILTIN_PORTING_COMBOS;
+    const custom = JSON.parse(raw) as PortingCardCombo[];
+    if (!Array.isArray(custom)) return BUILTIN_PORTING_COMBOS;
+    return [...BUILTIN_PORTING_COMBOS, ...custom.filter((c) => c && c.id && c.name && Array.isArray(c.cards))];
+  } catch {
+    return BUILTIN_PORTING_COMBOS;
+  }
+}
+
+function saveUserPortingCombos(customCombos: PortingCardCombo[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PORTING_COMBOS_STORAGE_KEY, JSON.stringify(customCombos));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function cardMatchesSearch(card: PortingCard, query: string): boolean {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  return (
+    card.title.toLowerCase().includes(q) ||
+    card.type.toLowerCase().includes(q) ||
+    (card.subtitle || '').toLowerCase().includes(q) ||
+    (card.note || '').toLowerCase().includes(q)
+  );
+}
+
 function buildOrderWarnings(board: PortingBoard): string[] {
   const warnings: string[] = [];
   const enabledCards = PORTING_COLUMNS.flatMap((col) => board.cards.filter((c) => c.column === col.id && c.enabled));
@@ -130,6 +243,12 @@ export function renderPortingZone(app: OmniForgeApp): string {
   const superRatio = superBudget > 0 ? Math.min(100, (superUsed / superBudget) * 100) : 0;
   const superOver = superBudget > 0 && superUsed > superBudget;
   const enabledCount = active.cards.filter((c) => c.enabled).length;
+  const searchQuery = app.portingCardSearch.trim();
+  const matchCount = searchQuery
+    ? active.cards.filter((c) => cardMatchesSearch(c, searchQuery)).length
+    : active.cards.length;
+  const combos = loadPortingCombos();
+  const recentLogs = app.getPortingRecentLogs();
 
   const toolbarHtml = `
     <div class="of-kanban-toolbar md3-card">
@@ -144,9 +263,15 @@ export function renderPortingZone(app: OmniForgeApp): string {
             </button>`,
           ).join('')}
         </div>
+        <div class="of-kanban-search-wrap">
+          <input type="search" class="md3-input of-kanban-search-input" data-porting-role="card-search"
+            value="${esc(app.portingCardSearch)}" aria-label="搜索看板卡片" placeholder="搜索卡片 / 备注…" />
+          ${searchQuery ? `<span class="of-badge of-badge-global">${matchCount}/${active.cards.length}</span>` : ''}
+        </div>
       </div>
       <div class="of-kanban-toolbar-right">
         <span class="of-badge of-badge-global" title="配方版本号">v${active.version || 1}</span>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="toggle-combos">组合收藏</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="undo" ${app.portingUndoStack.length === 0 ? 'disabled' : ''} title="撤销上一步看板改动">撤销</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="redo" ${app.portingRedoStack.length === 0 ? 'disabled' : ''} title="重做改动">重做</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="validate-board">配置检查</button>
@@ -236,8 +361,9 @@ export function renderPortingZone(app: OmniForgeApp): string {
                     const meta = cardStatusMeta(card.enabled ? card.status : 'skipped');
                     const isSelected = card.id === app.portingSelectedCardId;
                     const isRunning = card.status === 'running';
+                    const isDimmed = Boolean(searchQuery) && !cardMatchesSearch(card, searchQuery);
                     return `
-                  <article class="of-kanban-card ${isSelected ? 'selected' : ''} ${!card.enabled ? 'is-disabled' : ''}"
+                  <article class="of-kanban-card ${isSelected ? 'selected' : ''} ${!card.enabled ? 'is-disabled' : ''} ${isDimmed ? 'is-search-dimmed' : ''}"
                     draggable="${isRunning ? 'false' : 'true'}"
                     data-porting-card="${esc(card.id)}"
                     data-porting-card-col="${col.id}">
@@ -392,14 +518,78 @@ export function renderPortingZone(app: OmniForgeApp): string {
         <span class="of-setting-sub">
           ${active.runState?.running ? `正在执行：${esc(active.runState.currentCardId || '')}` : `共 ${active.cards.length} 张卡 · ${enabledCount} 张启用`}
         </span>
-        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="goto-applogs">查看运行日志</button>
+        ${
+          active.runState?.failedCardId
+            ? `<button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-porting-focus-card="${esc(active.runState.failedCardId)}">定位失败卡</button>`
+            : ''
+        }
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-action="toggle-log-drawer">
+          ${app.portingLogDrawerOpen ? '收起运行日志' : `运行日志面板 (${recentLogs.length})`}
+        </button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="goto-applogs">完整日志</button>
       </div>
     </div>`;
+
+  const comboBarHtml = app.portingComboMenuOpen
+    ? `<div class="of-kanban-template-bar md3-card-filled">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong style="font-size:12.5px;">常用卡片组合收藏（一键插入到当前看板）</strong>
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <input type="text" class="md3-input" style="height:28px; width:190px; font-size:12px;" data-porting-combo-name placeholder="输入新组合名称…" />
+            <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-combo-save>收藏当前启用卡</button>
+            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="toggle-combos">收起</button>
+          </div>
+        </div>
+        <div class="of-kanban-combo-list">
+          ${combos
+            .map(
+              (cb) => `
+            <div class="of-kanban-combo-chip">
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-combo-insert="${esc(cb.id)}">+ ${esc(cb.name)} (${cb.cards.length}卡)</button>
+              ${!cb.builtin ? `<button type="button" class="md3-btn md3-btn-danger md3-btn-sm of-kanban-mini-btn" data-porting-combo-del="${esc(cb.id)}" title="删除此收藏组合">×</button>` : ''}
+            </div>`,
+            )
+            .join('')}
+        </div>
+      </div>`
+    : '';
+
+  const logDrawerHtml = app.portingLogDrawerOpen
+    ? `<div class="of-kanban-log-drawer md3-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <strong style="font-size:12.5px;">移植运行日志（点击含卡片名的日志行可直接定位卡片）</strong>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="toggle-log-drawer">收起</button>
+        </div>
+        <div class="of-kanban-log-list">
+          ${
+            recentLogs.length === 0
+              ? `<div class="of-setting-sub">暂无移植相关运行日志，运行卡片或导出配方后会实时显示。</div>`
+              : recentLogs
+                  .map((entry) => {
+                    const matchedCard = active.cards.find(
+                      (c) =>
+                        entry.message.includes(c.title) ||
+                        (entry.detail && (entry.detail.includes(c.id) || entry.detail.includes(c.title))),
+                    );
+                    return `
+                  <button type="button" class="of-kanban-log-row ${entry.level === 'ERROR' ? 'is-err' : ''}"
+                    ${matchedCard ? `data-porting-focus-card="${esc(matchedCard.id)}"` : ''}>
+                    <span class="md3-mono of-kanban-log-lvl">${esc(entry.level)}</span>
+                    <span class="of-kanban-log-msg">${esc(entry.message)}</span>
+                    ${matchedCard ? `<span class="of-badge of-badge-global">跳到：${esc(matchedCard.title)}</span>` : ''}
+                  </button>`;
+                  })
+                  .join('')
+          }
+        </div>
+      </div>`
+    : '';
 
   return `
     <div class="of-kanban-shell">
       ${tabsHtml}
       ${toolbarHtml}
+      ${comboBarHtml}
       ${
         warnings.length > 0
           ? `<div class="of-alert-info" style="margin:0;">${warnings.map((w) => `<div>${esc(w)}</div>`).join('')}</div>`
@@ -413,6 +603,7 @@ export function renderPortingZone(app: OmniForgeApp): string {
         </div>
         ${drawerHtml}
       </div>
+      ${logDrawerHtml}
       ${bottomBarHtml}
       ${renderPortingShareModalHtml(app)}
     </div>`;
@@ -510,6 +701,95 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     if (!val) return;
     app.mutateActivePortingBoard((b) => {
       b.name = val;
+    });
+  });
+
+  root.querySelector<HTMLInputElement>('[data-porting-role="card-search"]')?.addEventListener('input', (ev) => {
+    app.portingCardSearch = (ev.currentTarget as HTMLInputElement).value;
+    app.render();
+    const nextInput = document.querySelector<HTMLInputElement>('[data-porting-role="card-search"]');
+    if (nextInput) {
+      nextInput.focus();
+      nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
+    }
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="toggle-combos"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.portingComboMenuOpen = !app.portingComboMenuOpen;
+      app.render();
+    });
+  });
+
+  root.querySelector('[data-porting-combo-save]')?.addEventListener('click', () => {
+    const active = app.getActivePortingBoard();
+    const nameInput = root.querySelector<HTMLInputElement>('[data-porting-combo-name]');
+    const name = nameInput?.value.trim() || '';
+    if (!active || !name) {
+      app.showNotice('请先输入组合名称再收藏。');
+      return;
+    }
+    const enabledCards = active.cards.filter((c) => c.enabled);
+    if (enabledCards.length === 0) {
+      app.showNotice('当前看板没有启用的卡片可收藏。');
+      return;
+    }
+    const existingCustom = loadPortingCombos().filter((c) => !c.builtin);
+    existingCustom.push({
+      id: `combo-${Date.now().toString(36)}`,
+      name,
+      cards: enabledCards.map((c) => ({
+        type: c.type,
+        column: c.column,
+        title: c.title,
+        subtitle: c.subtitle,
+        status: c.status === 'running' || c.status === 'failed' ? 'configured' : c.status,
+        enabled: true,
+        note: c.note,
+        config: JSON.parse(JSON.stringify(c.config ?? {})) as Record<string, unknown>,
+      })),
+    });
+    saveUserPortingCombos(existingCustom);
+    app.showNotice(`已收藏卡片组合「${name}」（${enabledCards.length} 张卡）。`);
+    app.render();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-combo-insert]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.portingComboInsert;
+      const combo = loadPortingCombos().find((c) => c.id === id);
+      if (!combo) return;
+      app.insertPortingCardsBatch(combo.cards);
+      app.showNotice(`已插入组合「${combo.name}」（${combo.cards.length} 张卡）。`);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-combo-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.portingComboDel;
+      const remaining = loadPortingCombos().filter((c) => !c.builtin && c.id !== id);
+      saveUserPortingCombos(remaining);
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="toggle-log-drawer"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.portingLogDrawerOpen = !app.portingLogDrawerOpen;
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-porting-focus-card]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const cardId = el.dataset.portingFocusCard;
+      if (!cardId) return;
+      app.portingSelectedCardId = cardId;
+      app.render();
+      requestAnimationFrame(() => {
+        const cardEl = document.querySelector<HTMLElement>(`[data-porting-card="${CSS.escape(cardId)}"]`);
+        cardEl?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      });
     });
   });
 
