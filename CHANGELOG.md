@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-26
+
+### Fixed
+- **EROFS 安全映射回打包与对账**：修复 `erofslab` 在含 Windows 特殊文件名/大小写冲突的 EROFS 分区（含跨文件系统 ext4→EROFS）回打包与解回校验时遗漏 `HostPathMap` 路径还原的问题；同时修复 `winpath.go` 在同目录碰撞数超过 9 时产出 Windows 非法字符的问题。
+- **原地更新两阶段确认与断电恢复**：将更新确认与旧备份清理延后至 `Service.Startup()`（WebView2 桌面窗口就绪后）执行，避免启动 GUI 阶段崩溃导致无法回滚；修复 `replaced` 阶段断电恢复时无法替换运行中 `OmniForge.exe` 的问题（NTFS 下先重命名运行中 exe 为 `.broken` 再归位旧版）；修正中断恢复日志字段及 PowerShell 5.1 退出码句柄缓存，移除 Atom 源不匹配时的错误回退。
+- **便携文件夹搬家工程重定位**：移动整个程序文件夹后，启动时自动重定位 `OmniForge_Data` 内的 `project-state`（含 `.ctx` 分区上下文）、`project-outputs` 与 `fastboot-projects` 注册表，确保已有解包工程与线刷包工程无需重建即可继续编辑与回打包（绝不改动外部自定义路径）。
+- **清理、迁移、重名与出厂重置一致性**：一键清理保护已下载/已校验待安装的更新包并纳管过期配置备份（`migration-backup-*` / `settings.yaml.bak-*`）；修复目录名含小数点时 `ResolveUniqueOutputPath` 错误拆分扩展名的问题；迁移包导入增加后台任务并发拦截、自动补全 `.zip` 后缀与缺失外部目录提醒；更新下载增加并发防重入；统一 `ExtractSuperPartitionsBatch` 接入 `OF-1007` 磁盘空间差额校验；恢复出厂设置同步清空内存更新状态与占用统计。
+- **桌面体验与代理优化**：修正单实例重复启动先提示、点确定后再切回已有窗口的焦点顺序；设置页更新下载进度条支持实时局部刷新；切换进设置页自动刷新运行数据占用统计；启动恢复/回滚/搬家提示独立展示防止被普通通知覆盖；Windows 系统代理支持仅配置 `socks=` / `socks5=` 回退。
+
 ## [1.5.1] - 2026-12-25
 
 ### Added

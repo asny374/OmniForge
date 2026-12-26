@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"omniforge/internal/core/settings"
+	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/updater"
 )
 
 func TestPortableFolderMoveRelocatesPartitionAndFastbootProjects(t *testing.T) {
-	tmp := t.TempDir()
+	tmp := sysinfo.ExpandLongPath(t.TempDir())
 	oldRoot := filepath.Join(tmp, "old_location", "OmniForge_Data")
 	newRoot := filepath.Join(tmp, "new_location", "OmniForge_Data")
 
