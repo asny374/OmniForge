@@ -55,6 +55,10 @@ import type {
   PluginWorkspaceInfo,
   PortingBoard,
   PortingCatalogEntry,
+  PortingFeatureDiffReport,
+  PortingInputInspection,
+  PortingPartitionDecisionPlan,
+  PortingPropMergeReport,
   PropEdit,
   PropSnapshot,
   QuickImageSummary,
@@ -123,6 +127,17 @@ interface WailsServiceBinding {
   CreatePortingBoard(name: string, portType: string): Promise<ApiResponse<PortingBoard>>;
   SavePortingBoard(board: PortingBoard): Promise<ApiResponse<PortingBoard>>;
   DeletePortingBoard(id: string): Promise<ApiResponse<boolean>>;
+  PickPortingInputFile(kind: string): Promise<ApiResponse<string>>;
+  InspectPortingInput(sourcePath: string, role: string): Promise<ApiResponse<PortingInputInspection>>;
+  UnpackPortingInput(sourcePath: string, role: string): Promise<ApiResponse<string>>;
+  AnalyzePortingPartitions(
+    donorPath: string,
+    basePath: string,
+    gsiPath: string,
+    portType: string,
+  ): Promise<ApiResponse<PortingPartitionDecisionPlan>>;
+  AnalyzePortingProps(donorRoot: string, baseRoot: string): Promise<ApiResponse<PortingPropMergeReport>>;
+  AnalyzePortingFeatures(donorRoot: string, baseRoot: string): Promise<ApiResponse<PortingFeatureDiffReport>>;
   QueryDiskSpace(dirPath: string): Promise<ApiResponse<DiskSpaceInfo>>;
   GetTasks(): Promise<ApiResponse<TaskSnapshot[]>>;
   CancelTask(taskId: string): Promise<ApiResponse<boolean>>;
@@ -978,6 +993,14 @@ export const Backend = {
   createPortingBoard: (name: string, portType: string) => getService().CreatePortingBoard(name, portType),
   savePortingBoard: (board: PortingBoard) => getService().SavePortingBoard(board),
   deletePortingBoard: (id: string) => getService().DeletePortingBoard(id),
+  pickPortingInputFile: (kind: string) => getService().PickPortingInputFile(kind),
+  inspectPortingInput: (sourcePath: string, role: string) => getService().InspectPortingInput(sourcePath, role),
+  unpackPortingInput: (sourcePath: string, role: string) => getService().UnpackPortingInput(sourcePath, role),
+  analyzePortingPartitions: (donorPath: string, basePath: string, gsiPath: string, portType: string) =>
+    getService().AnalyzePortingPartitions(donorPath, basePath, gsiPath, portType),
+  analyzePortingProps: (donorRoot: string, baseRoot: string) => getService().AnalyzePortingProps(donorRoot, baseRoot),
+  analyzePortingFeatures: (donorRoot: string, baseRoot: string) =>
+    getService().AnalyzePortingFeatures(donorRoot, baseRoot),
   unpackFastbootSelection: (previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string) =>
     getService().UnpackFastbootSelection(previewId, members, penetrateSuper, outputRoot),
   unpackFastbootProjectBatch: (projectId: string, penetrateSuper: boolean) =>

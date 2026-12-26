@@ -8,6 +8,7 @@ import type {
   PortingType,
 } from '../types/models';
 import { esc, formatBytes } from '../ui/format';
+import { bindPortingPanelEvents, renderPortingCardPanelHtml } from './portingPanels';
 
 export const PORTING_COLUMNS: { id: PortingColumnId; label: string; hint: string }[] = [
   { id: 'input', label: '输入', hint: '供体包 / 底包 / GSI / 已有工程' },
@@ -281,15 +282,18 @@ export function renderPortingZone(app: OmniForgeApp): string {
           </div>
         </div>
 
-        <div class="md3-card-filled" style="margin-top:8px;">
-          <div class="of-setting-label" style="margin-bottom:4px;">卡片参数配置</div>
-          <div class="of-setting-sub">
-            ${esc(catalog.find((e) => e.type === selectedCard.type)?.shortDesc || '通用移植步骤卡片')}
-          </div>
-          <div class="of-setting-sub" style="margin-top:8px;">
-            卡片当前状态：<strong>${esc(cardStatusMeta(selectedCard.enabled ? selectedCard.status : 'skipped').label)}</strong>
-          </div>
-        </div>
+        ${
+          renderPortingCardPanelHtml(app, active, selectedCard) ||
+          `<div class="md3-card-filled" style="margin-top:8px;">
+            <div class="of-setting-label" style="margin-bottom:4px;">卡片参数配置</div>
+            <div class="of-setting-sub">
+              ${esc(catalog.find((e) => e.type === selectedCard.type)?.shortDesc || '通用移植步骤卡片')}
+            </div>
+            <div class="of-setting-sub" style="margin-top:8px;">
+              卡片当前状态：<strong>${esc(cardStatusMeta(selectedCard.enabled ? selectedCard.status : 'skipped').label)}</strong>
+            </div>
+          </div>`
+        }
       </div>
     </aside>`
     : '';
@@ -514,6 +518,8 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
       if (card) card.note = note;
     });
   });
+
+  bindPortingPanelEvents(app, root);
 
   // HTML5 Drag & Drop (intra-column reorder + cross-column move with drop placeholder)
   let draggingCardId = '';

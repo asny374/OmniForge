@@ -2234,3 +2234,90 @@ export interface PortingBoard {
   superBudgetBytes?: number;
   superUsedBytes?: number;
 }
+
+export interface PortingPartitionSpec {
+  name: string;
+  sizeBytes: number;
+  filesystem?: string;
+  inSuper: boolean;
+  workTreeDir?: string;
+  imagePath?: string;
+}
+
+export interface PortingInputInspection {
+  sourcePath: string;
+  kind: string;
+  packageName: string;
+  model?: string;
+  version?: string;
+  region?: string;
+  systemFamily?: string;
+  arch?: string;
+  abType?: string;
+  androidVersion?: string;
+  filesystem?: string;
+  totalBytes?: number;
+  superBudgetBytes?: number;
+  partitionCount: number;
+  partitions: PortingPartitionSpec[];
+  unpackedRoot?: string;
+}
+
+export interface PortingPartitionDecisionRow {
+  name: string;
+  inSuper: boolean;
+  donorSizeBytes?: number;
+  donorFs?: string;
+  baseSizeBytes?: number;
+  baseFs?: string;
+  action: 'donor' | 'base' | 'merge' | 'drop';
+  estimatedBytes: number;
+}
+
+export interface PortingPartitionDecisionPlan {
+  portType: PortingType;
+  superBudgetBytes: number;
+  superUsedBytes: number;
+  overBudget: boolean;
+  rows: PortingPartitionDecisionRow[];
+}
+
+export interface PortingPropDiffItem {
+  group: string;
+  key: string;
+  donorValue?: string;
+  baseValue?: string;
+  kind: 'conflict' | 'donor_only' | 'base_only';
+  suggestedChoice: 'donor' | 'base';
+  choice: 'donor' | 'base' | 'custom' | 'delete';
+  customValue?: string;
+}
+
+export interface PortingPropMergeReport {
+  donorRoot: string;
+  baseRoot: string;
+  groups: string[];
+  totalKeys: number;
+  conflictCount: number;
+  donorOnly: number;
+  baseOnly: number;
+  items: PortingPropDiffItem[];
+}
+
+export interface PortingFeatureDiffItem {
+  category: string;
+  file: string;
+  name: string;
+  donorValue?: string;
+  baseValue?: string;
+  kind: 'conflict' | 'donor_only' | 'base_only';
+  choice: 'donor' | 'base' | 'disable';
+}
+
+export interface PortingFeatureDiffReport {
+  donorRoot: string;
+  baseRoot: string;
+  totalItems: number;
+  conflictCount: number;
+  items: PortingFeatureDiffItem[];
+}

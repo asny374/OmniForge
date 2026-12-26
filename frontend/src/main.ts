@@ -261,6 +261,10 @@ export class OmniForgeApp {
   public portingSaving = false;
   public portingUndoStack: string[] = [];
   public portingRedoStack: string[] = [];
+  public portingPropGroupFilter = '';
+  public portingPropSearch = '';
+  public portingPropConflictsOnly = false;
+  public portingFeatureSearch = '';
   private portingAutoSaveTimer: number | null = null;
   public tarTool = '';
   public unpackOutputRoot = '';
