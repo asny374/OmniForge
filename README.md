@@ -58,6 +58,7 @@ Windows 11（x64）安卓固件拆解、编辑、AVB 签名与打包桌面工作
 ## 能力边界
 
 - 生成的 `payload.bin` 为结构包，未做厂商签名。
+- 移植看板导出的卡刷包内置 shell 格式 `update-binary` 安装脚本，需使用 TWRP / OrangeFox 等第三方 Recovery 刷入，官方 Recovery 不支持。
 - `OZIP` 支持解密提取；暂不支持回打包为 `OZIP`，修改后以分区镜像形式导出。华为 `UPDATE.APP` 支持只读体检与提取，暂不支持回打包。
 - `F2FS` 仅支持只读体检与提取。仅支持 Windows 11 x64。
 - 插件是本机 `.exe` 程序，与主程序同权限，扫描时会被启动探测，只能放入可信插件。

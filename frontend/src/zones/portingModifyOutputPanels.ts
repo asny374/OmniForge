@@ -353,14 +353,21 @@ function renderExportPanel(_board: PortingBoard, card: PortingCard): string {
   const imagePaths = (Array.isArray(cfg.imagePaths) ? cfg.imagePaths : []) as string[];
   const labelMap: Record<string, string> = {
     output_export_fastboot: '导出线刷包（images/ + flash_all.bat/.sh）',
-    output_export_recovery: '导出卡刷包（Recovery ZIP + updater-script）',
+    output_export_recovery: '导出卡刷包（第三方 Recovery 可执行安装器 ZIP）',
     output_export_dsu: '导出 DSU 动态系统镜像包（DSU ZIP）',
     output_export_images: '导出单分区镜像目录（自动防覆盖重命名）',
   };
+  const hintHtml =
+    card.type === 'output_export_recovery'
+      ? `<div class="of-alert-info" style="margin:6px 0 0; font-size:11.5px;">需通过 TWRP / OrangeFox 等第三方 Recovery 刷入（内置 shell update-binary 自动识别 A/B 槽位并逐分区 dd 写入），官方 Recovery 不支持。</div>`
+      : card.type === 'output_export_fastboot'
+        ? `<div class="of-setting-sub" style="margin-top:4px;">生成的 flash_all.bat / flash_all.sh 默认刷入当前活动槽位，支持传入 <code>a</code> / <code>b</code> / <code>all</code> 参数指定槽位（super 无槽位后缀）。</div>`
+        : '';
 
   return `
     <div class="of-kanban-panel">
       <div class="of-kanban-panel-title">${esc(labelMap[card.type] || '导出产物')}</div>
+      ${hintHtml}
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
         <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-add-export-img>+ 添加分区镜像</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-dir="outputDir">选择输出目录</button>

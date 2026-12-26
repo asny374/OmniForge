@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-26
+
+### Fixed
+- **卡刷包导出改为可执行安装器**：修复此前移植看板导出的卡刷包中 `update-binary` 为占位脚本、刷入后未执行实际分区写入的问题。现移除无执行者的 `updater-script`，改为生成 AnyKernel 风格的 `#!/sbin/sh` 安装脚本（`META-INF/com/google/android/update-binary`），完整支持 Recovery `ui_print` 进度与大小提示、解压 `images/` 校验、A/B 槽位检测（`super` 无后缀，其余分区优先匹配当前槽位后缀再回退无后缀）、逐分区 `dd` 写入以及失败即停并列出已刷分区清单（需 TWRP / OrangeFox 等第三方 Recovery 刷入，官方 Recovery 不支持）。
+- **线刷包导出脚本 A/B 槽位支持**：完善 `ExportFastbootFolder` 生成的 `flash_all.bat` 与 `flash_all.sh`，默认刷入当前活动槽位，支持传入 `a` / `b` / `all` 参数切换目标槽位，并确保 `super` 分区不附加槽位后缀。
+
 ## [1.6.0] - 2026-12-26
 
 ### Added

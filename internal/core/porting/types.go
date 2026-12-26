@@ -172,8 +172,8 @@ func BuiltinCatalog() []CatalogEntry {
 		// Output
 		{Type: CardOutputSuper, DefaultColumn: ColOutput, Title: "Super 重组", ShortDesc: "按目标机分区表重组 super.img，显示各分区与总占用", SchemeStep: "repack_super"},
 		{Type: CardOutputAVB, DefaultColumn: ColOutput, Title: "AVB 重签", ShortDesc: "复用现有 AVB 签名（hash / chain / flags）", SchemeStep: "sign_avb"},
-		{Type: CardOutputExportFastboot, DefaultColumn: ColOutput, Title: "导出线刷包", ShortDesc: "打包可刷入的线刷包（tgz 或 fastboot 脚本包）", SchemeStep: "repack_package"},
-		{Type: CardOutputExportRecovery, DefaultColumn: ColOutput, Title: "导出卡刷包", ShortDesc: "打包 Recovery 卡刷 zip 或 payload 结构包", SchemeStep: "repack_package"},
+		{Type: CardOutputExportFastboot, DefaultColumn: ColOutput, Title: "导出线刷包", ShortDesc: "打包 fastboot 线刷目录（默认刷当前槽，支持 a/b/all 槽位参数）", SchemeStep: "repack_package"},
+		{Type: CardOutputExportRecovery, DefaultColumn: ColOutput, Title: "导出卡刷包", ShortDesc: "打包第三方 Recovery（TWRP / OrangeFox）可执行卡刷 zip，官方 Recovery 不支持", SchemeStep: "repack_package"},
 		{Type: CardOutputExportDSU, DefaultColumn: ColOutput, Title: "导出 DSU 包", ShortDesc: "打包 DSU 动态系统更新 zip 镜像包", SchemeStep: "export"},
 		{Type: CardOutputExportImages, DefaultColumn: ColOutput, Title: "导出分区镜像", ShortDesc: "按命名模板导出修改后的单分区 .img 成品", SchemeStep: "export"},
 		{Type: CardOutputReleaseNotes, DefaultColumn: ColOutput, Title: "发布说明生成", ShortDesc: "硬件点亮清单勾选 + 已知问题一键生成社区发布文本", SchemeStep: "release_notes"},

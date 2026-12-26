@@ -536,7 +536,178 @@ func ExportDSUZip(imagePaths []string, desiredZipPath string) (string, error) {
 	return outPath, nil
 }
 
-// ExportRecoveryZip packages selected partition images + updater-script into a Recovery flashable zip.
+type recoveryPartitionEntry struct {
+	Part      string
+	ImageName string
+	SizeLabel string
+}
+
+func shellSingleQuote(s string) string {
+	clean := strings.ReplaceAll(s, "\r", "")
+	clean = strings.ReplaceAll(clean, "\n", " ")
+	return "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
+}
+
+func sanitizeBatchText(s string) string {
+	r := strings.NewReplacer("\r", "", "\n", " ", `"`, "'", "%", "%%", "&", " ", "|", " ", "<", " ", ">", " ", "^", " ")
+	return strings.TrimSpace(r.Replace(s))
+}
+
+func buildRecoveryUpdateBinary(boardName string, entries []recoveryPartitionEntry) string {
+	var sb strings.Builder
+	sb.WriteString("#!/sbin/sh\n")
+	sb.WriteString("# OmniForge Recovery Flashable Installer (AnyKernel-style shell update-binary)\n")
+	sb.WriteString("# Requires a custom recovery (TWRP / OrangeFox); stock recovery is NOT supported.\n\n")
+	sb.WriteString("PATH=\"/sbin:/system/bin:/system/xbin:/vendor/bin:/usr/bin:/bin:$PATH\"\n")
+	sb.WriteString("export PATH\n\n")
+	sb.WriteString("OUTFD=\"$2\"\n")
+	sb.WriteString("ZIPFILE=\"$3\"\n")
+	sb.WriteString("WORKDIR=\"/tmp/omniforge\"\n")
+	sb.WriteString("FLASHED=\"\"\n\n")
+
+	sb.WriteString("ui_print() {\n")
+	sb.WriteString("  if [ -n \"$OUTFD\" ] && [ -e \"/proc/self/fd/$OUTFD\" ]; then\n")
+	sb.WriteString("    printf 'ui_print %s\\nui_print\\n' \"$1\" > \"/proc/self/fd/$OUTFD\"\n")
+	sb.WriteString("  else\n")
+	sb.WriteString("    printf '%s\\n' \"$1\"\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("}\n\n")
+
+	sb.WriteString("cleanup() {\n")
+	sb.WriteString("  if [ -d \"$WORKDIR\" ]; then\n")
+	sb.WriteString("    rm -rf \"$WORKDIR\"\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("}\n\n")
+
+	sb.WriteString("abort() {\n")
+	sb.WriteString("  ui_print \"ERROR: $1\"\n")
+	sb.WriteString("  if [ -n \"$FLASHED\" ]; then\n")
+	sb.WriteString("    ui_print \"Already flashed partitions before failure: $FLASHED\"\n")
+	sb.WriteString("  else\n")
+	sb.WriteString("    ui_print \"No partitions were flashed before failure.\"\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  cleanup\n")
+	sb.WriteString("  exit 1\n")
+	sb.WriteString("}\n\n")
+
+	sb.WriteString("if [ -z \"$OUTFD\" ] || [ -z \"$ZIPFILE\" ]; then\n")
+	sb.WriteString("  abort \"Invalid recovery arguments (expected: update-binary <ver> <fd> <zip>).\"\n")
+	sb.WriteString("fi\n\n")
+	sb.WriteString("if [ ! -f \"$ZIPFILE\" ]; then\n")
+	sb.WriteString("  abort \"Zip package not found: $ZIPFILE\"\n")
+	sb.WriteString("fi\n\n")
+
+	sb.WriteString("ui_print \"========================================\"\n")
+	fmt.Fprintf(&sb, "ui_print %s\n", shellSingleQuote("OmniForge Porting Package: "+strings.TrimSpace(boardName)))
+	sb.WriteString("ui_print \"Custom Recovery Installer (TWRP / OrangeFox)\"\n")
+	sb.WriteString("ui_print \"========================================\"\n\n")
+
+	sb.WriteString("cleanup\n")
+	sb.WriteString("mkdir -p \"$WORKDIR\"\n")
+	sb.WriteString("if [ \"$?\" -ne 0 ]; then\n")
+	sb.WriteString("  abort \"Failed to create temp directory: $WORKDIR\"\n")
+	sb.WriteString("fi\n\n")
+
+	sb.WriteString("ui_print \"Extracting images/ to $WORKDIR ...\"\n")
+	sb.WriteString("unzip -o \"$ZIPFILE\" \"images/*\" -d \"$WORKDIR\"\n")
+	sb.WriteString("RC=\"$?\"\n")
+	sb.WriteString("if [ \"$RC\" -ne 0 ]; then\n")
+	sb.WriteString("  abort \"Failed to extract images/ from zip (unzip exit $RC).\"\n")
+	sb.WriteString("fi\n\n")
+
+	sb.WriteString("# Detect current A/B slot suffix via getprop, falling back to /dev/block/by-name/*_a probe.\n")
+	sb.WriteString("SLOT=\"$(getprop ro.boot.slot_suffix 2>/dev/null)\"\n")
+	sb.WriteString("case \"$SLOT\" in\n")
+	sb.WriteString("  a|b) SLOT=\"_$SLOT\" ;;\n")
+	sb.WriteString("  _a|_b) ;;\n")
+	sb.WriteString("  *) SLOT=\"\" ;;\n")
+	sb.WriteString("esac\n")
+	sb.WriteString("if [ -z \"$SLOT\" ]; then\n")
+	sb.WriteString("  if [ -e \"/dev/block/by-name/boot_a\" ] || [ -e \"/dev/block/by-name/system_a\" ] || [ -e \"/dev/block/by-name/vbmeta_a\" ]; then\n")
+	sb.WriteString("    SLOT=\"_a\"\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("fi\n\n")
+	sb.WriteString("if [ -n \"$SLOT\" ]; then\n")
+	sb.WriteString("  ui_print \"Detected A/B slot suffix: $SLOT\"\n")
+	sb.WriteString("else\n")
+	sb.WriteString("  ui_print \"Detected slot layout: A-only (no slot suffix)\"\n")
+	sb.WriteString("fi\n\n")
+
+	sb.WriteString("resolve_target() {\n")
+	sb.WriteString("  PART=\"$1\"\n")
+	sb.WriteString("  if [ \"$PART\" = \"super\" ]; then\n")
+	sb.WriteString("    if [ -e \"/dev/block/by-name/super\" ]; then\n")
+	sb.WriteString("      printf '%s' \"/dev/block/by-name/super\"\n")
+	sb.WriteString("      return 0\n")
+	sb.WriteString("    fi\n")
+	sb.WriteString("    return 1\n")
+	sb.WriteString("  fi\n\n")
+	sb.WriteString("  EFF_SLOT=\"$SLOT\"\n")
+	sb.WriteString("  if [ -z \"$EFF_SLOT\" ] && [ -e \"/dev/block/by-name/${PART}_a\" ]; then\n")
+	sb.WriteString("    EFF_SLOT=\"_a\"\n")
+	sb.WriteString("  fi\n\n")
+	sb.WriteString("  if [ -n \"$EFF_SLOT\" ] && [ -e \"/dev/block/by-name/${PART}${EFF_SLOT}\" ]; then\n")
+	sb.WriteString("    printf '%s' \"/dev/block/by-name/${PART}${EFF_SLOT}\"\n")
+	sb.WriteString("    return 0\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  if [ -e \"/dev/block/by-name/${PART}\" ]; then\n")
+	sb.WriteString("    printf '%s' \"/dev/block/by-name/${PART}\"\n")
+	sb.WriteString("    return 0\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  if [ -n \"$EFF_SLOT\" ] && [ -e \"/dev/block/mapper/${PART}${EFF_SLOT}\" ]; then\n")
+	sb.WriteString("    printf '%s' \"/dev/block/mapper/${PART}${EFF_SLOT}\"\n")
+	sb.WriteString("    return 0\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  if [ -e \"/dev/block/mapper/${PART}\" ]; then\n")
+	sb.WriteString("    printf '%s' \"/dev/block/mapper/${PART}\"\n")
+	sb.WriteString("    return 0\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  return 1\n")
+	sb.WriteString("}\n\n")
+
+	sb.WriteString("flash_partition() {\n")
+	sb.WriteString("  PART=\"$1\"\n")
+	sb.WriteString("  IMG_NAME=\"$2\"\n")
+	sb.WriteString("  SIZE_LABEL=\"$3\"\n")
+	sb.WriteString("  IMG_PATH=\"$WORKDIR/images/$IMG_NAME\"\n\n")
+	sb.WriteString("  if [ ! -f \"$IMG_PATH\" ]; then\n")
+	sb.WriteString("    abort \"Extracted image missing for partition '$PART': $IMG_PATH\"\n")
+	sb.WriteString("  fi\n\n")
+	sb.WriteString("  TARGET=\"$(resolve_target \"$PART\")\"\n")
+	sb.WriteString("  if [ \"$?\" -ne 0 ] || [ -z \"$TARGET\" ]; then\n")
+	sb.WriteString("    abort \"Target block device not found for partition '$PART' (checked /dev/block/by-name/${PART}${SLOT} and /dev/block/by-name/${PART}).\"\n")
+	sb.WriteString("  fi\n\n")
+	sb.WriteString("  ui_print \"Flashing $PART ($SIZE_LABEL) -> $TARGET ...\"\n")
+	sb.WriteString("  dd if=\"$IMG_PATH\" of=\"$TARGET\" bs=1048576\n")
+	sb.WriteString("  RC=\"$?\"\n")
+	sb.WriteString("  if [ \"$RC\" -ne 0 ]; then\n")
+	sb.WriteString("    abort \"dd failed while flashing '$PART' to '$TARGET' (exit $RC).\"\n")
+	sb.WriteString("  fi\n\n")
+	sb.WriteString("  if [ -n \"$FLASHED\" ]; then\n")
+	sb.WriteString("    FLASHED=\"$FLASHED, $PART\"\n")
+	sb.WriteString("  else\n")
+	sb.WriteString("    FLASHED=\"$PART\"\n")
+	sb.WriteString("  fi\n")
+	sb.WriteString("  ui_print \"OK: $PART flashed.\"\n")
+	sb.WriteString("}\n\n")
+
+	sb.WriteString("# Partition flash list\n")
+	for _, ent := range entries {
+		fmt.Fprintf(&sb, "flash_partition %s %s %s\n",
+			shellSingleQuote(ent.Part),
+			shellSingleQuote(ent.ImageName),
+			shellSingleQuote(ent.SizeLabel),
+		)
+	}
+	sb.WriteString("\nsync\n")
+	sb.WriteString("cleanup\n")
+	sb.WriteString("ui_print \"Done. Flashed partitions: $FLASHED\"\n")
+	sb.WriteString("exit 0\n")
+	return sb.String()
+}
+
+// ExportRecoveryZip packages selected partition images + an executable AnyKernel-style shell
+// update-binary installer into a custom Recovery (TWRP / OrangeFox) flashable zip.
 func ExportRecoveryZip(imagePaths []string, desiredZipPath, boardName string) (string, error) {
 	if len(imagePaths) == 0 {
 		return "", apperr.New(apperr.CodeInvalidPath, "导出卡刷包至少需要一个分区镜像。", "")
@@ -554,9 +725,15 @@ func ExportRecoveryZip(imagePaths []string, desiredZipPath, boardName string) (s
 	}
 	zw := zip.NewWriter(f)
 
-	var script strings.Builder
-	fmt.Fprintf(&script, "ui_print(\"OmniForge Porting Package: %s\");\n", strings.ReplaceAll(boardName, `"`, `'`))
+	entries := make([]recoveryPartitionEntry, 0, len(imagePaths))
 	for _, img := range imagePaths {
+		info, statErr := os.Stat(img)
+		if statErr != nil {
+			_ = zw.Close()
+			_ = f.Close()
+			_ = os.Remove(outPath)
+			return "", apperr.Wrap(apperr.CodeFileNotFound, "打包卡刷包时无法读取镜像文件。", img, statErr)
+		}
 		base := filepath.Base(img)
 		part := normalizePartName(base)
 		if err := addFileToZip(zw, img, "images/"+base, zip.Store); err != nil {
@@ -565,16 +742,31 @@ func ExportRecoveryZip(imagePaths []string, desiredZipPath, boardName string) (s
 			_ = os.Remove(outPath)
 			return "", err
 		}
-		fmt.Fprintf(&script, "ui_print(\"Flashing %s...\");\n", part)
-		fmt.Fprintf(&script, "package_extract_file(\"images/%s\", \"/dev/block/by-name/%s\");\n", base, part)
+		entries = append(entries, recoveryPartitionEntry{
+			Part:      part,
+			ImageName: base,
+			SizeLabel: sysinfo.FormatBytesHuman(uint64(max(int64(0), info.Size()))),
+		})
 	}
-	script.WriteString("ui_print(\"Done.\");\n")
 
-	if w, wErr := zw.Create("META-INF/com/google/android/updater-script"); wErr == nil {
-		_, _ = w.Write([]byte(script.String()))
+	updateBinary := buildRecoveryUpdateBinary(boardName, entries)
+	hdr := &zip.FileHeader{
+		Name:   "META-INF/com/google/android/update-binary",
+		Method: zip.Deflate,
 	}
-	if w, wErr := zw.Create("META-INF/com/google/android/update-binary"); wErr == nil {
-		_, _ = w.Write([]byte("#!/sbin/sh\n# OmniForge generated recovery installer stub\nOUTFD=$2\nZIPFILE=$3\necho \"ui_print OmniForge package ready\" > /proc/self/fd/$OUTFD\n"))
+	hdr.SetMode(0o755)
+	w, wErr := zw.CreateHeader(hdr)
+	if wErr != nil {
+		_ = zw.Close()
+		_ = f.Close()
+		_ = os.Remove(outPath)
+		return "", apperr.Wrap(apperr.CodeStateSaveFailed, "写入卡刷包 update-binary 失败。", outPath, wErr)
+	}
+	if _, wErr = w.Write([]byte(updateBinary)); wErr != nil {
+		_ = zw.Close()
+		_ = f.Close()
+		_ = os.Remove(outPath)
+		return "", apperr.Wrap(apperr.CodeStateSaveFailed, "写入卡刷包 update-binary 内容失败。", outPath, wErr)
 	}
 
 	if err := zw.Close(); err != nil {
@@ -590,6 +782,8 @@ func ExportRecoveryZip(imagePaths []string, desiredZipPath, boardName string) (s
 }
 
 // ExportFastbootFolder creates a fastboot-flashable directory containing images/ + flash_all.bat + flash_all.sh.
+// Both scripts flash the current active slot by default and accept optional slot arguments (a / b / all),
+// while keeping super partition un-suffixed.
 func ExportFastbootFolder(imagePaths []string, desiredDir, boardName string) (string, error) {
 	if len(imagePaths) == 0 {
 		return "", apperr.New(apperr.CodeInvalidPath, "导出线刷包至少需要一个分区镜像。", "")
@@ -603,11 +797,78 @@ func ExportFastbootFolder(imagePaths []string, desiredDir, boardName string) (st
 		return "", apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建线刷包输出目录。", imgDir, err)
 	}
 
+	safeBatBoard := sanitizeBatchText(boardName)
 	var bat, sh strings.Builder
+
 	bat.WriteString("@echo off\r\n")
-	fmt.Fprintf(&bat, "echo OmniForge Porting Fastboot Package: %s\r\n", boardName)
-	sh.WriteString("#!/usr/bin/env sh\nset -e\n")
-	fmt.Fprintf(&sh, "echo \"OmniForge Porting Fastboot Package: %s\"\n", strings.ReplaceAll(boardName, `"`, `'`))
+	bat.WriteString("setlocal\r\n")
+	fmt.Fprintf(&bat, "rem OmniForge Porting Fastboot Package: %s\r\n", safeBatBoard)
+	bat.WriteString("rem Slot usage (A/B & A-only):\r\n")
+	bat.WriteString("rem   flash_all.bat          -> flash current active slot (default)\r\n")
+	bat.WriteString("rem   flash_all.bat a        -> flash slot _a (fastboot flash <part>_a ...)\r\n")
+	bat.WriteString("rem   flash_all.bat b        -> flash slot _b (fastboot flash <part>_b ...)\r\n")
+	bat.WriteString("rem   flash_all.bat all      -> flash both slots (fastboot --slot=all flash <part> ...)\r\n")
+	bat.WriteString("rem Note: super partition has no slot suffix and is always flashed as \"fastboot flash super\".\r\n\r\n")
+	bat.WriteString("set \"SLOT_ARG=%~1\"\r\n")
+	bat.WriteString("set \"SLOT_SUFFIX=\"\r\n")
+	bat.WriteString("set \"SLOT_FLAG=\"\r\n")
+	bat.WriteString("if /I \"%SLOT_ARG%\"==\"a\" set \"SLOT_SUFFIX=_a\"\r\n")
+	bat.WriteString("if /I \"%SLOT_ARG%\"==\"_a\" set \"SLOT_SUFFIX=_a\"\r\n")
+	bat.WriteString("if /I \"%SLOT_ARG%\"==\"b\" set \"SLOT_SUFFIX=_b\"\r\n")
+	bat.WriteString("if /I \"%SLOT_ARG%\"==\"_b\" set \"SLOT_SUFFIX=_b\"\r\n")
+	bat.WriteString("if /I \"%SLOT_ARG%\"==\"all\" set \"SLOT_FLAG=--slot=all \"\r\n")
+	bat.WriteString("if not \"%SLOT_ARG%\"==\"\" if \"%SLOT_SUFFIX%\"==\"\" if \"%SLOT_FLAG%\"==\"\" (\r\n")
+	bat.WriteString("  echo Unsupported slot argument: %SLOT_ARG% ^(use: a, b, all, or omit for current slot^)\r\n")
+	bat.WriteString("  exit /b 1\r\n")
+	bat.WriteString(")\r\n\r\n")
+	fmt.Fprintf(&bat, "echo OmniForge Porting Fastboot Package: %s\r\n", safeBatBoard)
+	bat.WriteString("if not \"%SLOT_SUFFIX%\"==\"\" echo Target slot: %SLOT_SUFFIX%\r\n")
+	bat.WriteString("if not \"%SLOT_FLAG%\"==\"\" echo Target slot: all slots (--slot=all)\r\n")
+	bat.WriteString("if \"%SLOT_ARG%\"==\"\" echo Target slot: current active slot (default)\r\n\r\n")
+
+	sh.WriteString("#!/usr/bin/env sh\n")
+	fmt.Fprintf(&sh, "# OmniForge Porting Fastboot Package: %s\n", strings.ReplaceAll(boardName, "\n", " "))
+	sh.WriteString("# Slot usage (A/B & A-only):\n")
+	sh.WriteString("#   ./flash_all.sh          -> flash current active slot (default)\n")
+	sh.WriteString("#   ./flash_all.sh a        -> flash slot _a (fastboot flash <part>_a ...)\n")
+	sh.WriteString("#   ./flash_all.sh b        -> flash slot _b (fastboot flash <part>_b ...)\n")
+	sh.WriteString("#   ./flash_all.sh all      -> flash both slots (fastboot --slot=all flash <part> ...)\n")
+	sh.WriteString("# Note: super partition has no slot suffix and is always flashed as \"fastboot flash super\".\n\n")
+	sh.WriteString("SCRIPT_DIR=\"$(dirname \"$0\")\"\n")
+	sh.WriteString("SLOT_ARG=\"$1\"\n")
+	sh.WriteString("SLOT_SUFFIX=\"\"\n")
+	sh.WriteString("SLOT_MODE=\"current\"\n\n")
+	sh.WriteString("case \"$SLOT_ARG\" in\n")
+	sh.WriteString("  \"\") ;;\n")
+	sh.WriteString("  a|A|_a|_A) SLOT_SUFFIX=\"_a\"; SLOT_MODE=\"slot _a\" ;;\n")
+	sh.WriteString("  b|B|_b|_B) SLOT_SUFFIX=\"_b\"; SLOT_MODE=\"slot _b\" ;;\n")
+	sh.WriteString("  all|ALL) SLOT_MODE=\"all\" ;;\n")
+	sh.WriteString("  *)\n")
+	sh.WriteString("    echo \"Unsupported slot argument: $SLOT_ARG (use: a, b, all, or omit for current slot)\" >&2\n")
+	sh.WriteString("    exit 1\n")
+	sh.WriteString("    ;;\n")
+	sh.WriteString("esac\n\n")
+	sh.WriteString("flash_fb() {\n")
+	sh.WriteString("  PART=\"$1\"\n")
+	sh.WriteString("  IMG=\"$2\"\n")
+	sh.WriteString("  if [ \"$PART\" = \"super\" ]; then\n")
+	sh.WriteString("    echo \"Flashing super -> $IMG ...\"\n")
+	sh.WriteString("    fastboot flash super \"$SCRIPT_DIR/images/$IMG\"\n")
+	sh.WriteString("  elif [ \"$SLOT_MODE\" = \"all\" ]; then\n")
+	sh.WriteString("    echo \"Flashing $PART (all slots) -> $IMG ...\"\n")
+	sh.WriteString("    fastboot --slot=all flash \"$PART\" \"$SCRIPT_DIR/images/$IMG\"\n")
+	sh.WriteString("  else\n")
+	sh.WriteString("    echo \"Flashing ${PART}${SLOT_SUFFIX} -> $IMG ...\"\n")
+	sh.WriteString("    fastboot flash \"${PART}${SLOT_SUFFIX}\" \"$SCRIPT_DIR/images/$IMG\"\n")
+	sh.WriteString("  fi\n")
+	sh.WriteString("  RC=\"$?\"\n")
+	sh.WriteString("  if [ \"$RC\" -ne 0 ]; then\n")
+	sh.WriteString("    echo \"ERROR: fastboot failed on $PART (exit $RC).\" >&2\n")
+	sh.WriteString("    exit 1\n")
+	sh.WriteString("  fi\n")
+	sh.WriteString("}\n\n")
+	fmt.Fprintf(&sh, "echo %s\n", shellSingleQuote("OmniForge Porting Fastboot Package: "+strings.TrimSpace(boardName)))
+	sh.WriteString("echo \"Target slot: $SLOT_MODE\"\n")
 
 	for _, img := range imagePaths {
 		base := filepath.Base(img)
@@ -615,10 +876,15 @@ func ExportFastbootFolder(imagePaths []string, desiredDir, boardName string) (st
 		if err := copyFileSimple(img, filepath.Join(imgDir, base)); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&bat, "fastboot flash %s \"%%~dp0images\\%s\" || exit /b 1\r\n", part, base)
-		fmt.Fprintf(&sh, "fastboot flash %s \"$(dirname \"$0\")/images/%s\"\n", part, base)
+		if part == "super" {
+			fmt.Fprintf(&bat, "fastboot flash super \"%%~dp0images\\%s\" || exit /b 1\r\n", base)
+		} else {
+			fmt.Fprintf(&bat, "fastboot %%SLOT_FLAG%%flash %s%%SLOT_SUFFIX%% \"%%~dp0images\\%s\" || exit /b 1\r\n", part, base)
+		}
+		fmt.Fprintf(&sh, "flash_fb %s %s\n", shellSingleQuote(part), shellSingleQuote(base))
 	}
 	bat.WriteString("fastboot reboot\r\n")
+	bat.WriteString("endlocal\r\n")
 	sh.WriteString("fastboot reboot\n")
 
 	if err := os.WriteFile(filepath.Join(outDir, "flash_all.bat"), []byte(bat.String()), 0o644); err != nil {
