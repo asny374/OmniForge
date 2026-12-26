@@ -1,4 +1,10 @@
-import type { DiagnosticBundlePreview, PublicError, StagedUpdate, TaskSnapshot } from '../types/models';
+import type {
+  CloseRequestEvent,
+  DiagnosticBundlePreview,
+  PublicError,
+  StagedUpdate,
+  TaskSnapshot,
+} from '../types/models';
 import { esc, taskStatusLabel } from './format';
 
 export function renderAlertsHtml(
@@ -147,6 +153,49 @@ export function renderUpdateApplyDialogHtml(
         <div class="md3-dialog-actions">
           <button type="button" class="md3-btn md3-btn-outlined" data-action="cancel-update-apply" ${applying ? 'disabled' : ''}>暂不更新</button>
           <button type="button" class="md3-btn md3-btn-filled" data-action="confirm-update-apply" ${applying ? 'disabled' : ''}>${applying ? '正在启动更新…' : '立即退出并更新'}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+export function renderCloseConfirmDialogHtml(req: CloseRequestEvent, rememberChoice: boolean): string {
+  const isBusy = req.activeTasks > 0;
+  const isBusyOnly = req.reason === 'busy_exit';
+  const title = isBusy ? `当前有 ${req.activeTasks} 项后台任务正在运行` : '关闭窗口时要如何处理？';
+  const titles = (req.activeTaskTitles ?? []).slice(0, 5);
+  const moreCount = Math.max(0, (req.activeTaskTitles?.length ?? 0) - titles.length);
+
+  return `
+    <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="close-confirm-dlg-title">
+      <div class="md3-dialog">
+        <h3 id="close-confirm-dlg-title">${esc(title)}</h3>
+        ${
+          isBusy
+            ? `<p class="of-alert-error" style="margin:8px 0;">
+                直接退出将立即中断正在执行的打包/解包/移植任务，可能导致输出文件不完整。建议选择<strong>最小化到系统托盘</strong>让任务在后台安全跑完（完成后会自动弹窗提醒）。
+              </p>
+              ${
+                titles.length > 0
+                  ? `<ul style="margin:6px 0 10px; padding-left:18px; font-size:12.5px; color:var(--md-sys-color-on-surface-variant);">
+                      ${titles.map((t) => `<li>${esc(t)}</li>`).join('')}
+                      ${moreCount > 0 ? `<li>…以及其余 ${moreCount} 项排队任务</li>` : ''}
+                    </ul>`
+                  : ''
+              }`
+            : `<p>您可以将 OmniForge 最小化到系统托盘继续保持后台就绪，或直接完全退出程序。</p>`
+        }
+        ${
+          !isBusyOnly
+            ? `<label style="display:flex; align-items:center; gap:8px; margin:10px 0 6px; font-size:13px; cursor:pointer; user-select:none;">
+                <input type="checkbox" data-role="close-prompt-remember" ${rememberChoice ? 'checked' : ''} />
+                <span>记住我的选择，下次点击关闭按钮不再询问（可在设置中随时修改）</span>
+              </label>`
+            : ''
+        }
+        <div class="md3-dialog-actions" style="flex-wrap:wrap;">
+          <button type="button" class="md3-btn md3-btn-outlined" data-action="close-prompt-cancel">取消</button>
+          <button type="button" class="md3-btn md3-btn-danger" data-action="close-prompt-exit">${isBusy ? '强制中断并退出' : '完全退出程序'}</button>
+          <button type="button" class="md3-btn md3-btn-filled" data-action="close-prompt-hide">最小化到托盘后台运行</button>
         </div>
       </div>
     </div>`;

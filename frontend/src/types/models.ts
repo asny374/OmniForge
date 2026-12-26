@@ -44,6 +44,22 @@ export interface UpdatesConfig {
   checkOnStartup: boolean;
 }
 
+export type CloseAction = 'minimize_to_tray' | 'ask' | 'exit';
+
+export interface BehaviorConfig {
+  closeAction: CloseAction;
+  confirmExitWhenBusy: boolean;
+  notifyOnBackgroundTask: boolean;
+  showMinimizeTip: boolean;
+}
+
+export interface CloseRequestEvent {
+  reason: 'close_ask' | 'busy_exit';
+  activeTasks: number;
+  activeTaskTitles?: string[];
+  fromTray?: boolean;
+}
+
 export interface GlobalSettings {
   schemaVersion: number;
   appearance: AppearanceConfig;
@@ -51,6 +67,7 @@ export interface GlobalSettings {
   logging: LoggingConfig;
   paths: PathsConfig;
   updates: UpdatesConfig;
+  behavior?: BehaviorConfig;
 }
 
 export interface UpdateCheckResult {

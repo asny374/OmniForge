@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -129,6 +130,12 @@ type Service struct {
 	updateLauncher     func(updater.ApplyPlan) error
 	urlOpener          func(string) error
 	appQuitFn          func()
+
+	trayMu           sync.Mutex
+	tray             *systemTray
+	windowHidden     atomic.Bool
+	forceQuit        atomic.Bool
+	minimizeTipShown atomic.Bool
 }
 
 // NewService initializes core engines anchored at dataRoot.
@@ -337,11 +344,13 @@ func (s *Service) Startup(ctx context.Context) {
 		}
 	}
 
+	s.initSystemTray()
 	s.logger.Info("gui", "Wails WebView2 桌面视图已就绪", "MD3 Monet shell connected")
 }
 
 // Shutdown gracefully stops background workers and flushes application logs on exit.
 func (s *Service) Shutdown(_ context.Context) {
+	s.closeSystemTray()
 	s.workspaceMu.Lock()
 	defer s.workspaceMu.Unlock()
 	s.logger.Info("boot", "正在关闭 OmniForge 后台任务队列与日志服务", "")

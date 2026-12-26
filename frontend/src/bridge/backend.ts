@@ -11,6 +11,7 @@ import type {
   BootRepackDirRequest,
   BootWorkDirSummary,
   BootstrapState,
+  CloseRequestEvent,
   DataCleanupResult,
   DataCleanupSummary,
   DebloatChecklistExport,
@@ -118,6 +119,9 @@ interface WailsServiceBinding {
   OpenExistingDirectory(dirPath: string): Promise<ApiResponse<string>>;
   OpenAppDirectory(): Promise<ApiResponse<string>>;
   OpenExternalURL(rawURL: string): Promise<ApiResponse<string>>;
+  HideToTray(): Promise<ApiResponse<boolean>>;
+  ShowMainWindow(): Promise<ApiResponse<boolean>>;
+  QuitApp(force: boolean): Promise<ApiResponse<boolean>>;
   CheckForUpdates(): Promise<ApiResponse<UpdateCheckResult>>;
   DownloadUpdate(req: DownloadUpdateRequest): Promise<ApiResponse<string>>;
   GetStagedUpdate(): Promise<ApiResponse<StagedUpdate | null>>;
@@ -1113,5 +1117,19 @@ export const Backend = {
   onPortingUpdated(cb: (board: PortingBoard) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};
     return window.runtime.EventsOn('porting:updated', (data) => cb(data as PortingBoard));
+  },
+
+  hideToTray: () => getService().HideToTray(),
+  showMainWindow: () => getService().ShowMainWindow(),
+  quitApp: (force = false) => getService().QuitApp(force),
+
+  onCloseRequested(cb: (ev: CloseRequestEvent) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('app:close-requested', (data) => cb(data as CloseRequestEvent));
+  },
+
+  onTrayAction(cb: (action: string) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('tray:action', (data) => cb(String(data ?? '')));
   },
 };

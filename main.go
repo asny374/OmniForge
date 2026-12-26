@@ -31,7 +31,7 @@ func resolveDataRoot() string {
 	return filepath.Join(wd, "OmniForge_Data")
 }
 
-const appWindowTitle = "OmniForge 安卓改包工作台"
+const appWindowTitle = app.AppWindowTitle
 
 func main() {
 	dataRoot := resolveDataRoot()
@@ -42,8 +42,9 @@ func main() {
 
 	instLock, alreadyRunning, lockErr := sysinfo.AcquireSingleInstance(dataRoot)
 	if lockErr == nil && alreadyRunning {
-		sysinfo.ShowInfoMessageBox("OmniForge", "OmniForge 已在运行。为防止同时写入同一数据目录，点击确定后将切换至已有窗口。")
-		sysinfo.FocusExistingWindow(appWindowTitle)
+		if !sysinfo.FocusExistingWindow(appWindowTitle) {
+			sysinfo.ShowInfoMessageBox("OmniForge", "OmniForge 已在后台运行，请从任务栏或系统托盘恢复已有窗口。")
+		}
 		os.Exit(0)
 	}
 	if instLock != nil {
@@ -79,6 +80,7 @@ func main() {
 		},
 		BackgroundColour: &options.RGBA{R: 18, G: 19, B: 22, A: 255},
 		OnStartup:        svc.Startup,
+		OnBeforeClose:    svc.BeforeClose,
 		OnShutdown:       svc.Shutdown,
 		DragAndDrop: &options.DragAndDrop{
 			EnableFileDrop:     true,

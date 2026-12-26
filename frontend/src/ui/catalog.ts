@@ -329,6 +329,14 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     keywords: 'settings theme dark monet factory reset 设置 深色 莫奈 出厂 命名模板',
   },
   {
+    id: 'tray-behavior',
+    title: '关闭按钮行为与系统托盘（后台继续运行）',
+    groupLabel: '独立模块',
+    zone: 'settings',
+    anchor: 'settings-behavior',
+    keywords: 'tray minimize close background exit 托盘 最小化 关闭 后台 运行 退出 提醒',
+  },
+  {
     id: 'updates',
     title: '程序版本与检查更新（原地安全更新）',
     groupLabel: '独立模块',

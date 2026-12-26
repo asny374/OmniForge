@@ -22,12 +22,14 @@ var (
 	user32DLL             = windows.NewLazySystemDLL("user32.dll")
 	procFindWindowW       = user32DLL.NewProc("FindWindowW")
 	procIsIconic          = user32DLL.NewProc("IsIconic")
+	procIsWindowVisible   = user32DLL.NewProc("IsWindowVisible")
 	procShowWindow        = user32DLL.NewProc("ShowWindow")
 	procSetForegroundWnd  = user32DLL.NewProc("SetForegroundWindow")
 	procMessageBoxW       = user32DLL.NewProc("MessageBoxW")
 )
 
 const (
+	swShow            = 5
 	swRestore         = 9
 	mbOK              = 0x00000000
 	mbIconInformation = 0x00000040
@@ -75,7 +77,8 @@ func (l *InstanceLock) Release() {
 	l.handle = 0
 }
 
-// FocusExistingWindow restores and brings an existing top-level window matching title to the foreground.
+// FocusExistingWindow restores (including hidden system-tray windows) and brings
+// an existing top-level window matching title to the foreground.
 func FocusExistingWindow(title string) bool {
 	if strings.TrimSpace(title) == "" {
 		return false
@@ -88,12 +91,33 @@ func FocusExistingWindow(title string) bool {
 	if hwnd == 0 {
 		return false
 	}
+	visible, _, _ := procIsWindowVisible.Call(hwnd)
+	if visible == 0 {
+		_, _, _ = procShowWindow.Call(hwnd, swShow)
+	}
 	iconic, _, _ := procIsIconic.Call(hwnd)
 	if iconic != 0 {
 		_, _, _ = procShowWindow.Call(hwnd, swRestore)
 	}
 	_, _, _ = procSetForegroundWnd.Call(hwnd)
 	return true
+}
+
+// IsWindowVisibleByTitle reports whether a top-level window with the given title exists and is visible.
+func IsWindowVisibleByTitle(title string) bool {
+	if strings.TrimSpace(title) == "" {
+		return false
+	}
+	titlePtr, err := windows.UTF16PtrFromString(title)
+	if err != nil {
+		return false
+	}
+	hwnd, _, _ := procFindWindowW.Call(0, uintptr(unsafe.Pointer(titlePtr)))
+	if hwnd == 0 {
+		return false
+	}
+	visible, _, _ := procIsWindowVisible.Call(hwnd)
+	return visible != 0
 }
 
 // ShowInfoMessageBox displays a native Windows information dialog.

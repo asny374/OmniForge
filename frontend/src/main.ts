@@ -17,6 +17,7 @@ import type {
   BootRepackExport,
   BootWorkDirSummary,
   BootstrapState,
+  CloseRequestEvent,
   CompositeBatchExport,
   CompositeExport,
   CompositeReplaceExport,
@@ -114,6 +115,7 @@ import {
 import {
   buildFooterInnerHtml,
   renderAlertsHtml,
+  renderCloseConfirmDialogHtml,
   renderDiagnosticExportDialogHtml,
   renderFactoryDialogHtml,
   renderResetDialogHtml,
@@ -244,6 +246,8 @@ export class OmniForgeApp {
   private alertAnimatePending = false;
   public showResetConfirm = false;
   public showFactoryConfirm = false;
+  public closePrompt: CloseRequestEvent | null = null;
+  public closePromptRemember = false;
   public factoryResetting = false;
   public factoryError = '';
   public factoryConfirmText = '';
@@ -1239,6 +1243,21 @@ export class OmniForgeApp {
         }
       });
 
+      Backend.onCloseRequested((ev) => {
+        this.closePrompt = ev;
+        this.closePromptRemember = false;
+        this.render();
+      });
+
+      Backend.onTrayAction((action) => {
+        if (action === 'check_updates') {
+          this.activeZone = 'settings';
+          this.highlightedAnchor = 'settings-updates';
+          this.render();
+          void this.checkForUpdates(false);
+        }
+      });
+
       // First paint IMMEDIATELY after Phase 1
       this.render();
 
@@ -1951,6 +1970,11 @@ export class OmniForgeApp {
                     </button>`
                   : ''
               }
+              <button type="button" class="of-icon-btn" data-action="quick-hide-tray"
+                title="最小化到系统托盘（后台继续运行）"
+                aria-label="最小化到系统托盘">
+                ${NAV_ICONS.tray}
+              </button>
               <button type="button" class="of-icon-btn" data-action="quick-toggle-theme"
                 title="切换浅色 / 深色模式（当前：${this.monet.isDark ? '深色' : '浅色'} · ${esc(this.monet.seedHex)}）"
                 aria-label="切换浅色或深色模式">
@@ -1983,6 +2007,7 @@ export class OmniForgeApp {
       ${this.showFactoryConfirm ? renderFactoryDialogHtml(this.factoryError, this.factoryResetting, this.factoryConfirmText) : ''}
       ${this.diagExportPreview ? renderDiagnosticExportDialogHtml(this.diagExportPreview, this.diagExporting) : ''}
       ${this.showUpdateApplyConfirm && this.stagedUpdate ? renderUpdateApplyDialogHtml(this.stagedUpdate, this.state.installDir || '', this.state.dataRoot, this.updateApplying) : ''}
+      ${this.closePrompt ? renderCloseConfirmDialogHtml(this.closePrompt, this.closePromptRemember) : ''}
       ${this.droppedAnalysis ? this.renderDroppedFileModalHtml(this.droppedAnalysis) : ''}
     `;
 
@@ -5412,6 +5437,59 @@ export class OmniForgeApp {
         this.render();
         this.showError({ code: 'OF-9002', userMessage: err instanceof Error ? err.message : '导出诊断包失败。' });
       }
+    });
+
+    root.querySelector('[data-action="quick-hide-tray"]')?.addEventListener('click', async () => {
+      const res = await Backend.hideToTray();
+      if (!res.ok && res.error) this.showError(res.error);
+    });
+
+    root.querySelector<HTMLInputElement>('[data-role="close-prompt-remember"]')?.addEventListener('change', (ev) => {
+      this.closePromptRemember = (ev.currentTarget as HTMLInputElement).checked;
+    });
+
+    root.querySelector('[data-action="close-prompt-cancel"]')?.addEventListener('click', () => {
+      this.closePrompt = null;
+      this.closePromptRemember = false;
+      this.render();
+    });
+
+    root.querySelector('[data-action="close-prompt-hide"]')?.addEventListener('click', async () => {
+      const remember = this.closePromptRemember && this.closePrompt?.reason === 'close_ask';
+      this.closePrompt = null;
+      this.closePromptRemember = false;
+      this.render();
+      if (remember) {
+        await this.saveSettings((d) => {
+          d.behavior = {
+            closeAction: 'minimize_to_tray',
+            confirmExitWhenBusy: d.behavior?.confirmExitWhenBusy ?? true,
+            notifyOnBackgroundTask: d.behavior?.notifyOnBackgroundTask ?? true,
+            showMinimizeTip: d.behavior?.showMinimizeTip ?? true,
+          };
+        });
+      }
+      const res = await Backend.hideToTray();
+      if (!res.ok && res.error) this.showError(res.error);
+    });
+
+    root.querySelector('[data-action="close-prompt-exit"]')?.addEventListener('click', async () => {
+      const remember = this.closePromptRemember && this.closePrompt?.reason === 'close_ask';
+      this.closePrompt = null;
+      this.closePromptRemember = false;
+      this.render();
+      if (remember) {
+        await this.saveSettings((d) => {
+          d.behavior = {
+            closeAction: 'exit',
+            confirmExitWhenBusy: d.behavior?.confirmExitWhenBusy ?? true,
+            notifyOnBackgroundTask: d.behavior?.notifyOnBackgroundTask ?? true,
+            showMinimizeTip: d.behavior?.showMinimizeTip ?? true,
+          };
+        });
+      }
+      const res = await Backend.quitApp(true);
+      if (!res.ok && res.error) this.showError(res.error);
     });
 
     root.querySelector('[data-action="ask-reset"]')?.addEventListener('click', () => {

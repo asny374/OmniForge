@@ -207,6 +207,7 @@ func (s *Service) ApplyStagedUpdate() Response[bool] {
 
 	go func() {
 		time.Sleep(250 * time.Millisecond)
+		s.forceQuit.Store(true)
 		if quitFn != nil {
 			quitFn()
 			return

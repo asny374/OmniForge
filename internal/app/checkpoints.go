@@ -113,6 +113,7 @@ func (s *Service) onTaskSnapshot(snap taskqueue.TaskSnapshot) {
 	if snap.Status == taskqueue.StatusCancelled && snap.StartedAt == "" {
 		s.handleQueuedCheckpointCancel(snap.ID)
 	}
+	s.updateTrayForTask(snap)
 }
 
 func (s *Service) handleQueuedCheckpointCancel(taskID string) {

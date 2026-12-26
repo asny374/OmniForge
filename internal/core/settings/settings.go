@@ -96,6 +96,33 @@ type UpdatesConfig struct {
 	CheckOnStartup bool `yaml:"check_on_startup" json:"checkOnStartup"`
 }
 
+// CloseAction defines what happens when the user clicks the window close button (X).
+type CloseAction string
+
+const (
+	CloseActionMinimizeToTray CloseAction = "minimize_to_tray"
+	CloseActionAsk            CloseAction = "ask"
+	CloseActionExit           CloseAction = "exit"
+)
+
+// BehaviorConfig stores window close, system tray, and background task notification behavior.
+type BehaviorConfig struct {
+	CloseAction            CloseAction `yaml:"close_action" json:"closeAction"`
+	ConfirmExitWhenBusy    bool        `yaml:"confirm_exit_when_busy" json:"confirmExitWhenBusy"`
+	NotifyOnBackgroundTask bool        `yaml:"notify_on_background_task" json:"notifyOnBackgroundTask"`
+	ShowMinimizeTip        bool        `yaml:"show_minimize_tip" json:"showMinimizeTip"`
+}
+
+// DefaultBehaviorConfig returns the default window/tray behavior preferences.
+func DefaultBehaviorConfig() BehaviorConfig {
+	return BehaviorConfig{
+		CloseAction:            CloseActionMinimizeToTray,
+		ConfirmExitWhenBusy:    true,
+		NotifyOnBackgroundTask: true,
+		ShowMinimizeTip:        true,
+	}
+}
+
 // GlobalSettings is persisted as human-readable YAML on disk.
 type GlobalSettings struct {
 	SchemaVersion  int              `yaml:"schema_version" json:"schemaVersion"`
@@ -104,6 +131,7 @@ type GlobalSettings struct {
 	Logging        LoggingConfig    `yaml:"logging" json:"logging"`
 	Paths          PathsConfig      `yaml:"paths" json:"paths"`
 	Updates        UpdatesConfig    `yaml:"updates" json:"updates"`
+	Behavior       BehaviorConfig   `yaml:"behavior" json:"behavior"`
 }
 
 var hexColorRegex = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
@@ -136,6 +164,7 @@ func DefaultSettings(baseDataDir string) GlobalSettings {
 		Updates: UpdatesConfig{
 			CheckOnStartup: true,
 		},
+		Behavior: DefaultBehaviorConfig(),
 	}
 }
 
@@ -214,6 +243,14 @@ func ValidateAndNormalize(s *GlobalSettings, baseDataDir string) error {
 	}
 	if strings.TrimSpace(s.Paths.OutputNameTemplate) == "" {
 		s.Paths.OutputNameTemplate = defaults.Paths.OutputNameTemplate
+	}
+
+	switch s.Behavior.CloseAction {
+	case CloseActionMinimizeToTray, CloseActionAsk, CloseActionExit:
+	case "":
+		s.Behavior.CloseAction = CloseActionMinimizeToTray
+	default:
+		return apperr.New(apperr.CodeConfigParseFailed, "不支持的关闭按钮行为（可选 minimize_to_tray / ask / exit）。", fmt.Sprintf("close_action=%q", s.Behavior.CloseAction))
 	}
 
 	return nil
@@ -339,6 +376,7 @@ func LoadOrCreate(configPath, baseDataDir string) (*Manager, error) {
 		Updates: UpdatesConfig{
 			CheckOnStartup: true,
 		},
+		Behavior: DefaultBehaviorConfig(),
 	}
 	if err := yaml.Unmarshal(data, &parsed); err != nil {
 		return nil, apperr.Wrap(apperr.CodeConfigParseFailed, "全局设置文件 YAML 格式错误，请检查语法或恢复默认设置。", fmt.Sprintf("path=%s", cleanedPath), err)

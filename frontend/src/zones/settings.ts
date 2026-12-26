@@ -1,6 +1,6 @@
 import { Backend } from '../bridge/backend';
 import type { OmniForgeApp } from '../main';
-import type { ThemeMode } from '../types/models';
+import type { CloseAction, ThemeMode } from '../types/models';
 import { SEED_PRESETS } from '../ui/catalog';
 import { esc, formatBytes, pathRowHtml, sourceBadgeHtml, swatchRowHtml } from '../ui/format';
 
@@ -132,6 +132,12 @@ export function renderSettingsZone(app: OmniForgeApp): string {
   const cfg = st.settings;
   const eff = st.effective;
   const monet = app.monet!;
+  const behavior = cfg.behavior ?? {
+    closeAction: 'minimize_to_tray' as CloseAction,
+    confirmExitWhenBusy: true,
+    notifyOnBackgroundTask: true,
+    showMinimizeTip: true,
+  };
 
   return `
     <!-- 1. MD3 Monet Dynamic Color & Dark Mode -->
@@ -369,6 +375,79 @@ export function renderSettingsZone(app: OmniForgeApp): string {
       ${renderUpdateStatusPanelHtml(app)}
     </div>
 
+    <!-- 5.5 Window Close & System Tray Behavior -->
+    <div class="md3-card" id="settings-behavior">
+      <div class="md3-card-header">
+        <div>
+          <h2 class="md3-card-title">窗口关闭与系统托盘</h2>
+          <p class="md3-card-desc">配置点击窗口关闭按钮 (×) 时的行为、后台任务退出保护与托盘完成通知。</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="hide-to-tray">立即最小化到托盘</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="quit-app">完全退出程序</button>
+        </div>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">点击窗口关闭按钮 (×) 时</div>
+          <div class="of-setting-sub">最小化到托盘后，所有解包/回打包/移植与设备日志采集任务都会继续在后台运行；单击托盘图标或重新双击程序即可恢复窗口。</div>
+        </div>
+        <div class="md3-segmented" role="group" aria-label="关闭按钮行为">
+          ${(
+            [
+              ['minimize_to_tray', '最小化到托盘'],
+              ['ask', '每次询问'],
+              ['exit', '直接退出'],
+            ] as Array<[CloseAction, string]>
+          )
+            .map(
+              ([val, label]) => `
+            <button type="button" data-close-action="${val}" class="${behavior.closeAction === val ? 'selected' : ''}">
+              ${label}
+            </button>`,
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">有后台任务运行时，退出前二次确认</div>
+          <div class="of-setting-sub">即使设为「直接退出」或从托盘右键点击退出，只要队列中仍有运行/排队中的任务，也会先弹窗提示改用托盘后台运行。</div>
+        </div>
+        <label class="md3-switch">
+          <input type="checkbox" data-role="behavior-confirm-busy" ${behavior.confirmExitWhenBusy ? 'checked' : ''} />
+          <span class="md3-switch-track"></span>
+          <span class="md3-switch-thumb"></span>
+        </label>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">后台任务完成或失败时发送托盘气泡提醒</div>
+          <div class="of-setting-sub">窗口隐藏到系统托盘期间，任务结束将自动弹出 Windows 系统通知，点击通知即可恢复主窗口。</div>
+        </div>
+        <label class="md3-switch">
+          <input type="checkbox" data-role="behavior-notify-task" ${behavior.notifyOnBackgroundTask ? 'checked' : ''} />
+          <span class="md3-switch-track"></span>
+          <span class="md3-switch-thumb"></span>
+        </label>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">每次启动首次最小化到托盘时显示提醒</div>
+          <div class="of-setting-sub">首次隐藏至系统托盘时弹出一次提示，避免误以为程序已关闭。</div>
+        </div>
+        <label class="md3-switch">
+          <input type="checkbox" data-role="behavior-minimize-tip" ${behavior.showMinimizeTip ? 'checked' : ''} />
+          <span class="md3-switch-track"></span>
+          <span class="md3-switch-thumb"></span>
+        </label>
+      </div>
+    </div>
+
     <!-- 6. OmniForge_Data Subdirectory Usage & Safe Cleanup -->
     <div class="md3-card" id="settings-cleanup">
       <div class="md3-card-header">
@@ -595,6 +674,58 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
         d.updates.checkOnStartup = checked;
       }
     });
+  });
+
+  const ensureBehavior = (d: NonNullable<typeof app.state>['settings']) => {
+    if (!d.behavior) {
+      d.behavior = {
+        closeAction: 'minimize_to_tray',
+        confirmExitWhenBusy: true,
+        notifyOnBackgroundTask: true,
+        showMinimizeTip: true,
+      };
+    }
+    return d.behavior;
+  };
+
+  root.querySelectorAll<HTMLButtonElement>('[data-close-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.dataset.closeAction as CloseAction;
+      void app.saveSettings((d) => {
+        ensureBehavior(d).closeAction = action;
+      });
+    });
+  });
+
+  root.querySelector<HTMLInputElement>('[data-role="behavior-confirm-busy"]')?.addEventListener('change', (ev) => {
+    const checked = (ev.target as HTMLInputElement).checked;
+    void app.saveSettings((d) => {
+      ensureBehavior(d).confirmExitWhenBusy = checked;
+    });
+  });
+
+  root.querySelector<HTMLInputElement>('[data-role="behavior-notify-task"]')?.addEventListener('change', (ev) => {
+    const checked = (ev.target as HTMLInputElement).checked;
+    void app.saveSettings((d) => {
+      ensureBehavior(d).notifyOnBackgroundTask = checked;
+    });
+  });
+
+  root.querySelector<HTMLInputElement>('[data-role="behavior-minimize-tip"]')?.addEventListener('change', (ev) => {
+    const checked = (ev.target as HTMLInputElement).checked;
+    void app.saveSettings((d) => {
+      ensureBehavior(d).showMinimizeTip = checked;
+    });
+  });
+
+  root.querySelector('[data-action="hide-to-tray"]')?.addEventListener('click', async () => {
+    const res = await Backend.hideToTray();
+    if (!res.ok && res.error) app.showError(res.error);
+  });
+
+  root.querySelector('[data-action="quit-app"]')?.addEventListener('click', async () => {
+    const res = await Backend.quitApp(false);
+    if (!res.ok && res.error) app.showError(res.error);
   });
 
   root.querySelector('[data-action="check-updates"]')?.addEventListener('click', () => {
