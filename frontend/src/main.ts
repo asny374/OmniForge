@@ -240,6 +240,8 @@ export class OmniForgeApp {
   public bannerError: PublicError | null = null;
   public bannerNotice: string | null = null;
   public startupNotice: string | null = null;
+  private bannerNoticeTimer: number | null = null;
+  private alertAnimatePending = false;
   public showResetConfirm = false;
   public showFactoryConfirm = false;
   public factoryResetting = false;
@@ -1373,9 +1375,40 @@ export class OmniForgeApp {
     applyMonetThemeToDocument(this.monet);
   }
 
+  private clearBannerNoticeTimer(): void {
+    if (this.bannerNoticeTimer !== null) {
+      window.clearTimeout(this.bannerNoticeTimer);
+      this.bannerNoticeTimer = null;
+    }
+  }
+
+  private scheduleBannerNoticeAutoDismiss(delayMs = 4800): void {
+    this.clearBannerNoticeTimer();
+    if (!this.bannerNotice || this.bannerError) return;
+    this.bannerNoticeTimer = window.setTimeout(() => {
+      this.bannerNoticeTimer = null;
+      if (!this.bannerNotice || this.bannerError) return;
+      const toast = document.querySelector<HTMLElement>(
+        '[data-role="alerts-host"] .of-alert-info:not([role="status"])',
+      );
+      if (toast) {
+        toast.classList.add('of-toast-leaving');
+        window.setTimeout(() => {
+          this.bannerNotice = null;
+          this.renderAlertsOnly();
+        }, 180);
+      } else {
+        this.bannerNotice = null;
+        this.renderAlertsOnly();
+      }
+    }, delayMs);
+  }
+
   public showError(err: PublicError): void {
+    this.clearBannerNoticeTimer();
     this.bannerError = err;
     this.bannerNotice = null;
+    this.alertAnimatePending = true;
     if (this.shouldPreserveEmbeddedViewer()) {
       this.renderAlertsOnly();
     } else {
@@ -1386,6 +1419,8 @@ export class OmniForgeApp {
   public showNotice(msg: string): void {
     this.bannerNotice = msg;
     this.bannerError = null;
+    this.alertAnimatePending = true;
+    this.scheduleBannerNoticeAutoDismiss(4800);
     if (this.shouldPreserveEmbeddedViewer()) {
       this.renderAlertsOnly();
     } else {
@@ -1394,15 +1429,48 @@ export class OmniForgeApp {
   }
 
   public renderAlertsWithJumpHtml(): string {
-    const base = renderAlertsHtml(this.bannerError, this.bannerNotice, this.startupNotice);
-    if (!this.bannerError) return base;
-    return base.replace(
-      '<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dismiss-alert">关闭</button>',
-      `<div class="of-super-controls" style="flex-shrink:0;">
-        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="jump-error-log">定位底层日志</button>
-        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dismiss-alert">关闭</button>
-      </div>`,
-    );
+    const animate = this.alertAnimatePending;
+    this.alertAnimatePending = false;
+    let base = renderAlertsHtml(this.bannerError, this.bannerNotice, this.startupNotice);
+    if (this.bannerError) {
+      base = base.replace(
+        '<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dismiss-alert">关闭</button>',
+        `<div class="of-super-controls" style="flex-shrink:0;">
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="jump-error-log">定位底层日志</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="dismiss-alert">关闭</button>
+        </div>`,
+      );
+    }
+    if (animate && base) {
+      base = base
+        .replace('class="of-alert-error"', 'class="of-alert-error of-toast-enter"')
+        .replace(/class="of-alert-info"(?! role="status")/, 'class="of-alert-info of-toast-enter"');
+    }
+    return base;
+  }
+
+  private bindAlertToastHost(host: HTMLElement): void {
+    host.onmouseenter = () => {
+      this.clearBannerNoticeTimer();
+    };
+    host.onmouseleave = () => {
+      if (this.bannerNotice && !this.bannerError) {
+        this.scheduleBannerNoticeAutoDismiss(2400);
+      }
+    };
+    host.querySelector('[data-action="jump-error-log"]')?.addEventListener('click', () => {
+      this.jumpToErrorLog(this.bannerError?.code);
+    });
+    host.querySelector('[data-action="dismiss-startup-notice"]')?.addEventListener('click', () => {
+      this.startupNotice = null;
+      this.renderAlertsOnly();
+    });
+    host.querySelector('[data-action="dismiss-alert"]')?.addEventListener('click', () => {
+      this.clearBannerNoticeTimer();
+      this.bannerError = null;
+      this.bannerNotice = null;
+      this.renderAlertsOnly();
+    });
   }
 
   public jumpToErrorLog(errorCode?: string): void {
@@ -1428,18 +1496,7 @@ export class OmniForgeApp {
     const host = document.querySelector<HTMLElement>('[data-role="alerts-host"]');
     if (!host) return;
     host.innerHTML = this.renderAlertsWithJumpHtml();
-    host.querySelector('[data-action="jump-error-log"]')?.addEventListener('click', () => {
-      this.jumpToErrorLog(this.bannerError?.code);
-    });
-    host.querySelector('[data-action="dismiss-startup-notice"]')?.addEventListener('click', () => {
-      this.startupNotice = null;
-      this.renderAlertsOnly();
-    });
-    host.querySelector('[data-action="dismiss-alert"]')?.addEventListener('click', () => {
-      this.bannerError = null;
-      this.bannerNotice = null;
-      this.renderAlertsOnly();
-    });
+    this.bindAlertToastHost(host);
   }
 
   public switchZone(zone: NavZone): void {
@@ -1912,7 +1969,6 @@ export class OmniForgeApp {
 
           <section class="of-scroll-content" data-role="zone-body">
             <div class="of-zone-container ${this.activeZone === 'app_logs' || this.activeZone === 'device_log' || this.activeZone === 'porting' ? 'of-zone-wide' : ''}">
-              <div data-role="alerts-host">${this.renderAlertsWithJumpHtml()}</div>
               ${this.activeZone === 'app_logs' ? '<div data-role="logviewer-mount" style="flex:1; display:flex; flex-direction:column;"></div>' : this.renderZoneContentHtml()}
             </div>
           </section>
@@ -1922,6 +1978,7 @@ export class OmniForgeApp {
           </footer>
         </main>
       </div>
+      <div class="of-toast-stack" data-role="alerts-host" aria-live="polite">${this.renderAlertsWithJumpHtml()}</div>
       ${this.showResetConfirm ? renderResetDialogHtml() : ''}
       ${this.showFactoryConfirm ? renderFactoryDialogHtml(this.factoryError, this.factoryResetting, this.factoryConfirmText) : ''}
       ${this.diagExportPreview ? renderDiagnosticExportDialogHtml(this.diagExportPreview, this.diagExporting) : ''}
@@ -4290,20 +4347,10 @@ export class OmniForgeApp {
       if (res.ok && res.data) this.appLogViewer.setEntries(res.data);
     });
 
-    root.querySelector('[data-action="jump-error-log"]')?.addEventListener('click', () => {
-      this.jumpToErrorLog(this.bannerError?.code);
-    });
-
-    root.querySelector('[data-action="dismiss-startup-notice"]')?.addEventListener('click', () => {
-      this.startupNotice = null;
-      this.render();
-    });
-
-    root.querySelector('[data-action="dismiss-alert"]')?.addEventListener('click', () => {
-      this.bannerError = null;
-      this.bannerNotice = null;
-      this.render();
-    });
+    const alertsHost = root.querySelector<HTMLElement>('[data-role="alerts-host"]');
+    if (alertsHost) {
+      this.bindAlertToastHost(alertsHost);
+    }
 
     // Projects Zone actions
     root.querySelector('[data-action="refresh-disk"]')?.addEventListener('click', async () => {

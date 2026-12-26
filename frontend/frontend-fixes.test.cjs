@@ -1407,6 +1407,12 @@ function testPortingKanbanBoardRegressions() {
     /\.of-kanban-columns\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(224px,\s*1fr\)\);/,
     'Kanban 4 columns must fit 150% DPI narrow windows',
   );
+  assert.match(
+    css,
+    /\.of-toast-stack\s*\{[^}]*position:\s*fixed;/,
+    'Notifications must float as fixed top heads-up toast',
+  );
+  assert.match(css, /@keyframes\s+ofToastDropDown/, 'Heads-up toast must animate drop-down');
   console.log('Porting Kanban Board regression checks passed');
 }
 
