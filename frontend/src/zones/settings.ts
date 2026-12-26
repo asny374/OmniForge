@@ -16,6 +16,20 @@ function renderUpdateStatusPanelHtml(app: OmniForgeApp): string {
     return `<div class="of-setting-sub" style="margin-top:12px;">正在连接 GitHub Releases 检查最新版本…</div>`;
   }
   if (!chk) {
+    if (staged) {
+      return `
+        <div style="margin-top:12px; padding:12px 14px; border-radius:12px; border:1px solid var(--md-sys-color-outline-variant); background:var(--md-sys-color-surface-container-low);">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="of-badge of-badge-project">已有待安装更新 ${esc(staged.tag)}</span>
+            <span class="of-setting-sub">已完成 SHA-256 校验，可离线直接原地安装（保留 OmniForge_Data/）。</span>
+          </div>
+          <div style="margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="ask-update-apply">立即退出并安装 ${esc(staged.tag)}</button>
+            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="open-release-url">前往 GitHub Releases</button>
+          </div>
+        </div>
+      `;
+    }
     return `<div class="of-setting-sub" style="margin-top:12px;">点击上方「检查更新」可查询 GitHub Releases 最新版本。</div>`;
   }
   if (chk.skipped && chk.isDevBuild) {

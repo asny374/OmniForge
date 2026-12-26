@@ -536,12 +536,13 @@ func collectRamdiskEntriesFromDir(workDir string) ([]CPIOEntry, error) {
 				}
 				if st.Mode().IsRegular() {
 					data, err := os.ReadFile(target)
-					if err == nil {
-						entries = append(entries, CPIOEntry{
-							Name: rel, Mode: m.Mode, UID: m.UID, GID: m.GID, Ino: m.Ino, Nlink: m.Nlink, Data: data,
-						})
-						seen[rel] = true
+					if err != nil {
+						return nil, apperr.Wrap(apperr.CodeFileNotFound, "读取 ramdisk 清单文件失败。", target, err)
 					}
+					entries = append(entries, CPIOEntry{
+						Name: rel, Mode: m.Mode, UID: m.UID, GID: m.GID, Ino: m.Ino, Nlink: m.Nlink, Data: data,
+					})
+					seen[rel] = true
 				}
 			}
 		}
@@ -559,7 +560,7 @@ func collectRamdiskEntriesFromDir(workDir string) ([]CPIOEntry, error) {
 				return err
 			}
 			rel = filepath.ToSlash(rel)
-			if seen[rel] {
+			if seen[rel] || strings.HasSuffix(strings.ToLower(rel), ".bak") {
 				return nil
 			}
 			if d.IsDir() {

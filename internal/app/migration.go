@@ -104,15 +104,18 @@ func (s *Service) ImportSettingsMigrationPack(srcZip string) Response[settings.M
 		return errResp[settings.MigrationImportResult](s.logger, "migration", err)
 	}
 
-	// Reload settings manager cleanly from disk
+	// Reload settings manager cleanly from disk while preserving active project overrides
 	if res.SettingsImported {
+		prevProjectOvr := s.settingsMgr.GetProjectOverride()
 		reloadedMgr, loadErr := settings.LoadOrCreate(s.settingsMgr.ConfigPath(), s.dataRoot)
 		if loadErr != nil {
 			return errResp[settings.MigrationImportResult](s.logger, "migration", loadErr)
 		}
+		var activeSchemeOvr *settings.LayerOverrides
 		if active, aErr := s.schemeStore.Active(); aErr == nil && active != nil {
-			reloadedMgr.SetSchemeOverride(active.Document.Overrides)
+			activeSchemeOvr = active.Document.Overrides
 		}
+		reloadedMgr.SetActiveOverrides(activeSchemeOvr, prevProjectOvr)
 		s.settingsMgr = reloadedMgr
 		cur := reloadedMgr.Get()
 		_ = s.logger.UpdateConfig(

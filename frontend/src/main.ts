@@ -268,7 +268,9 @@ export class OmniForgeApp {
   public portingPropGroupFilter = '';
   public portingPropSearch = '';
   public portingPropConflictsOnly = false;
+  public portingPropLimit = 100;
   public portingFeatureSearch = '';
+  public portingFeatureLimit = 100;
   public portingTemplatePickerOpen = false;
   public portingShareModalOpen = false;
   public portingShareTab: 'export' | 'import' = 'export';
@@ -724,8 +726,8 @@ export class OmniForgeApp {
     const runningCount = (this.state?.tasks ?? []).filter(
       (t) => t.status === 'running' || t.status === 'queued',
     ).length;
-    const pill = document.querySelector<HTMLElement>('.of-status-pill');
-    if (pill && pill.dataset.action === 'goto-applogs') {
+    const pill = document.querySelector<HTMLElement>('.of-status-pill[data-action="goto-applogs"]');
+    if (pill) {
       const dot = pill.querySelector<HTMLElement>('.of-status-dot');
       if (dot) dot.classList.toggle('busy', runningCount > 0);
       const labelSpan = pill.querySelectorAll('span')[1];
@@ -1059,14 +1061,19 @@ export class OmniForgeApp {
           const bootItem = items.find((it) => it.role === 'boot' && it.status === 'unpacked' && it.workDir);
           if (bootItem?.workDir) {
             this.selectedBootWorkDir = bootItem.workDir;
+            this.bootRepackClearCmdline = false;
+            this.bootRepackRamdiskFmt = 'keep';
           }
           const vbootItem = items.find((it) => it.role === 'vendor_boot' && it.status === 'unpacked' && it.workDir);
           if (vbootItem?.workDir) {
             this.selectedVendorBootWorkDir = vbootItem.workDir;
+            this.vendorBootClearCmdline = false;
+            this.vendorBootUseConfig = false;
+            this.vendorBootRamdiskFmt = 'keep';
           }
           void this.reloadPartitionWorkTrees(true);
-          void this.reloadBootWorkDirs(false);
-          void this.reloadVendorBootWorkDirs(false);
+          void this.reloadBootWorkDirs(false, false, true);
+          void this.reloadVendorBootWorkDirs(false, false, true);
           this.scheduleWorkspaceStorageRefresh();
         }
         if (
@@ -1138,9 +1145,10 @@ export class OmniForgeApp {
             if (bu?.workDir) {
               this.selectedBootWorkDir = bu.workDir;
               this.bootRepackCmdline = bu.meta?.cmdline ?? '';
+              this.bootRepackClearCmdline = false;
               this.bootRepackRamdiskFmt = 'keep';
             }
-            void this.reloadBootWorkDirs(true);
+            void this.reloadBootWorkDirs(true, false, true);
           }
           if (snap.kind === 'vendor_boot_unpack') {
             const vu = snap.resultData as
@@ -1148,11 +1156,12 @@ export class OmniForgeApp {
             if (vu?.workDir) {
               this.selectedVendorBootWorkDir = vu.workDir;
               this.vendorBootCmdline = vu.info?.cmdline ?? '';
+              this.vendorBootClearCmdline = false;
               this.vendorBootConfig = vu.info?.bootconfig ?? '';
               this.vendorBootUseConfig = false;
               this.vendorBootRamdiskFmt = 'keep';
             }
-            void this.reloadVendorBootWorkDirs(true);
+            void this.reloadVendorBootWorkDirs(true, false, true);
           }
         }
         if (
@@ -1178,6 +1187,10 @@ export class OmniForgeApp {
         const isProgressTick = snap.status === 'running' || snap.status === 'queued';
         if (this.shouldPreserveEmbeddedViewer()) {
           this.patchRunningTaskProgressInPlace(snap);
+          // Re-render when ADB package audit finishes building a module ZIP on device_log so the output card appears.
+          if (this.activeZone === 'device_log' && snap.kind === 'sysmodule_build' && !isProgressTick) {
+            this.render();
+          }
         } else if (isTyping || this.imeComposing) {
           this.patchRunningTaskProgressInPlace(snap);
           if (!isProgressTick) {
@@ -1190,6 +1203,7 @@ export class OmniForgeApp {
             this.activeZone === 'projects' &&
             this.projectTab !== 'verify'
           ) {
+            this.highlightedAnchor = '';
             this.projectTab = 'partitions';
             this.activeToolByTab.partitions = 'mod-unpack';
           }
@@ -1232,6 +1246,9 @@ export class OmniForgeApp {
         .then((res) => {
           if (res.ok && res.data) {
             this.stagedUpdate = res.data;
+            if (this.activeZone === 'settings' && !this.isTextEntryElement(document.activeElement)) {
+              this.render();
+            }
           }
         })
         .catch(() => {});
@@ -1497,6 +1514,10 @@ export class OmniForgeApp {
     this.portingUndoStack = [];
     this.portingRedoStack = [];
     this.portingDirty = false;
+    this.portingLastExport = null;
+    this.portingImportPreview = null;
+    this.portingPropLimit = 100;
+    this.portingFeatureLimit = 100;
     this.render();
   }
 
@@ -2924,7 +2945,23 @@ export class OmniForgeApp {
     if (reRender) this.render();
   }
 
-  public async reloadBootWorkDirs(reRender = true, preserveSelected = false): Promise<void> {
+  public syncBootWorkDirDraft(workDir: string): void {
+    const found = this.bootWorkDirs.find((b) => b.workDir === workDir);
+    this.bootRepackCmdline = found?.meta.cmdline ?? '';
+    this.bootRepackClearCmdline = false;
+    this.bootRepackRamdiskFmt = 'keep';
+  }
+
+  public syncVendorBootWorkDirDraft(workDir: string): void {
+    const found = this.vendorBootWorkDirs.find((v) => v.workDir === workDir);
+    this.vendorBootCmdline = found?.cmdline ?? '';
+    this.vendorBootClearCmdline = false;
+    this.vendorBootConfig = found?.bootconfig ?? '';
+    this.vendorBootUseConfig = false;
+    this.vendorBootRamdiskFmt = 'keep';
+  }
+
+  public async reloadBootWorkDirs(reRender = true, preserveSelected = false, syncDraft = false): Promise<void> {
     const res = await Backend.listBootWorkDirs();
     if (!res.ok || !res.data) {
       if (res.error && reRender) this.showError(res.error);
@@ -2934,16 +2971,20 @@ export class OmniForgeApp {
     if (this.selectedBootWorkDir && !res.data.some((b) => b.workDir === this.selectedBootWorkDir)) {
       if (!preserveSelected) {
         this.selectedBootWorkDir = res.data[0]?.workDir ?? '';
-        this.bootRepackCmdline = res.data[0]?.meta.cmdline ?? '';
+        this.syncBootWorkDirDraft(this.selectedBootWorkDir);
+      } else if (syncDraft) {
+        this.syncBootWorkDirDraft(this.selectedBootWorkDir);
       }
     } else if (!this.selectedBootWorkDir && res.data[0]) {
       this.selectedBootWorkDir = res.data[0].workDir;
-      this.bootRepackCmdline = res.data[0].meta.cmdline ?? '';
+      this.syncBootWorkDirDraft(this.selectedBootWorkDir);
+    } else if (syncDraft && this.selectedBootWorkDir) {
+      this.syncBootWorkDirDraft(this.selectedBootWorkDir);
     }
     if (reRender) this.render();
   }
 
-  public async reloadVendorBootWorkDirs(reRender = true, preserveSelected = false): Promise<void> {
+  public async reloadVendorBootWorkDirs(reRender = true, preserveSelected = false, syncDraft = false): Promise<void> {
     const res = await Backend.listVendorBootWorkDirs();
     if (!res.ok || !res.data) {
       if (res.error && reRender) this.showError(res.error);
@@ -2953,13 +2994,15 @@ export class OmniForgeApp {
     if (this.selectedVendorBootWorkDir && !res.data.some((v) => v.workDir === this.selectedVendorBootWorkDir)) {
       if (!preserveSelected) {
         this.selectedVendorBootWorkDir = res.data[0]?.workDir ?? '';
-        this.vendorBootCmdline = res.data[0]?.cmdline ?? '';
-        this.vendorBootConfig = res.data[0]?.bootconfig ?? '';
+        this.syncVendorBootWorkDirDraft(this.selectedVendorBootWorkDir);
+      } else if (syncDraft) {
+        this.syncVendorBootWorkDirDraft(this.selectedVendorBootWorkDir);
       }
     } else if (!this.selectedVendorBootWorkDir && res.data[0]) {
       this.selectedVendorBootWorkDir = res.data[0].workDir;
-      this.vendorBootCmdline = res.data[0].cmdline ?? '';
-      this.vendorBootConfig = res.data[0].bootconfig ?? '';
+      this.syncVendorBootWorkDirDraft(this.selectedVendorBootWorkDir);
+    } else if (syncDraft && this.selectedVendorBootWorkDir) {
+      this.syncVendorBootWorkDirDraft(this.selectedVendorBootWorkDir);
     }
     if (reRender) this.render();
   }
@@ -3168,8 +3211,13 @@ export class OmniForgeApp {
         goProjects('partitions', 'mod-boot-studio');
         if (analysis.isDir) {
           this.selectedVendorBootWorkDir = p;
-          this.fstabRootDir = p;
-          void this.reloadVendorBootWorkDirs(true, true);
+          if (this.fstabRootDir !== p) {
+            this.fstabRootDir = p;
+            this.fstabFiles = [];
+            this.selectedFstabRelPath = '';
+            this.fstabLastPatch = null;
+          }
+          void this.reloadVendorBootWorkDirs(true, true, true);
           return;
         }
         const res = await Backend.unpackVendorBoot(p, this.unpackOutputRoot);
@@ -3182,7 +3230,7 @@ export class OmniForgeApp {
         goProjects('partitions', 'mod-boot-studio');
         if (analysis.isDir) {
           this.selectedBootWorkDir = p;
-          void this.reloadBootWorkDirs(true, true);
+          void this.reloadBootWorkDirs(true, true, true);
           return;
         }
         const res = await Backend.unpackBootImage(p, this.unpackOutputRoot);
@@ -3218,6 +3266,9 @@ export class OmniForgeApp {
         return;
       }
       case 'repack_worktree': {
+        if (this.studioWorkTree !== p) {
+          this.repackOutName = '';
+        }
         this.studioWorkTree = p;
         this.studioWorkTreeManual = !this.partitionWorkTrees.some((w) => w.workTree === p);
         goProjects('partitions', 'mod-repack');
@@ -4137,6 +4188,9 @@ export class OmniForgeApp {
     root.querySelector<HTMLSelectElement>('[data-action="sidebar-switch-wt"]')?.addEventListener('change', (ev) => {
       const val = (ev.currentTarget as HTMLSelectElement).value;
       if (!val) return;
+      if (this.studioWorkTree !== val) {
+        this.repackOutName = '';
+      }
       this.studioWorkTree = val;
       this.studioWorkTreeManual = false;
       this.studioManualFilesystem = '';
@@ -4774,6 +4828,9 @@ export class OmniForgeApp {
     root.querySelectorAll<HTMLButtonElement>('[data-smart-select-wt]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const wt = btn.dataset.smartSelectWt!;
+        if (this.studioWorkTree !== wt) {
+          this.repackOutName = '';
+        }
         this.studioWorkTree = wt;
         this.studioWorkTreeManual = false;
         this.studioManualFilesystem = '';
@@ -4787,6 +4844,7 @@ export class OmniForgeApp {
       btn.addEventListener('click', () => {
         const dir = btn.dataset.smartJumpBoot!;
         this.selectedBootWorkDir = dir;
+        this.syncBootWorkDirDraft(dir);
         this.bootStudioSubTab = 'boot';
         this.projectTab = 'partitions';
         this.highlightedAnchor = 'mod-boot-studio';
@@ -4797,7 +4855,13 @@ export class OmniForgeApp {
       btn.addEventListener('click', () => {
         const dir = btn.dataset.smartJumpVboot!;
         this.selectedVendorBootWorkDir = dir;
-        this.fstabRootDir = dir;
+        this.syncVendorBootWorkDirDraft(dir);
+        if (this.fstabRootDir !== dir) {
+          this.fstabRootDir = dir;
+          this.fstabFiles = [];
+          this.selectedFstabRelPath = '';
+          this.fstabLastPatch = null;
+        }
         this.bootStudioSubTab = 'vendor_boot';
         this.projectTab = 'partitions';
         this.highlightedAnchor = 'mod-boot-studio';
@@ -5277,17 +5341,25 @@ export class OmniForgeApp {
       const filter = this.diagExportFilter;
       this.diagExporting = true;
       this.render();
-      const res = await Backend.exportDiagnosticBundleDialog(filter);
-      this.diagExporting = false;
-      this.diagExportPreview = null;
-      this.diagExportFilter = null;
-      if (!res.ok && res.error) {
-        this.showError(res.error);
-        return;
-      }
-      this.render();
-      if (res.data) {
-        this.showNotice(`诊断包 (.zip) 已导出至：${res.data}`);
+      try {
+        const res = await Backend.exportDiagnosticBundleDialog(filter);
+        this.diagExporting = false;
+        this.diagExportPreview = null;
+        this.diagExportFilter = null;
+        this.render();
+        if (!res.ok && res.error) {
+          this.showError(res.error);
+          return;
+        }
+        if (res.data) {
+          this.showNotice(`诊断包 (.zip) 已导出至：${res.data}`);
+        }
+      } catch (err) {
+        this.diagExporting = false;
+        this.diagExportPreview = null;
+        this.diagExportFilter = null;
+        this.render();
+        this.showError({ code: 'OF-9002', userMessage: err instanceof Error ? err.message : '导出诊断包失败。' });
       }
     });
 

@@ -81,6 +81,12 @@ var localPathConfigKeys = map[string]bool{
 	"outputDir":       true,
 	"bootPath":        true,
 	"payloadPath":     true,
+	"auxLkmPath":      true,
+	"kpToolsPath":     true,
+	"superKey":        true,
+	"superSourcePath": true,
+	"keyPath":         true,
+	"keySha256":       true,
 	"policyPatchPath": true,
 	"imagePaths":      true,
 	"inspection":      true,
@@ -134,26 +140,29 @@ func SanitizeCardForRecipe(c Card) Card {
 		}
 	}
 
-	// Sanitize externalFiles list: clear absolute path, keep basename placeholder.
-	if extRaw, ok := out.Config["externalFiles"]; ok {
-		if list, ok := extRaw.([]any); ok {
-			cleaned := make([]any, 0, len(list))
-			for _, item := range list {
-				m, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				if p, ok := m["path"].(string); ok && strings.TrimSpace(p) != "" {
-					if _, exists := m["originalFileName"]; !exists {
-						m["originalFileName"] = baseNameAnySlash(p)
+	// Sanitize external file lists (both UI key "files" and legacy/alias "externalFiles"):
+	// clear local absolute paths while preserving basename hints and target paths.
+	for _, extKey := range []string{"files", "externalFiles"} {
+		if extRaw, ok := out.Config[extKey]; ok {
+			if list, ok := extRaw.([]any); ok {
+				cleaned := make([]any, 0, len(list))
+				for _, item := range list {
+					m, ok := item.(map[string]any)
+					if !ok {
+						continue
 					}
-					m["path"] = ""
-					m["needsReselect"] = true
-					hadLocalPath = true
+					if p, ok := m["path"].(string); ok && strings.TrimSpace(p) != "" {
+						if _, exists := m["originalFileName"]; !exists {
+							m["originalFileName"] = baseNameAnySlash(p)
+						}
+						m["path"] = ""
+						m["needsReselect"] = true
+						hadLocalPath = true
+					}
+					cleaned = append(cleaned, m)
 				}
-				cleaned = append(cleaned, m)
+				out.Config[extKey] = cleaned
 			}
-			out.Config["externalFiles"] = cleaned
 		}
 	}
 
@@ -495,8 +504,15 @@ func PreviewRecipeImport(current *Board, incoming PortingRecipe) RecipeDiffPrevi
 		case CardInputProject:
 			preview.PathsToReselect = append(preview.PathsToReselect, fmt.Sprintf("%s：导入后需重新绑定已有工程目录", c.Title))
 		case CardInputExternal:
-			if list, ok := c.Config["externalFiles"].([]any); ok && len(list) > 0 {
-				preview.PathsToReselect = append(preview.PathsToReselect, fmt.Sprintf("%s：导入后需重新选择 %d 个外部文件", c.Title, len(list)))
+			extCount := 0
+			if list, ok := c.Config["files"].([]any); ok {
+				extCount += len(list)
+			}
+			if list, ok := c.Config["externalFiles"].([]any); ok {
+				extCount += len(list)
+			}
+			if extCount > 0 {
+				preview.PathsToReselect = append(preview.PathsToReselect, fmt.Sprintf("%s：导入后需重新选择 %d 个外部文件", c.Title, extCount))
 			}
 		case CardModifyRoot:
 			preview.PathsToReselect = append(preview.PathsToReselect, fmt.Sprintf("%s：导入后需重新指定 boot 镜像与 Root 载荷", c.Title))

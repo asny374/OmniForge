@@ -1711,15 +1711,14 @@ mark.md3-log-mark {
 .of-quick-search-input:focus {
   border-color: var(--md-sys-color-primary);
   box-shadow: 0 0 0 2px rgba(var(--md-sys-rgb-primary), 0.18);
-  width: 215px;
-  max-width: 100%;
 }
 
 .of-quick-results {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  left: 0;
+  min-width: 310px;
+  max-width: min(420px, 85vw);
   z-index: 40;
   background: var(--md-sys-color-surface-container-high);
   border: 1px solid var(--md-sys-color-outline-variant);
@@ -1958,7 +1957,7 @@ mark.md3-log-mark {
 
 .of-stepper {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin: 12px 0;
 }

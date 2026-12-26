@@ -409,6 +409,13 @@ func (m *Manager) SetSchemeOverride(scheme *LayerOverrides) {
 	m.schemeOvr = cloneLayerOverrides(scheme)
 }
 
+// GetProjectOverride returns a clone of the currently active Project temporary override.
+func (m *Manager) GetProjectOverride() *LayerOverrides {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return cloneLayerOverrides(m.projectOvr)
+}
+
 // GetEffective resolves current effective values across Project > Scheme > Global.
 func (m *Manager) GetEffective() EffectiveConfig {
 	m.mu.RLock()

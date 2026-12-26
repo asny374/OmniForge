@@ -1038,9 +1038,56 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
   const lastVendorRepack = tasks.find(
     (t) => t.kind === 'vendor_boot_repack' && t.status === 'succeeded' && t.resultData,
   )?.resultData as VendorBootRepackResult | undefined;
-  const selected = app.bootWorkDirs.find((b) => b.workDir === app.selectedBootWorkDir) ?? app.bootWorkDirs[0];
+  const selected =
+    app.bootWorkDirs.find((b) => b.workDir === app.selectedBootWorkDir) ??
+    (app.selectedBootWorkDir
+      ? ({
+          workDir: app.selectedBootWorkDir,
+          projectName: app.selectedBootWorkDir.split(/[\\/]/).pop() || '外部 Boot 目录',
+          ramdiskDir: `${app.selectedBootWorkDir}/ramdisk`,
+          modTime: '',
+          meta: {
+            schemaVersion: 1,
+            sourcePath: app.selectedBootWorkDir,
+            sourceSha256: '',
+            originalFileSize: 0,
+            headerVersion: 0,
+            pageSize: 0,
+            rawOsVersion: 0,
+            osVersion: '',
+            securityPatchLevel: '',
+            cmdline: app.bootRepackCmdline || '',
+            ramdiskFormat: 'keep',
+            ramdiskExtracted: true,
+            ramdiskEntryCount: 0,
+            hasKernel: true,
+            hasRamdisk: true,
+            hasSecond: false,
+            hasRecoveryDtbo: false,
+            hasDtb: false,
+            hasBootSignature: false,
+            hasAvbFooter: false,
+            kernelBanner: '',
+          },
+        } as (typeof app.bootWorkDirs)[number])
+      : app.bootWorkDirs[0]);
   const vendorDirs = app.vendorBootWorkDirs ?? [];
-  const selectedVendor = vendorDirs.find((v) => v.workDir === app.selectedVendorBootWorkDir) ?? vendorDirs[0];
+  const selectedVendor =
+    vendorDirs.find((v) => v.workDir === app.selectedVendorBootWorkDir) ??
+    (app.selectedVendorBootWorkDir
+      ? ({
+          workDir: app.selectedVendorBootWorkDir,
+          projectName: app.selectedVendorBootWorkDir.split(/[\\/]/).pop() || '外部 Vendor_Boot 目录',
+          headerVersion: 0,
+          pageSize: 0,
+          ramdiskCount: 0,
+          hasBootconfig: false,
+          hasDtb: false,
+          fstabCount: 0,
+          cmdline: app.vendorBootCmdline || '',
+          bootconfig: app.vendorBootConfig || '',
+        } as (typeof vendorDirs)[number])
+      : vendorDirs[0]);
 
   const fstabFiles = app.fstabFiles ?? [];
   const selectedFstab = fstabFiles.find((f) => f.relPath === app.selectedFstabRelPath) ?? fstabFiles[0];
@@ -1600,6 +1647,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
         app.studioWorkTreeManual = false;
         app.studioManualFilesystem = '';
         app.studioManualPartition = '';
+        app.repackOutName = '';
       }
       if (target === 'prop') app.propForceSwitch = true;
       if (target === 'debloat' && app.debloatWorkTree !== wt) {
@@ -1840,12 +1888,14 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
 
   root.querySelector('[data-action="boot-studio-repack"]')?.addEventListener('click', async () => {
     const sel = app.bootWorkDirs.find((b) => b.workDir === app.selectedBootWorkDir) ?? app.bootWorkDirs[0];
-    if (!sel) return;
+    const targetDir = sel?.workDir || app.selectedBootWorkDir;
+    if (!targetDir) return;
+    const origCmdline = sel?.meta.cmdline ?? '';
     const shouldClearCmdline = Boolean(
-      app.bootRepackClearCmdline || (app.bootRepackCmdline.trim() === '' && Boolean(sel.meta.cmdline?.trim())),
+      app.bootRepackClearCmdline || (app.bootRepackCmdline.trim() === '' && Boolean(origCmdline.trim())),
     );
     const res = await Backend.repackBootImage({
-      workDir: sel.workDir,
+      workDir: targetDir,
       cmdlineOverride: shouldClearCmdline ? '' : app.bootRepackCmdline,
       clearCmdline: shouldClearCmdline,
       ramdiskFormat: app.bootRepackRamdiskFmt,
@@ -1938,6 +1988,8 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
         } else if (f === 'bootconfig') {
           app.vendorBootConfig = el.value;
           app.vendorBootUseConfig = true;
+          const useChk = root.querySelector<HTMLInputElement>('[data-vboot-field="useBootconfig"]');
+          if (useChk) useChk.checked = true;
         } else if (f === 'ramdiskFormat') app.vendorBootRamdiskFmt = el.value;
         else if (f === 'useBootconfig') app.vendorBootUseConfig = (el as HTMLInputElement).checked;
         else if (f === 'padToOriginal') app.vendorBootPadOriginal = (el as HTMLInputElement).checked;
@@ -1948,12 +2000,14 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
   root.querySelector('[data-action="vboot-repack"]')?.addEventListener('click', async () => {
     const vendorDirs = app.vendorBootWorkDirs ?? [];
     const sel = vendorDirs.find((v) => v.workDir === app.selectedVendorBootWorkDir) ?? vendorDirs[0];
-    if (!sel) return;
+    const targetDir = sel?.workDir || app.selectedVendorBootWorkDir;
+    if (!targetDir) return;
+    const origCmdline = sel?.cmdline ?? '';
     const shouldClearCmdline = Boolean(
-      app.vendorBootClearCmdline || (app.vendorBootCmdline.trim() === '' && Boolean(sel.cmdline?.trim())),
+      app.vendorBootClearCmdline || (app.vendorBootCmdline.trim() === '' && Boolean(origCmdline.trim())),
     );
     const res = await Backend.repackVendorBoot(
-      sel.workDir,
+      targetDir,
       {
         cmdlineOverride: shouldClearCmdline ? '' : app.vendorBootCmdline,
         clearCmdline: shouldClearCmdline,

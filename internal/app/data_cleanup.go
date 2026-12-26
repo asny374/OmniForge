@@ -121,9 +121,9 @@ func (s *Service) scanDataCleanupLocked(retentionDays, keepLatest int, _ bool) D
 	buckets := []DataCleanupBucket{
 		s.inspectLogBucket(logDir, cutoff, retentionDays),
 		s.inspectSimpleDirBucket("device_logs", "ADB 设备日志 (device-logs)", devLogsDir, cutoff, keepLatest,
-			fmt.Sprintf("保留最近 %d 天或最新 %d 份设备日志", retentionDays, keepLatest)),
+			fmt.Sprintf("保留最近 %d 天或最新 %d 份设备日志", retentionDays, keepLatest), false),
 		s.inspectSimpleDirBucket("reports", "历史任务报告 (fastboot-reports)", reportsDir, cutoff, keepLatest,
-			fmt.Sprintf("保留最近 %d 天或最新 %d 份报告", retentionDays, keepLatest)),
+			fmt.Sprintf("保留最近 %d 天或最新 %d 份报告（保留所有工程基线）", retentionDays, keepLatest), true),
 		s.inspectCheckpointBucket(cpDir, cutoff, retentionDays),
 		s.inspectUpdateStagingBucket(updateStageDir),
 		s.inspectBackupArtifactsBucket(cutoff, retentionDays),
@@ -160,11 +160,14 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 			freed += c.size
 		}
 	}
-	for _, dir := range []string{
-		filepath.Join(s.dataRoot, "device-logs"),
-		filepath.Join(s.dataRoot, "fastboot-reports"),
+	for _, target := range []struct {
+		dir                     string
+		protectProjectBaselines bool
+	}{
+		{dir: filepath.Join(s.dataRoot, "device-logs"), protectProjectBaselines: false},
+		{dir: filepath.Join(s.dataRoot, "fastboot-reports"), protectProjectBaselines: true},
 	} {
-		for _, c := range collectRetentionCandidates(dir, cutoff, keepLatest) {
+		for _, c := range collectRetentionCandidates(target.dir, cutoff, keepLatest, target.protectProjectBaselines) {
 			var err error
 			if c.isDir {
 				err = os.RemoveAll(c.path)
@@ -265,9 +268,9 @@ func (s *Service) collectLogCleanupCandidates(logDir string, cutoff time.Time) [
 	return out
 }
 
-func (s *Service) inspectSimpleDirBucket(id, label, dir string, cutoff time.Time, keepLatest int, rule string) DataCleanupBucket {
+func (s *Service) inspectSimpleDirBucket(id, label, dir string, cutoff time.Time, keepLatest int, rule string, protectProjectBaselines bool) DataCleanupBucket {
 	totalBytes, fileCount := measureCleanupDirUsage(dir)
-	cands := collectRetentionCandidates(dir, cutoff, keepLatest)
+	cands := collectRetentionCandidates(dir, cutoff, keepLatest, protectProjectBaselines)
 	var cleanBytes int64
 	cleanFiles := 0
 	for _, c := range cands {
@@ -286,13 +289,17 @@ func (s *Service) inspectSimpleDirBucket(id, label, dir string, cutoff time.Time
 	}
 }
 
-func collectRetentionCandidates(dir string, cutoff time.Time, keepLatest int) []cleanupCandidate {
+func collectRetentionCandidates(dir string, cutoff time.Time, keepLatest int, protectProjectBaselines bool) []cleanupCandidate {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	items := make([]cleanupCandidate, 0, len(entries))
 	for _, de := range entries {
+		// Never delete archived fastboot project baselines (fastboot-reports/project-<id>/).
+		if protectProjectBaselines && de.IsDir() && strings.HasPrefix(strings.ToLower(de.Name()), "project-") {
+			continue
+		}
 		full := filepath.Join(dir, de.Name())
 		info, iErr := de.Info()
 		if iErr != nil {

@@ -4,16 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/avb"
 	"omniforge/internal/core/bootimg"
 	"omniforge/internal/core/debloat"
 	"omniforge/internal/core/executil"
 	"omniforge/internal/core/porting"
+	"omniforge/internal/core/superimage"
 	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
 )
@@ -178,13 +182,42 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 			TotalEnabled: len(plan),
 			LastRunAt:    time.Now().Format("2006-01-02 15:04:05"),
 		}
-		persistBoard := func() {
-			if saved, sErr := s.portingStore.Save(b); sErr == nil {
+		// Merge-on-save under workspaceMu so concurrent user edits to other cards while running
+		// are never overwritten by the runner goroutine.
+		persistBoard := func(updatedCardID string) {
+			s.workspaceMu.Lock()
+			latest, gErr := s.portingStore.Get(boardID)
+			if gErr != nil {
+				latest = b
+			}
+			latest.RunState = b.RunState
+			if b.SuperBudgetBytes > 0 {
+				latest.SuperBudgetBytes = b.SuperBudgetBytes
+			}
+			if b.SuperUsedBytes > 0 {
+				latest.SuperUsedBytes = b.SuperUsedBytes
+			}
+			if updatedCardID != "" {
+				for _, src := range b.Cards {
+					if src.ID == updatedCardID {
+						for i := range latest.Cards {
+							if latest.Cards[i].ID == updatedCardID {
+								latest.Cards[i] = src
+								break
+							}
+						}
+						break
+					}
+				}
+			}
+			saved, sErr := s.portingStore.Save(latest)
+			s.workspaceMu.Unlock()
+			if sErr == nil {
 				b = saved
 				s.emitEvent("porting:updated", saved)
 			}
 		}
-		persistBoard()
+		persistBoard("")
 
 		findIdx := func(id string) int {
 			for i := range b.Cards {
@@ -200,9 +233,16 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				b.RunState.Running = false
 				b.RunState.CurrentCardID = ""
 				b.RunState.LastMessage = "任务已取消"
-				persistBoard()
+				persistBoard("")
 				return b, err
 			}
+			// Reload latest card config before executing so edits made to upcoming cards take effect.
+			s.workspaceMu.RLock()
+			if fresh, fErr := s.portingStore.Get(boardID); fErr == nil {
+				b.Cards = fresh.Cards
+			}
+			s.workspaceMu.RUnlock()
+
 			cIdx := findIdx(card.ID)
 			if cIdx < 0 {
 				continue
@@ -214,7 +254,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 			b.Cards[cIdx].Status = porting.StatusRunning
 			b.RunState.CurrentCardID = b.Cards[cIdx].ID
 			b.RunState.FailedCardID = ""
-			persistBoard()
+			persistBoard(b.Cards[cIdx].ID)
 
 			summary, snapID, runErr := s.executeSinglePortingCard(ctx, &b, &b.Cards[cIdx], rep)
 			elapsed := time.Since(startedAt).Milliseconds()
@@ -238,7 +278,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				b.RunState.CurrentCardID = ""
 				b.RunState.FailedCardID = b.Cards[cIdx].ID
 				b.RunState.LastMessage = fmt.Sprintf("在「%s」停止：%s", b.Cards[cIdx].Title, ae.UserMessage)
-				persistBoard()
+				persistBoard(b.Cards[cIdx].ID)
 				return nil, runErr
 			}
 
@@ -254,13 +294,13 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				b.Cards[cIdx].SnapshotID = snapID
 			}
 			b.RunState.CompletedCount = stepIdx + 1
-			persistBoard()
+			persistBoard(b.Cards[cIdx].ID)
 		}
 
 		b.RunState.Running = false
 		b.RunState.CurrentCardID = ""
 		b.RunState.LastMessage = fmt.Sprintf("已完成 %d 张卡片", len(plan))
-		persistBoard()
+		persistBoard("")
 		rep.Report(100, fmt.Sprintf("移植看板执行完成（%d 张卡）", len(plan)))
 		return b, nil
 	})
@@ -319,17 +359,58 @@ func (s *Service) executeSinglePortingCard(
 	case porting.CardInputExternal:
 		files, _ := card.Config["files"].([]any)
 		if len(files) == 0 {
+			files, _ = card.Config["externalFiles"].([]any)
+		}
+		if len(files) == 0 {
 			return porting.CardRunSummary{Summary: "无外部文件（已跳过）"}, "", nil
 		}
+		var snap *porting.SnapshotManifest
+		var changed []string
 		for _, item := range files {
-			if m, ok := item.(map[string]any); ok {
-				p := strings.TrimSpace(cfgStr(m, "path"))
-				if p != "" {
-					if _, err := os.Stat(p); err != nil {
-						return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("外部文件不存在：%s", p), p, err)
-					}
-				}
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
 			}
+			p := strings.TrimSpace(cfgStr(m, "path"))
+			if p == "" {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "外部文件列表存在未选择本地路径的条目，请先重选文件。", card.ID)
+			}
+			st, err := os.Stat(p)
+			if err != nil {
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("外部文件不存在：%s", p), p, err)
+			}
+			tgt := strings.TrimSpace(cfgStr(m, "target"))
+			if tgt == "" || st.IsDir() {
+				continue
+			}
+			if targetWorkTree == "" {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("外部文件「%s」指定了目标路径 %s，但当前看板尚无已解包目标工作树。", filepath.Base(p), tgt), card.ID)
+			}
+			rel := strings.TrimLeft(strings.ReplaceAll(tgt, "\\", "/"), "/")
+			if strings.Contains(rel, "..") {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("外部文件目标路径不允许路径穿越：%s", tgt), tgt)
+			}
+			dst := filepath.Join(filepath.Clean(targetWorkTree), filepath.FromSlash(rel))
+			if strings.HasSuffix(tgt, "/") || strings.HasSuffix(tgt, `\`) {
+				dst = filepath.Join(dst, filepath.Base(p))
+			} else if dstSt, dErr := os.Stat(dst); dErr == nil && dstSt.IsDir() {
+				dst = filepath.Join(dst, filepath.Base(p))
+			}
+			if snap == nil {
+				snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+			}
+			if err := s.portingSnaps.RecordBeforeWrite(snap, dst); err != nil {
+				return porting.CardRunSummary{}, "", err
+			}
+			if err := copyFilePorting(p, dst); err != nil {
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("复制外部文件到 %s 失败。", rel), dst, err)
+			}
+			changed = append(changed, dst)
+		}
+		if snap != nil && len(changed) > 0 {
+			snap.Summary = fmt.Sprintf("已校验 %d 个外部文件并写入 %d 个目标文件", len(files), len(changed))
+			_ = s.portingSnaps.Commit(snap)
+			return porting.CardRunSummary{Summary: snap.Summary, ChangedFiles: changed}, snap.ID, nil
 		}
 		return porting.CardRunSummary{Summary: fmt.Sprintf("已校验 %d 个外部文件就绪", len(files))}, "", nil
 
@@ -390,9 +471,29 @@ func (s *Service) executeSinglePortingCard(
 	case porting.CardDecisionFeatures:
 		var items []porting.FeatureDiffItem
 		_ = decodeConfigField(card.Config["items"], &items)
-		return porting.CardRunSummary{
-			Summary: fmt.Sprintf("特性开关决策已记录（%d 项）", len(items)),
-		}, "", nil
+		if len(items) == 0 && (donorRoot != "" || baseRoot != "") {
+			if fr, err := porting.CompareFeatures(donorRoot, baseRoot); err == nil {
+				items = fr.Items
+				card.Config["items"] = items
+			}
+		}
+		if len(items) == 0 {
+			return porting.CardRunSummary{Summary: "未检测到需要写回的特性 XML 差异"}, "", nil
+		}
+		if targetWorkTree == "" {
+			return porting.CardRunSummary{Summary: fmt.Sprintf("特性开关决策已记录（%d 项，暂无已解包目标目录可写回）", len(items))}, "", nil
+		}
+		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+		changed, err := porting.ApplyFeatureDecisions(donorRoot, targetWorkTree, items, s.portingSnaps, snap)
+		if err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		if len(changed) == 0 {
+			return porting.CardRunSummary{Summary: fmt.Sprintf("特性开关已核对（%d 项，无 XML 变更）", len(items))}, "", nil
+		}
+		snap.Summary = fmt.Sprintf("已写回特性开关决策，改动 %d 个 XML 文件", len(changed))
+		_ = s.portingSnaps.Commit(snap)
+		return porting.CardRunSummary{Summary: snap.Summary, ChangedFiles: changed}, snap.ID, nil
 
 	case porting.CardModifyFilePatch:
 		var rules []porting.FilePatchRule
@@ -550,8 +651,34 @@ func (s *Service) executeSinglePortingCard(
 		if bootPath == "" || payloadPath == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "Root 注入卡片需要指定 boot/init_boot 镜像和 Root 载荷包。", card.ID)
 		}
+		outDir, _, err := sysinfo.ResolveUniqueOutputPath(filepath.Join(s.settingsMgr.Get().Paths.ProjectsDir, "porting-outputs", sanitizeDirToken(board.Name, "port"), "root"))
+		if err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		injRes, err := bootimg.InjectRoot(ctx, bootimg.RootInjectRequest{
+			Provider:         provider,
+			InputImagePath:   bootPath,
+			PayloadPath:      payloadPath,
+			AuxLKMPath:       strings.TrimSpace(cfgStr(card.Config, "auxLkmPath")),
+			KPToolsPath:      strings.TrimSpace(cfgStr(card.Config, "kpToolsPath")),
+			SuperKey:         strings.TrimSpace(cfgStr(card.Config, "superKey")),
+			OutputDir:        outDir,
+			KeepVerity:       cfgBool(card.Config, "keepVerity", false),
+			KeepForceEncrypt: cfgBool(card.Config, "keepForceEncrypt", false),
+			PatchVBMetaFlag:  cfgBool(card.Config, "patchVbmetaFlag", false),
+			RecoveryMode:     cfgBool(card.Config, "recoveryMode", false),
+			PreserveSize:     cfgBool(card.Config, "preserveSize", true),
+		}, s.runner)
+		if err != nil {
+			_ = os.RemoveAll(outDir)
+			return porting.CardRunSummary{}, "", err
+		}
 		return porting.CardRunSummary{
-			Summary: fmt.Sprintf("已校验 Root 注入参数（%s · %s），可在「改包与注入 → Root」完成刷写级修补", provider, filepath.Base(bootPath)),
+			Summary:     fmt.Sprintf("Root 注入完成（%s -> %s）", provider, filepath.Base(injRes.OutputImagePath)),
+			OutputPaths: []string{injRes.OutputImagePath},
 		}, "", nil
 
 	case porting.CardModifyScript:
@@ -575,17 +702,105 @@ func (s *Service) executeSinglePortingCard(
 		}, "", nil
 
 	case porting.CardOutputSuper:
-		budget := board.SuperBudgetBytes
-		used := board.SuperUsedBytes
+		superSrc := strings.TrimSpace(cfgStr(card.Config, "superSourcePath"))
+		if superSrc == "" {
+			superSrc = findBoardPartitionImage(board, "super", "base")
+		}
+		if superSrc == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "Super 重组需要指定目标底包 super.img（可在卡片详情手动选择，或在输入列选择含 super.img 的底包；若无需重组请关闭此卡开关）。", card.ID)
+		}
+		supImg, err := superimage.Open(ctx, superSrc, 0)
+		if err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		defer supImg.Close()
+		tools, err := s.tools.EnsurePartitionTools(s.settingsMgr.Get().Paths.ToolsWorkDir)
+		if err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		// Match board's selected partition images against super.img logical partition names.
+		selectedImgs := collectExportImagePaths(board, nil)
+		replMap := make(map[string]string)
+		for _, imgPath := range selectedImgs {
+			pn := normalizePartToken(filepath.Base(imgPath))
+			if pn != "" && pn != "super" {
+				replMap[pn] = imgPath
+			}
+		}
+		var replacements []superimage.Replacement
+		for _, p := range supImg.Layout.Partitions {
+			norm := normalizePartToken(p.Name)
+			if rp, ok := replMap[norm]; ok {
+				replacements = append(replacements, superimage.Replacement{Partition: p.Name, Path: rp})
+			}
+		}
+		outDir, _, err := sysinfo.ResolveUniqueOutputPath(filepath.Join(s.settingsMgr.Get().Paths.ProjectsDir, "porting-outputs", sanitizeDirToken(board.Name, "port"), "super"))
+		if err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		outPath := filepath.Join(outDir, "super.img")
+		repackRes, err := supImg.RepackWithOptions(ctx, tools, s.runner, outPath, superimage.RepackOptions{
+			Replacements:     replacements,
+			OutputSparseMode: firstNonEmptyStr(cfgStr(card.Config, "sparseMode"), "keep"),
+			AllowResize:      cfgBool(card.Config, "allowResize", true),
+		}, rep.Report)
+		if err != nil {
+			_ = os.RemoveAll(outDir)
+			return porting.CardRunSummary{}, "", err
+		}
 		return porting.CardRunSummary{
-			Summary: fmt.Sprintf("Super 分区布局校验完成（已规划 %s / %s）", sysinfo.FormatBytesHuman(uint64(max(0, used))), sysinfo.FormatBytesHuman(uint64(max(0, budget)))),
+			Summary:     fmt.Sprintf("Super 重组完成（替换 %d 个逻辑分区，输出 %s）", len(replacements), sysinfo.FormatBytesHuman(uint64(max(int64(0), repackRes.SizeBytes)))),
+			OutputPaths: []string{repackRes.ImagePath},
 		}, "", nil
 
 	case porting.CardOutputAVB:
-		mode := firstNonEmptyStr(cfgStr(card.Config, "mode"), "vbmeta")
-		flags := cfgStr(card.Config, "flags")
+		vbmetaSrc := strings.TrimSpace(cfgStr(card.Config, "sourcePath"))
+		if vbmetaSrc == "" {
+			vbmetaSrc = findBoardPartitionImage(board, "vbmeta", "base")
+		}
+		if vbmetaSrc == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "AVB 重签需要指定 vbmeta.img（可在卡片详情中选择，或确保底包包含 vbmeta.img；若不需要重签请关闭此卡开关）。", card.ID)
+		}
+		keyPath := strings.TrimSpace(cfgStr(card.Config, "keyPath"))
+		keySHA := strings.TrimSpace(cfgStr(card.Config, "keySha256"))
+		if keyPath == "" || keySHA == "" {
+			if keys := s.ListAVBKeys(); keys.OK && len(keys.Data) > 0 {
+				keyPath = keys.Data[0].Path
+				keySHA = keys.Data[0].SHA256
+			}
+		}
+		if keyPath == "" || keySHA == "" {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "AVB 重签需要指定签名密钥（请先在「AVB 签名」页导入签名密钥，或在卡片详情中选择密钥）。", card.ID)
+		}
+		outDir, _, err := sysinfo.ResolveUniqueOutputPath(filepath.Join(s.settingsMgr.Get().Paths.ProjectsDir, "porting-outputs", sanitizeDirToken(board.Name, "port"), "avb"))
+		if err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		outPath := filepath.Join(outDir, filepath.Base(vbmetaSrc))
+		flagsStr := strings.TrimSpace(cfgStr(card.Config, "flags"))
+		if flagsStr != "" && flagsStr != "keep" {
+			fVal, pErr := strconv.ParseUint(flagsStr, 10, 32)
+			if pErr != nil || fVal > uint64(avb.FlagDisableAll) {
+				_ = os.RemoveAll(outDir)
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeAVBDescriptorFailed, fmt.Sprintf("无效的 AVB flags 值：%s（仅支持 keep / 0 / 1 / 2 / 3）。", flagsStr), card.ID)
+			}
+			_, err = avb.SignStandaloneWithFlags(ctx, vbmetaSrc, keyPath, keySHA, uint32(fVal), outPath, rep.Report)
+		} else {
+			_, err = avb.SignStandalone(ctx, vbmetaSrc, keyPath, keySHA, outPath, rep.Report)
+		}
+		if err != nil {
+			_ = os.RemoveAll(outDir)
+			return porting.CardRunSummary{}, "", err
+		}
 		return porting.CardRunSummary{
-			Summary: fmt.Sprintf("AVB 重签策略已确认（模式=%s，flags=%s）", mode, firstNonEmptyStr(flags, "keep")),
+			Summary:     fmt.Sprintf("AVB 重签完成（%s，flags=%s）", filepath.Base(outPath), firstNonEmptyStr(flagsStr, "keep")),
+			OutputPaths: []string{outPath},
 		}, "", nil
 
 	case porting.CardOutputExportFastboot, porting.CardOutputExportRecovery, porting.CardOutputExportDSU, porting.CardOutputExportImages:
@@ -707,36 +922,212 @@ func inspectBoardSide(ctx context.Context, b *porting.Board, role string) *porti
 	return nil
 }
 
-func collectExportImagePaths(board *porting.Board, card *porting.Card) []string {
-	var list []string
-	if rawList, ok := card.Config["imagePaths"].([]any); ok {
-		for _, v := range rawList {
-			if p := strings.TrimSpace(fmt.Sprint(v)); p != "" {
-				if st, err := os.Stat(p); err == nil && !st.IsDir() {
-					list = append(list, p)
-				}
-			}
-		}
+func normalizePartToken(fileName string) string {
+	n := strings.ToLower(strings.TrimSpace(fileName))
+	n = strings.TrimSuffix(n, ".img")
+	n = strings.TrimSuffix(n, ".raw")
+	n = strings.TrimSuffix(n, "_a")
+	n = strings.TrimSuffix(n, "_b")
+	return n
+}
+
+func copyFilePorting(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
 	}
-	if len(list) > 0 {
-		return list
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
 	}
-	// Fallback: gather .img files discovered in input cards' inspections
-	seen := make(map[string]bool)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, cpErr := io.Copy(out, in)
+	clErr := out.Close()
+	if cpErr != nil {
+		return cpErr
+	}
+	return clErr
+}
+
+func findBoardPartitionImage(board *porting.Board, targetPart, preferRole string) string {
+	targetNorm := normalizePartToken(targetPart)
+	var fallback string
 	for _, c := range board.Cards {
 		if !c.Enabled || !strings.HasPrefix(string(c.Type), "input_") {
 			continue
 		}
+		isPreferred := (preferRole == "base" && c.Type == porting.CardInputBase) ||
+			(preferRole == "donor" && (c.Type == porting.CardInputDonor || c.Type == porting.CardInputGSI))
+		if src := strings.TrimSpace(cfgStr(c.Config, "sourcePath")); src != "" {
+			if st, err := os.Stat(src); err == nil && !st.IsDir() && normalizePartToken(filepath.Base(src)) == targetNorm {
+				if isPreferred {
+					return src
+				}
+				if fallback == "" {
+					fallback = src
+				}
+			}
+		}
 		var insp porting.InputInspection
 		if err := decodeConfigField(c.Config["inspection"], &insp); err == nil {
 			for _, p := range insp.Partitions {
-				if p.ImagePath != "" && !seen[p.ImagePath] {
+				if p.ImagePath != "" && normalizePartToken(p.Name) == targetNorm {
 					if st, err := os.Stat(p.ImagePath); err == nil && !st.IsDir() {
-						seen[p.ImagePath] = true
-						list = append(list, p.ImagePath)
+						if isPreferred {
+							return p.ImagePath
+						}
+						if fallback == "" {
+							fallback = p.ImagePath
+						}
 					}
 				}
 			}
+		}
+	}
+	return fallback
+}
+
+func collectExportImagePaths(board *porting.Board, card *porting.Card) []string {
+	// 1. Explicit per-card image list always takes priority if configured.
+	if card != nil {
+		var explicit []string
+		seenPart := make(map[string]bool)
+		if rawList, ok := card.Config["imagePaths"].([]any); ok {
+			for _, v := range rawList {
+				if p := strings.TrimSpace(fmt.Sprint(v)); p != "" {
+					if st, err := os.Stat(p); err == nil && !st.IsDir() {
+						pn := normalizePartToken(filepath.Base(p))
+						if pn != "" && seenPart[pn] {
+							continue
+						}
+						if pn != "" {
+							seenPart[pn] = true
+						}
+						explicit = append(explicit, p)
+					}
+				}
+			}
+		}
+		if len(explicit) > 0 {
+			return explicit
+		}
+	}
+
+	// 2. Collect upstream produced images from Modify/Output cards (super / vbmeta / patched boot) first.
+	byPart := make(map[string]string)
+	var order []string
+	putImg := func(part, imgPath string, overwrite bool) {
+		if part == "" || imgPath == "" {
+			return
+		}
+		st, err := os.Stat(imgPath)
+		if err != nil || st.IsDir() {
+			return
+		}
+		if _, exists := byPart[part]; !exists {
+			order = append(order, part)
+			byPart[part] = imgPath
+		} else if overwrite {
+			byPart[part] = imgPath
+		}
+	}
+
+	for _, c := range board.Cards {
+		if !c.Enabled || c.LastRun == nil {
+			continue
+		}
+		if c.Type == porting.CardOutputSuper || c.Type == porting.CardOutputAVB || c.Type == porting.CardModifyRoot {
+			for _, outP := range c.LastRun.OutputPaths {
+				if strings.HasSuffix(strings.ToLower(outP), ".img") {
+					putImg(normalizePartToken(filepath.Base(outP)), outP, true)
+				}
+			}
+		}
+	}
+
+	// 3. Build donor and base image maps from enabled input cards.
+	donorImgs := make(map[string]string)
+	baseImgs := make(map[string]string)
+	var inputOrder []string
+	recordInput := func(target map[string]string, part, imgPath string) {
+		if part == "" || imgPath == "" {
+			return
+		}
+		if st, err := os.Stat(imgPath); err != nil || st.IsDir() {
+			return
+		}
+		if _, ok := target[part]; !ok {
+			target[part] = imgPath
+			inputOrder = append(inputOrder, part)
+		}
+	}
+
+	for _, c := range board.Cards {
+		if !c.Enabled || !strings.HasPrefix(string(c.Type), "input_") {
+			continue
+		}
+		isBase := c.Type == porting.CardInputBase || (c.Type == porting.CardInputProject && cfgStr(c.Config, "role") == "base")
+		destMap := donorImgs
+		if isBase {
+			destMap = baseImgs
+		}
+		var insp porting.InputInspection
+		if err := decodeConfigField(c.Config["inspection"], &insp); err == nil {
+			for _, p := range insp.Partitions {
+				recordInput(destMap, normalizePartToken(p.Name), p.ImagePath)
+			}
+		}
+	}
+
+	// 4. Respect decision_partitions choices (donor / base / merge / drop) if present!
+	var decisionRows []porting.PartitionDecisionRow
+	for _, c := range board.Cards {
+		if c.Enabled && c.Type == porting.CardDecisionPartitions {
+			_ = decodeConfigField(c.Config["rows"], &decisionRows)
+			if len(decisionRows) > 0 {
+				break
+			}
+		}
+	}
+
+	if len(decisionRows) > 0 {
+		for _, r := range decisionRows {
+			pn := normalizePartToken(r.Name)
+			switch r.Action {
+			case "drop":
+				continue
+			case "donor":
+				if p := donorImgs[pn]; p != "" {
+					putImg(pn, p, false)
+				} else if p := baseImgs[pn]; p != "" {
+					putImg(pn, p, false)
+				}
+			default: // "base" | "merge"
+				if p := baseImgs[pn]; p != "" {
+					putImg(pn, p, false)
+				} else if p := donorImgs[pn]; p != "" {
+					putImg(pn, p, false)
+				}
+			}
+		}
+	} else {
+		// No partition decision card configured: deduplicate by partition name (prefer base for low-level, donor otherwise).
+		for _, pn := range inputOrder {
+			if p := baseImgs[pn]; p != "" {
+				putImg(pn, p, false)
+			} else if p := donorImgs[pn]; p != "" {
+				putImg(pn, p, false)
+			}
+		}
+	}
+
+	list := make([]string, 0, len(order))
+	for _, pn := range order {
+		if p := byPart[pn]; p != "" {
+			list = append(list, p)
 		}
 	}
 	return list

@@ -418,15 +418,26 @@ func (h *Host) RunTask(
 		}
 	}
 
-	// Drain remaining stdout asynchronously so a noisy plugin cannot block on a full pipe buffer before exit.
+	// Drain remaining stdout BEFORE calling cmd.Wait() to uphold os/exec.Cmd.StdoutPipe contract
+	// (calling Wait concurrently with pipe reads is a data race because Wait closes the pipe).
 	drainDone := make(chan struct{})
 	go func() {
 		defer close(drainDone)
 		_, _ = io.Copy(io.Discard, reader)
 	}()
 
-	waitErr := cmd.Wait()
-	<-drainDone
+	var waitErr error
+	select {
+	case <-drainDone:
+		waitErr = cmd.Wait()
+	case <-time.After(3 * time.Second):
+		// Plugin sent terminal message but kept stdout open; terminate it before waiting.
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		<-drainDone
+		waitErr = cmd.Wait()
+	}
 	elapsed := time.Since(start)
 
 	if pluginErrMsg != nil {

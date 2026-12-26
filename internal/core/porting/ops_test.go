@@ -2,12 +2,15 @@ package porting
 
 import (
 	"archive/zip"
+	"context"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"omniforge/internal/core/sparse"
 )
 
 func TestFilePatchPropVintfAndSnapshotRollback(t *testing.T) {
@@ -288,5 +291,121 @@ func TestExportRecoveryZipExecutableInstallerAndFastbootSlots(t *testing.T) {
 		}
 	} else {
 		t.Log("POSIX sh not found on host; skipped sh -n syntax check (content assertions passed)")
+	}
+}
+
+func TestPortingAuditRegressionFixes(t *testing.T) {
+	tmp := t.TempDir()
+
+	// 1. Sparse image passed to ExportRecoveryZip must be auto-unsparsed to Raw before packaging!
+	rawImg := filepath.Join(tmp, "raw_system.img")
+	rawPayload := make([]byte, 4096*2)
+	copy(rawPayload, []byte("RAW-EXT4-BLOCK-DATA"))
+	if err := os.WriteFile(rawImg, rawPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sparseImg := filepath.Join(tmp, "system.img")
+	if err := sparse.SparseFromFile(context.Background(), rawImg, sparseImg, 4096, nil); err != nil {
+		t.Fatalf("SparseFromFile: %v", err)
+	}
+	recZip, err := ExportRecoveryZip([]string{sparseImg}, filepath.Join(tmp, "sparse-rec.zip"), "Sparse Test")
+	if err != nil {
+		t.Fatalf("ExportRecoveryZip sparse: %v", err)
+	}
+	zr, err := zip.OpenReader(recZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name == "images/system.img" {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			if _, isSp, _ := sparse.InspectReader(strings.NewReader(string(got))); isSp {
+				t.Fatalf("ExportRecoveryZip must unsparse images before packing for dd")
+			}
+			if len(got) != len(rawPayload) || !strings.HasPrefix(string(got), "RAW-EXT4-BLOCK-DATA") {
+				t.Fatalf("unsparsed payload mismatch: len=%d", len(got))
+			}
+		}
+	}
+
+	// 2. normalizePropGroup must NOT collide product/work/etc/build.prop with vendor/work/etc/build.prop
+	g1 := normalizePropGroup("03-已解包分区/product/work/etc/build.prop")
+	g2 := normalizePropGroup("03-已解包分区/vendor/work/etc/build.prop")
+	if g1 != "product/build.prop" || g2 != "vendor/build.prop" {
+		t.Fatalf("normalizePropGroup collision: g1=%q g2=%q", g1, g2)
+	}
+
+	// 3. SnapshotStore directory backup & restore
+	snaps, err := NewSnapshotStore(filepath.Join(tmp, "snaps"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	appDir := filepath.Join(tmp, "work", "app", "MiBrowser")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	apkFile := filepath.Join(appDir, "MiBrowser.apk")
+	if err := os.WriteFile(apkFile, []byte("apk-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap := snaps.Begin("b1", "c-debloat", "Debloat")
+	if err := snaps.RecordBeforeWrite(snap, appDir); err != nil {
+		t.Fatalf("RecordBeforeWrite dir: %v", err)
+	}
+	if err := snaps.Commit(snap); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.RemoveAll(appDir)
+	if _, err := snaps.Restore("b1", snap.ID); err != nil {
+		t.Fatalf("Restore dir snapshot: %v", err)
+	}
+	restored, err := os.ReadFile(apkFile)
+	if err != nil || string(restored) != "apk-bytes" {
+		t.Fatalf("expected deleted app directory to be restored, err=%v got=%q", err, string(restored))
+	}
+
+	// 4. Recipe sanitization strips UI "files" paths AND Root/AVB secrets (superKey / keyPath)
+	extCard := NewCard(CardInputExternal, ColInput)
+	extCard.Config["files"] = []any{
+		map[string]any{"path": `C:\Secret\overlay.apk`, "target": "product/overlay/"},
+	}
+	rootCard := NewCard(CardModifyRoot, ColModify)
+	rootCard.Config["superKey"] = "TopSecretSuperKey"
+	rootCard.Config["kpToolsPath"] = `C:\Tools\kptools.exe`
+	sanExt := SanitizeCardForRecipe(extCard)
+	sanRoot := SanitizeCardForRecipe(rootCard)
+	if files, _ := sanExt.Config["files"].([]any); len(files) != 1 || files[0].(map[string]any)["path"] != "" {
+		t.Fatalf("expected files[0].path to be stripped: %+v", sanExt.Config)
+	}
+	if _, has := sanRoot.Config["superKey"]; has {
+		t.Fatalf("superKey must be stripped from sanitized recipe")
+	}
+
+	// 5. ApplyFeatureDecisions updates and disables XML feature entries
+	featDir := filepath.Join(tmp, "wt", "etc", "device_features")
+	if err := os.MkdirAll(featDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	featXML := filepath.Join(featDir, "device.xml")
+	if err := os.WriteFile(featXML, []byte("<features>\n    <bool name=\"support_aod\">false</bool>\n    <bool name=\"remove_me\">true</bool>\n</features>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snapFeat := snaps.Begin("b1", "c-feat", "特性开关")
+	changed, err := ApplyFeatureDecisions("", filepath.Join(tmp, "wt"), []FeatureDiffItem{
+		{Category: "device_features", File: "etc/device_features/device.xml", Name: "support_aod", DonorValue: "true", Choice: "donor"},
+		{Category: "device_features", File: "etc/device_features/device.xml", Name: "remove_me", BaseValue: "true", Choice: "disable"},
+	}, snaps, snapFeat)
+	if err != nil || len(changed) != 1 {
+		t.Fatalf("ApplyFeatureDecisions err=%v changed=%v", err, changed)
+	}
+	afterFeat, _ := os.ReadFile(featXML)
+	if !strings.Contains(string(afterFeat), `<bool name="support_aod">true</bool>`) || strings.Contains(string(afterFeat), "remove_me") {
+		t.Fatalf("unexpected feature XML after apply:\n%s", string(afterFeat))
 	}
 }

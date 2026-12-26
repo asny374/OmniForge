@@ -177,10 +177,45 @@ func (s *Service) relocateFastbootProjectRecords() int {
 		if !strings.EqualFold(oldID, newID) {
 			_ = os.Remove(oldRecPath)
 		}
+		s.relocateFastbootProjectBaseline(oldID, newID, rec.Source)
 		_ = s.recordProjectOutput(newDir)
 		relocated++
 	}
 	return relocated
+}
+
+func (s *Service) relocateFastbootProjectBaseline(oldID, newID, newSource string) {
+	if strings.TrimSpace(oldID) == "" || strings.TrimSpace(newID) == "" {
+		return
+	}
+	oldDir := filepath.Join(s.dataRoot, "fastboot-reports", "project-"+oldID)
+	oldFile := filepath.Join(oldDir, "original-baseline.json")
+	raw, err := os.ReadFile(oldFile)
+	if err != nil {
+		return
+	}
+	var baseline fastbootProjectBaseline
+	if json.Unmarshal(raw, &baseline) != nil || baseline.SchemaVersion != 1 {
+		return
+	}
+	baseline.ProjectID = newID
+	if strings.TrimSpace(newSource) != "" {
+		baseline.Source = newSource
+	}
+	export := s.fastbootBaselineExport(baseline)
+	if err := os.MkdirAll(export.ReportDir, 0o755); err != nil {
+		return
+	}
+	updated, err := json.MarshalIndent(baseline, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile(export.ReportPath, updated, 0o644); err != nil {
+		return
+	}
+	if !strings.EqualFold(oldID, newID) {
+		_ = os.RemoveAll(oldDir)
+	}
 }
 
 func formatProjectRelocationNotice(count int) string {

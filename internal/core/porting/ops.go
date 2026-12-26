@@ -3,6 +3,7 @@ package porting
 import (
 	"archive/zip"
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	iofs "io/fs"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/sparse"
 	"omniforge/internal/core/sysinfo"
 )
 
@@ -489,6 +491,129 @@ func ApplyPropDecisions(targetRoot string, items []PropDiffItem, snaps *Snapshot
 	return changed, nil
 }
 
+// ApplyFeatureDecisions applies user-selected FeatureDiffItem choices (donor / base / disable)
+// onto XML files under targetRoot (etc/device_features, etc/permissions, etc/sysconfig) with snapshots.
+func ApplyFeatureDecisions(donorRoot, targetRoot string, items []FeatureDiffItem, snaps *SnapshotStore, snap *SnapshotManifest) ([]string, error) {
+	if strings.TrimSpace(targetRoot) == "" {
+		return nil, apperr.New(apperr.CodeInvalidPath, "特性开关未指定目标工作树目录。", "")
+	}
+	// Map normalized XML basename/relpath to concrete paths in targetRoot
+	targetXMLByRel := make(map[string]string)
+	targetXMLByBase := make(map[string]string)
+	_ = filepath.WalkDir(targetRoot, func(p string, d iofs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".xml") {
+			return nil
+		}
+		slash := strings.ToLower(filepath.ToSlash(p))
+		if !strings.Contains(slash, "device_features") && !strings.Contains(slash, "/permissions/") && !strings.Contains(slash, "/sysconfig/") {
+			return nil
+		}
+		if rel, rErr := filepath.Rel(targetRoot, p); rErr == nil {
+			targetXMLByRel[filepath.ToSlash(rel)] = p
+		}
+		if _, exists := targetXMLByBase[d.Name()]; !exists {
+			targetXMLByBase[d.Name()] = p
+		}
+		return nil
+	})
+
+	byFile := make(map[string][]FeatureDiffItem)
+	for _, it := range items {
+		byFile[it.File] = append(byFile[it.File], it)
+	}
+
+	var changed []string
+	for relFile, fileItems := range byFile {
+		dst := targetXMLByRel[relFile]
+		if dst == "" {
+			dst = targetXMLByBase[filepath.Base(relFile)]
+		}
+		if dst == "" {
+			// Create new XML under etc/permissions/ if donor-only features are enabled
+			hasDonorEnable := false
+			for _, it := range fileItems {
+				if it.Choice == "donor" && it.DonorValue != "" {
+					hasDonorEnable = true
+					break
+				}
+			}
+			if !hasDonorEnable {
+				continue
+			}
+			cleanRel := strings.TrimLeft(strings.ReplaceAll(relFile, "\\", "/"), "/")
+			if cleanRel == "" || strings.Contains(cleanRel, "..") {
+				continue
+			}
+			dst = filepath.Join(targetRoot, filepath.FromSlash(cleanRel))
+		}
+
+		raw, rErr := os.ReadFile(dst)
+		text := ""
+		if rErr == nil {
+			text = string(raw)
+		} else {
+			text = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<permissions>\n</permissions>\n"
+		}
+		orig := text
+
+		for _, it := range fileItems {
+			quotedName := regexp.QuoteMeta(it.Name)
+			// Match <bool|integer|string name="X">...</...> or <feature name="X" .../>
+			valTagRe := regexp.MustCompile(`(?m)^[ \t]*<(bool|integer|string)\s+name="` + quotedName + `"[^>]*>[^<]*</(?:bool|integer|string)>\r?\n?`)
+			featTagRe := regexp.MustCompile(`(?m)^[ \t]*<feature\s+name="` + quotedName + `"[^>]*/?>\r?\n?`)
+
+			switch it.Choice {
+			case "disable":
+				text = valTagRe.ReplaceAllString(text, "")
+				text = featTagRe.ReplaceAllString(text, "")
+			case "donor":
+				if it.DonorValue == "" {
+					continue
+				}
+				if valTagRe.MatchString(text) {
+					text = valTagRe.ReplaceAllStringFunc(text, func(line string) string {
+						m := regexp.MustCompile(`^([ \t]*<(?:bool|integer|string)\s+name="` + quotedName + `"[^>]*>)[^<]*(</(?:bool|integer|string)>\r?\n?)$`).FindStringSubmatch(line)
+						if len(m) == 3 {
+							return m[1] + it.DonorValue + m[2]
+						}
+						return line
+					})
+				} else if !featTagRe.MatchString(text) {
+					// Insert before closing tag
+					var insertLine string
+					if it.DonorValue == "enabled" || it.Category == "permissions" || it.Category == "sysconfig" {
+						insertLine = fmt.Sprintf("    <feature name=%q />\n", it.Name)
+					} else if it.DonorValue == "true" || it.DonorValue == "false" {
+						insertLine = fmt.Sprintf("    <bool name=%q>%s</bool>\n", it.Name, it.DonorValue)
+					} else {
+						insertLine = fmt.Sprintf("    <string name=%q>%s</string>\n", it.Name, it.DonorValue)
+					}
+					for _, closeTag := range []string{"</features>", "</permissions>", "</config>"} {
+						if idx := strings.LastIndex(text, closeTag); idx >= 0 {
+							text = text[:idx] + insertLine + text[idx:]
+							break
+						}
+					}
+				}
+			}
+		}
+
+		if text != orig {
+			if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
+				return changed, err
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return changed, err
+			}
+			if err := os.WriteFile(dst, []byte(text), 0o644); err != nil {
+				return changed, apperr.Wrap(apperr.CodeStateSaveFailed, "写回特性 XML 文件失败。", dst, err)
+			}
+			changed = append(changed, dst)
+		}
+	}
+	return changed, nil
+}
+
 func splitLines(s string) []string {
 	var out []string
 	sc := bufio.NewScanner(strings.NewReader(strings.ReplaceAll(s, "\r\n", "\n")))
@@ -726,6 +851,13 @@ func ExportRecoveryZip(imagePaths []string, desiredZipPath, boardName string) (s
 	zw := zip.NewWriter(f)
 
 	entries := make([]recoveryPartitionEntry, 0, len(imagePaths))
+	var tempRawDirs []string
+	defer func() {
+		for _, d := range tempRawDirs {
+			_ = os.RemoveAll(d)
+		}
+	}()
+
 	for _, img := range imagePaths {
 		info, statErr := os.Stat(img)
 		if statErr != nil {
@@ -736,7 +868,34 @@ func ExportRecoveryZip(imagePaths []string, desiredZipPath, boardName string) (s
 		}
 		base := filepath.Base(img)
 		part := normalizePartName(base)
-		if err := addFileToZip(zw, img, "images/"+base, zip.Store); err != nil {
+		packSrc := img
+		packSize := info.Size()
+
+		// Critical safety check: Recovery `dd` writes raw blocks directly and CANNOT unpack Android Sparse images.
+		// Automatically convert sparse images to raw before embedding into images/ so flashing never bricks partitions.
+		if _, isSparse, spErr := sparse.Inspect(img); spErr == nil && isSparse {
+			tmpDir, tmpErr := os.MkdirTemp(filepath.Dir(outPath), ".omniforge-raw-*")
+			if tmpErr != nil {
+				_ = zw.Close()
+				_ = f.Close()
+				_ = os.Remove(outPath)
+				return "", apperr.Wrap(apperr.CodeStateSaveFailed, "创建临时 Raw 转换目录失败（Sparse 转 Raw）。", img, tmpErr)
+			}
+			tempRawDirs = append(tempRawDirs, tmpDir)
+			tmpPath := filepath.Join(tmpDir, base)
+			if err := sparse.UnsparseToFile(context.Background(), img, tmpPath, nil); err != nil {
+				_ = zw.Close()
+				_ = f.Close()
+				_ = os.Remove(outPath)
+				return "", apperr.Wrap(apperr.CodeCorruptedInput, fmt.Sprintf("卡刷包打包前将 Sparse 镜像转为 Raw 失败：%s", base), img, err)
+			}
+			if rawInfo, rStatErr := os.Stat(tmpPath); rStatErr == nil {
+				packSize = rawInfo.Size()
+			}
+			packSrc = tmpPath
+		}
+
+		if err := addFileToZip(zw, packSrc, "images/"+base, zip.Store); err != nil {
 			_ = zw.Close()
 			_ = f.Close()
 			_ = os.Remove(outPath)
@@ -745,7 +904,7 @@ func ExportRecoveryZip(imagePaths []string, desiredZipPath, boardName string) (s
 		entries = append(entries, recoveryPartitionEntry{
 			Part:      part,
 			ImageName: base,
-			SizeLabel: sysinfo.FormatBytesHuman(uint64(max(int64(0), info.Size()))),
+			SizeLabel: sysinfo.FormatBytesHuman(uint64(max(int64(0), packSize))),
 		})
 	}
 

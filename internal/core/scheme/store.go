@@ -45,6 +45,11 @@ func (s *Store) Dir() string {
 
 // ListCorruptedFiles scans schemes/user/ and returns filenames of corrupted YAML files that
 // are skipped during List() so callers can surface clear warnings without failing the list.
+func isSchemeYAMLFile(name string) bool {
+	low := strings.ToLower(name)
+	return strings.HasSuffix(low, ".yaml") || strings.HasSuffix(low, ".yml")
+}
+
 func (s *Store) ListCorruptedFiles() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -55,7 +60,7 @@ func (s *Store) ListCorruptedFiles() []string {
 	}
 	var bad []string
 	for _, de := range dirEntries {
-		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".yaml") {
+		if de.IsDir() || !isSchemeYAMLFile(de.Name()) {
 			continue
 		}
 		id := strings.TrimSuffix(de.Name(), filepath.Ext(de.Name()))
@@ -162,7 +167,7 @@ func (s *Store) listLocked() ([]Entry, error) {
 	}
 	var userItems []Entry
 	for _, de := range dirEntries {
-		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".yaml") {
+		if de.IsDir() || !isSchemeYAMLFile(de.Name()) {
 			continue
 		}
 		id := strings.TrimSuffix(de.Name(), filepath.Ext(de.Name()))
@@ -353,12 +358,19 @@ func (s *Store) DeleteUser(id string) error {
 	if !safeIDRe.MatchString(id) {
 		return apperr.New(apperr.CodeInvalidPath, "无效的用户方案标识。", id)
 	}
-	target := filepath.Join(s.dir, "user", id+".yaml")
-	if err := os.Remove(target); err != nil {
-		if os.IsNotExist(err) {
-			return apperr.New(apperr.CodeFileNotFound, "未找到要删除的用户方案。", id)
+	targetYAML := filepath.Join(s.dir, "user", id+".yaml")
+	targetYML := filepath.Join(s.dir, "user", id+".yml")
+	removed := false
+	for _, target := range []string{targetYAML, targetYML} {
+		err := os.Remove(target)
+		if err == nil {
+			removed = true
+		} else if !os.IsNotExist(err) {
+			return apperr.Wrap(apperr.CodeStateSaveFailed, "无法删除用户方案文件。", target, err)
 		}
-		return apperr.Wrap(apperr.CodeStateSaveFailed, "无法删除用户方案文件。", target, err)
+	}
+	if !removed {
+		return apperr.New(apperr.CodeFileNotFound, "未找到要删除的用户方案。", id)
 	}
 	if s.readActiveIDLocked() == id {
 		_ = s.writeActiveIDLocked("")

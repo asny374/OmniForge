@@ -378,6 +378,12 @@ func (s *Service) smartUnpackFileList(
 
 				res.PenetratedSuper = true
 				extractedLogical := make([]string, 0, len(readable))
+				if existingEntries, rErr := os.ReadDir(logicalDir); rErr == nil && len(existingEntries) > 0 {
+					if uniqDir, _, uErr := sysinfo.ResolveUniqueOutputPath(logicalDir); uErr == nil {
+						logicalDir = uniqDir
+						_ = os.MkdirAll(logicalDir, 0o755)
+					}
+				}
 				var doneLogical int64
 				if totalLogical <= 0 {
 					totalLogical = 1
@@ -387,7 +393,10 @@ func (s *Service) smartUnpackFileList(
 						return apperr.Wrap(apperr.CodeTaskCancelled, "穿透提取 super.img 已取消。", part.Name, err)
 					}
 					baseDone := doneLogical
-					destImg := filepath.Join(logicalDir, part.Name+".img")
+					destImg, _, uErr := sysinfo.ResolveUniqueOutputPath(filepath.Join(logicalDir, part.Name+".img"))
+					if uErr != nil {
+						destImg = filepath.Join(logicalDir, part.Name+".img")
+					}
 					exRes, exErr := supImg.Extract(ctx, part.Name, destImg, func(cur, _ int64) {
 						frac := 0.05 + 0.30*float64(baseDone+cur)/float64(totalLogical)
 						reportSub(frac, fmt.Sprintf("穿透 super [%d/%d] 正在提取 %s", lIdx+1, len(readable), part.Name))

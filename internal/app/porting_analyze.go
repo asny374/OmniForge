@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,7 +12,9 @@ import (
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/fastboot"
 	"omniforge/internal/core/porting"
+	"omniforge/internal/core/taskqueue"
 )
 
 // PickPortingInputFile opens a native file chooser tailored to a porting input card kind.
@@ -89,10 +93,84 @@ func (s *Service) UnpackPortingInput(sourcePath, role string) Response[string] {
 	case "super_img", "partition_img":
 		return s.SmartUnpackImages([]string{cleaned}, true, outRoot)
 	case "fastboot_tgz":
-		return s.PreviewFastboot(cleaned)
+		return s.unpackFastbootArchiveDirect(cleaned, outRoot)
 	default:
 		return errResp[string](s.logger, "porting", apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("当前输入文件类型（%s）不支持自动解包，可直接作为外部文件使用。", filepath.Base(cleaned)), cleaned))
 	}
+}
+
+// unpackFastbootArchiveDirect extracts unpackable images from a fastboot archive (tgz/zip)
+// and runs smart penetrating unpack into outRoot in one background task (so the porting
+// input card "解包建工程" actually unpacks files on disk rather than only previewing).
+func (s *Service) unpackFastbootArchiveDirect(archivePath, outputRoot string) Response[string] {
+	title := fmt.Sprintf("移植线刷包解包 · %s", filepath.Base(archivePath))
+	id, err := s.queue.Submit("smart_unpack", title, func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
+		rep.Report(2, "正在扫描线刷包镜像列表…")
+		preview, err := fastboot.Inspect(ctx, archivePath, func(p int) {
+			rep.Report(2+float64(p)*0.18, "正在扫描线刷包镜像列表…")
+		})
+		if err != nil {
+			return nil, err
+		}
+		var selected []fastboot.Image
+		for _, img := range preview.Images {
+			if isSmartUnpackableFastbootMember(img) && img.Bytes > 0 && validFastbootProjectImageName(img) {
+				selected = append(selected, img)
+			}
+		}
+		if len(selected) == 0 {
+			for _, img := range preview.Images {
+				if img.Bytes > 0 && validFastbootProjectImageName(img) {
+					selected = append(selected, img)
+				}
+			}
+		}
+		if len(selected) == 0 {
+			return nil, apperr.New(apperr.CodeFileNotFound, "线刷包中未找到可提取的有效镜像。", archivePath)
+		}
+		canonRoot, err := canonicalDir(outputRoot)
+		if err != nil {
+			return nil, err
+		}
+		outDir, err := createReadableDir(canonRoot, "线刷包解包", inferPartitionLabelFromSource(archivePath))
+		if err != nil {
+			return nil, err
+		}
+		extractDir := filepath.Join(outDir, "01-提取镜像")
+		if err := os.MkdirAll(extractDir, 0o755); err != nil {
+			return nil, err
+		}
+		_ = s.recordProjectOutput(outDir)
+
+		extractedPaths := make([]string, 0, len(selected))
+		exErr := fastboot.ExtractSelection(ctx, preview, selected, func(p int) {
+			rep.Report(20+float64(p)*0.30, "正在提取线刷包镜像…")
+		}, func(img fastboot.Image, r io.Reader) error {
+			dst := filepath.Join(extractDir, img.Name)
+			outFile, fErr := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+			if fErr != nil {
+				return fErr
+			}
+			_, cpErr := io.Copy(outFile, r)
+			clErr := outFile.Close()
+			if cpErr != nil {
+				return cpErr
+			}
+			if clErr != nil {
+				return clErr
+			}
+			extractedPaths = append(extractedPaths, dst)
+			return nil
+		})
+		if exErr != nil {
+			return nil, exErr
+		}
+		return s.smartUnpackFileList(ctx, rep, "fastboot_archive", filepath.Base(archivePath), archivePath, extractedPaths, true, outDir, 50, 100)
+	})
+	if err != nil {
+		return errResp[string](s.logger, "porting", err)
+	}
+	return okResp(id)
 }
 
 // AnalyzePortingPartitions compares donor, base, and optional GSI inputs to produce a dual-column

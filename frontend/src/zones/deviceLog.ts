@@ -766,7 +766,12 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     sel.addEventListener('change', () => {
       const key = sel.dataset.devSelect;
       if (key === 'serial') {
-        app.devSelectedSerial = sel.value;
+        if (app.devSelectedSerial !== sel.value) {
+          app.devSelectedSerial = sel.value;
+          app.devInfo = null;
+          app.adbPkgAuditReport = null;
+          app.adbPkgSelectedPaths.clear();
+        }
         app.render();
       } else if (key === 'dictMatch') {
         app.devDictNewMatch = sel.value === 'regex' ? 'regex' : 'substring';
@@ -781,14 +786,20 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     });
   });
   root.querySelector('[data-action="dev-refresh"]')?.addEventListener('click', async () => {
+    const prevSerial = app.devSelectedSerial;
     const res = await Backend.listADBDevices(app.devBackend, app.devADBPath, app.devServerAddr);
     if (res.error) return app.showError(res.error);
     app.devDevices = res.data ?? [];
     if (!app.devDevices.some((d) => d.serial === app.devSelectedSerial)) {
       app.devSelectedSerial = app.devDevices[0]?.serial ?? '';
     }
-    // Auto-read full device overview when an authorized online device is selected
     const activeDev = app.devDevices.find((d) => d.serial === app.devSelectedSerial);
+    if (!activeDev || activeDev.state !== 'device' || app.devSelectedSerial !== prevSerial) {
+      app.devInfo = null;
+      app.adbPkgAuditReport = null;
+      app.adbPkgSelectedPaths.clear();
+    }
+    // Auto-read full device overview when an authorized online device is selected
     if (activeDev && activeDev.state === 'device') {
       const infoRes = await Backend.getADBDeviceInfo(
         app.devBackend,
@@ -1134,6 +1145,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
       await syncRetranslateCurrentLogs(app, true);
       app.render();
     } finally {
+      btn.disabled = false;
       app.devDictBusy = false;
     }
   });

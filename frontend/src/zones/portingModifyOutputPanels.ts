@@ -29,7 +29,7 @@ export function renderModifyOrOutputPanelHtml(app: OmniForgeApp, board: PortingB
     case 'output_super':
       return renderSuperOutputPanel(board, card);
     case 'output_avb':
-      return renderAVBOutputPanel(card);
+      return renderAVBOutputPanel(app, card);
     case 'output_export_fastboot':
     case 'output_export_recovery':
     case 'output_export_dsu':
@@ -253,6 +253,8 @@ function renderRootPanel(card: PortingCard): string {
   const provider = String(cfg.provider || 'magisk');
   const bootPath = String(cfg.bootPath || '');
   const payloadPath = String(cfg.payloadPath || '');
+  const kpToolsPath = String(cfg.kpToolsPath || '');
+  const superKey = String(cfg.superKey || '');
 
   return `
     <div class="of-kanban-panel">
@@ -267,9 +269,17 @@ function renderRootPanel(card: PortingCard): string {
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="bootPath">选择 boot / init_boot.img</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="payloadPath">选择 Root APK / 载荷</button>
+        ${provider === 'apatch' ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="kpToolsPath">选择 kptools</button>` : ''}
       </div>
+      ${
+        provider === 'apatch'
+          ? `<input type="password" class="md3-input" style="width:100%; height:30px; margin-top:6px; font-size:12px;"
+              data-porting-cfg-text="superKey" value="${esc(superKey)}" placeholder="APatch SuperKey（不会写入分享配方或明文日志）" />`
+          : ''
+      }
       ${bootPath ? `<div class="of-setting-sub md3-mono" style="margin-top:6px; word-break:break-all;">Boot：${esc(bootPath)}</div>` : ''}
       ${payloadPath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px; word-break:break-all;">载荷：${esc(payloadPath)}</div>` : ''}
+      ${kpToolsPath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px; word-break:break-all;">kptools：${esc(kpToolsPath)}</div>` : ''}
     </div>`;
 }
 
@@ -296,8 +306,9 @@ function renderCustomScriptPanel(card: PortingCard): string {
 
 function renderSuperOutputPanel(board: PortingBoard, card: PortingCard): string {
   const cfg = card.config || {};
+  const superSourcePath = String(cfg.superSourcePath || '');
   const sparseMode = String(cfg.sparseMode || 'keep');
-  const allowResize = Boolean(cfg.allowResize);
+  const allowResize = cfg.allowResize !== false;
   const used = board.superUsedBytes ?? 0;
   const budget = board.superBudgetBytes ?? 0;
 
@@ -307,6 +318,10 @@ function renderSuperOutputPanel(board: PortingBoard, card: PortingCard): string 
       <div class="of-setting-sub" style="margin-top:6px;">
         当前规划占用：<strong>${esc(formatBytes(used))}</strong>${budget > 0 ? ` / ${esc(formatBytes(budget))}` : ''}
       </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="superSourcePath">选择底包 super.img（留空自动查找）</button>
+      </div>
+      ${superSourcePath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px; word-break:break-all;">源 super：${esc(superSourcePath)}</div>` : ''}
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; font-size:12.5px;">
         <label>输出格式：
           <select class="md3-select" style="height:30px; font-size:12px;" data-porting-cfg-select="sparseMode">
@@ -322,14 +337,31 @@ function renderSuperOutputPanel(board: PortingBoard, card: PortingCard): string 
     </div>`;
 }
 
-function renderAVBOutputPanel(card: PortingCard): string {
+function renderAVBOutputPanel(app: OmniForgeApp, card: PortingCard): string {
   const cfg = card.config || {};
   const mode = String(cfg.mode || 'vbmeta');
   const flags = String(cfg.flags || 'keep');
+  const sourcePath = String(cfg.sourcePath || '');
+  const keySha256 = String(cfg.keySha256 || '');
 
   return `
     <div class="of-kanban-panel">
       <div class="of-kanban-panel-title">AVB 离线重签配置</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="sourcePath">选择 vbmeta.img（留空自动查找）</button>
+      </div>
+      ${sourcePath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px; word-break:break-all;">源 vbmeta：${esc(sourcePath)}</div>` : ''}
+      <div style="margin-top:6px;">
+        <select class="md3-select" style="width:100%; height:30px; font-size:12px;" data-porting-avb-key-select>
+          <option value="">自动使用密钥库首个密钥（共 ${app.storedAVBKeys.length} 个）</option>
+          ${app.storedAVBKeys
+            .map(
+              (k) =>
+                `<option value="${esc(k.sha256)}" ${k.sha256 === keySha256 ? 'selected' : ''}>${esc(k.path)} (${esc(k.sha256.slice(0, 12))}…)</option>`,
+            )
+            .join('')}
+        </select>
+      </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
         <select class="md3-select" style="flex:1; height:32px;" data-porting-cfg-select="mode">
           <option value="vbmeta" ${mode === 'vbmeta' ? 'selected' : ''}>独立 vbmeta 重签</option>
@@ -571,6 +603,15 @@ export function bindModifyOrOutputPanelEvents(app: OmniForgeApp, root: HTMLEleme
     patchCardCfg((cfg, target) => {
       cfg.report = res.data;
       target.subtitle = `${res.data.items.length} 项 HAL 差异`;
+    });
+  });
+
+  root.querySelector<HTMLSelectElement>('[data-porting-avb-key-select]')?.addEventListener('change', (ev) => {
+    const sha = (ev.currentTarget as HTMLSelectElement).value;
+    const found = app.storedAVBKeys.find((k) => k.sha256 === sha);
+    patchCardCfg((cfg) => {
+      cfg.keySha256 = found?.sha256 || '';
+      cfg.keyPath = found?.path || '';
     });
   });
 

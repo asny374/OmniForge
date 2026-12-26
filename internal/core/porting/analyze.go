@@ -890,19 +890,34 @@ func scanPropsByGroup(root string) map[string]map[string]string {
 
 func normalizePropGroup(relSlash string) string {
 	parts := strings.Split(strings.Trim(relSlash, "/"), "/")
-	// Collapse OmniForge workspace prefixes like "03-已解包分区/product/work/product/etc/build.prop" -> "product/build.prop"
+	fileBase := parts[len(parts)-1]
+	// Collapse OmniForge workspace prefixes like:
+	//   "03-已解包分区/product/work/etc/build.prop" -> "product/build.prop"
+	//   "03-已解包分区/system/work/system/build.prop" -> "system/build.prop"
 	for i := 0; i < len(parts); i++ {
-		if strings.EqualFold(parts[i], "work") && i+1 < len(parts) {
-			part := normalizePartName(parts[i+1])
-			fileBase := parts[len(parts)-1]
-			return part + "/" + fileBase
+		if strings.EqualFold(parts[i], "work") {
+			if i > 0 {
+				prev := normalizePartName(parts[i-1])
+				if dynamicSuperPartitions[prev] || prev == "vendor" || prev == "odm" || prev == "boot" {
+					return prev + "/" + fileBase
+				}
+			}
+			if i+1 < len(parts) {
+				next := normalizePartName(parts[i+1])
+				if dynamicSuperPartitions[next] || next == "vendor" || next == "odm" {
+					return next + "/" + fileBase
+				}
+			}
+			if i > 0 && parts[i-1] != "" {
+				return normalizePartName(parts[i-1]) + "/" + fileBase
+			}
 		}
 	}
 	if len(parts) >= 2 {
 		for _, p := range parts {
 			low := normalizePartName(p)
 			if dynamicSuperPartitions[low] {
-				return low + "/" + parts[len(parts)-1]
+				return low + "/" + fileBase
 			}
 		}
 	}

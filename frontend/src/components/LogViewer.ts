@@ -120,6 +120,8 @@ export class ReusableLogViewer {
     this.minLevel = 'WARN';
     this.keyword = (errorCode || '').trim();
     this.taskIdFilter = (taskId || '').trim();
+    this.tagFilter = '';
+    this.useRegex = false;
     this.slowOnly = false;
     this.bookmarksOnly = false;
     this.expandAllDetails = true;
@@ -133,6 +135,10 @@ export class ReusableLogViewer {
       if (kwInput) kwInput.value = this.keyword;
       const taskInput = this.containerEl.querySelector<HTMLInputElement>('[data-role="taskid"]');
       if (taskInput) taskInput.value = this.taskIdFilter;
+      const tagSel = this.containerEl.querySelector<HTMLSelectElement>('[data-role="tag"]');
+      if (tagSel) tagSel.value = '';
+      const regexBtn = this.containerEl.querySelector<HTMLButtonElement>('[data-role="regex"]');
+      regexBtn?.classList.toggle('active', false);
       const errChip = this.containerEl.querySelector<HTMLButtonElement>('[data-role="only-err"]');
       errChip?.classList.toggle('active', true);
       const slowChip = this.containerEl.querySelector<HTMLButtonElement>('[data-role="slow-only"]');

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-26
+
+### Fixed
+- **可视化移植看板全链路真实执行与安全修复**：
+  - 补全外部文件写入、特性开关 XML 写回、离线 Root 注入、Super 重组与 AVB 重签 5 张卡片的真实底层执行逻辑；导出汇总镜像严格遵循「分区取舍」决策并优先采用上游修改产物、按分区去重，避免供体/底包同名 `.img` 相互覆盖或重复刷写。
+  - 卡刷包导出前自动检测 Android Sparse 镜像并转为 Raw，防止 `dd` 将稀疏头直接写入块设备导致分区损坏；修复小米线刷包在看板内点击「解包建工程」仅做内存预览未落盘的问题。
+  - 修复分享配方未剥离 `files` 外部文件绝对路径以及 `superKey` / 密钥路径的问题；修复多分区 `build.prop` 分组撞车（`etc/build.prop`）、Debloat 直接删除模式目录快照无法回滚、运行中后台保存覆盖并发编辑、「打开产物」按钮无响应、搜索框中文 IME 合成被打断、切换看板丢失未落盘防抖编辑/串联旧分享缓存，以及 Prop/特性列表硬截断 100 条无法展开的问题。
+- **核心引擎安全与可靠性修复**：
+  - 脱敏 `executil` 运行日志与诊断包中 APatch `-S` / `--superkey` 等敏感密钥参数，防止诊断包泄露明文 SuperKey。
+  - 补齐 GApps 模块模式 ZIP 缺失的 `META-INF/com/google/android/update-binary`、`updater-script` 与 `customize.sh`，确保 Magisk / KernelSU / APatch 可正常刷入。
+  - 修复 `pluginhost` 并发排空 `StdoutPipe` 与 `cmd.Wait()` 的竞态问题；修复运行数据清理误删线刷包工程基线及便携目录搬家未同步迁移工程基线的问题；修复 `boot.img` 回打包夹带 `fstab.*.bak` 且静默忽略 manifest 读取错误的问题；修复线刷包工程二次穿透解包 Super 因目录冲突失败的问题；支持方案目录读取 `.yml` 并在迁移包导入后保留当前工程层覆盖。
+- **主工作台前端与 UX 修复**：
+  - 修复在应用日志页导出诊断包失败时弹窗永久锁死界面的问题；修复 Boot / Vendor_Boot 切换或解包后 `cmdline` / `bootconfig` 状态不同步可能误清空 `cmdline` 的风险，并支持直接回打包拖入的外部 Boot / Vendor_Boot 工作目录及同步勾选 `bootconfig` 覆盖框。
+  - 修复残留锚点劫持「检查 AVB」跳转、离线时已校验待安装更新包被隐藏、ADB 包审计模块生成完成后不刷新结果卡片、切换/拔出 ADB 设备残留旧设备数据、切换工作树残留 `fstab` 列表或自定义输出文件名、「定位底层日志」未重置模块与正则过滤、有新版提示时顶栏任务进度胶囊停止局部刷新、词典删除失败按钮永久禁用，以及快捷搜索下拉框宽度过窄和 3 步进度条 4 列网格错位问题。
+
 ## [1.6.1] - 2026-12-26
 
 ### Fixed

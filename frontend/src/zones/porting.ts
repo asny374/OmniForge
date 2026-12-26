@@ -614,6 +614,9 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     btn.addEventListener('click', () => {
       const id = btn.dataset.portingSelectBoard;
       if (!id || id === app.portingActiveBoardId) return;
+      if (app.portingDirty) {
+        void app.saveActivePortingBoard(false);
+      }
       app.portingActiveBoardId = id;
       app.portingSelectedCardId = '';
       app.portingAddPickerCol = null;
@@ -621,6 +624,10 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.portingUndoStack = [];
       app.portingRedoStack = [];
       app.portingDirty = false;
+      app.portingLastExport = null;
+      app.portingImportPreview = null;
+      app.portingPropLimit = 100;
+      app.portingFeatureLimit = 100;
       app.render();
     });
   });
@@ -706,6 +713,7 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
 
   root.querySelector<HTMLInputElement>('[data-porting-role="card-search"]')?.addEventListener('input', (ev) => {
     app.portingCardSearch = (ev.currentTarget as HTMLInputElement).value;
+    if (app.imeComposing) return;
     app.render();
     const nextInput = document.querySelector<HTMLInputElement>('[data-porting-role="card-search"]');
     if (nextInput) {
@@ -884,6 +892,18 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
   root.querySelectorAll<HTMLButtonElement>('[data-porting-jump-log]').forEach((btn) => {
     btn.addEventListener('click', () => {
       app.jumpToErrorLog(btn.dataset.portingJumpLog || '');
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-open-path]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const raw = (btn.dataset.openPath || '').trim();
+      if (!raw) return;
+      // Open parent folder when output path is an archive/image file (.zip / .img / .tgz / .json / .txt).
+      const isFile = /\.(zip|img|raw|tgz|tar\.gz|json|txt|apk|bin)$/i.test(raw);
+      const targetDir = isFile ? raw.replace(/[\\/][^\\/]+$/, '') : raw;
+      const res = await Backend.openExistingDirectory(targetDir || raw);
+      if (!res.ok && res.error) app.showError(res.error);
     });
   });
 

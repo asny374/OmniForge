@@ -127,11 +127,12 @@ func (r *Runner) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	var stdoutBuf, stderrBuf bytes.Buffer
 	toolDisplay := filepath.Base(bin)
+	loggedArgs := redactSensitiveArgs(req.Args)
 	if r.logger != nil {
 		r.logger.Info(
 			"executil",
 			fmt.Sprintf("调用底层工具: %s", toolDisplay),
-			fmt.Sprintf("bin=%q\ncwd=%q\ntimeout=%s\nargs=%q", bin, dir, timeout, req.Args),
+			fmt.Sprintf("bin=%q\ncwd=%q\ntimeout=%s\nargs=%q", bin, dir, timeout, loggedArgs),
 		)
 	}
 	start := time.Now()
@@ -196,7 +197,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (Result, error) {
 			if attempts > 1 {
 				r.logger.Info("executil", "内嵌工具重新启动后执行成功。", fmt.Sprintf("tool=%q pid=%d attempts=%d elapsed_ms=%d", toolDisplay, res.PID, attempts, elapsed.Milliseconds()))
 			}
-			r.logger.LogSubprocess(toolDisplay, bin, dir, req.Args, res.PID, attempts, 0, elapsed, res.Stdout, res.Stderr)
+			r.logger.LogSubprocess(toolDisplay, bin, dir, loggedArgs, res.PID, attempts, 0, elapsed, res.Stdout, res.Stderr)
 		}
 		return res, nil
 	}
@@ -205,14 +206,14 @@ func (r *Runner) Run(ctx context.Context, req Request) (Result, error) {
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 		res.ExitCode = -1
 		if r.logger != nil {
-			r.logger.LogSubprocess(toolDisplay, bin, dir, req.Args, res.PID, attempts, res.ExitCode, elapsed, res.Stdout, res.Stderr)
+			r.logger.LogSubprocess(toolDisplay, bin, dir, loggedArgs, res.PID, attempts, res.ExitCode, elapsed, res.Stdout, res.Stderr)
 		}
 		ae := apperr.NewToolError(
 			apperr.CodeToolTimeout,
 			toolDisplay,
 			&res.ExitCode,
 			fmt.Sprintf("外部工具 %s 执行超时（超过 %s）。", toolDisplay, timeout),
-			formatSubprocessSummary(bin, dir, req.Args, res.PID, attempts, &res.ExitCode, elapsed, res.Stdout, res.Stderr),
+			formatSubprocessSummary(bin, dir, loggedArgs, res.PID, attempts, &res.ExitCode, elapsed, res.Stdout, res.Stderr),
 			runCtx.Err(),
 		)
 		if r.logger != nil {
@@ -237,34 +238,68 @@ func (r *Runner) Run(ctx context.Context, req Request) (Result, error) {
 			}
 		}
 		if r.logger != nil {
-			r.logger.LogSubprocess(toolDisplay, bin, dir, req.Args, res.PID, attempts, code, elapsed, res.Stdout, res.Stderr)
+			r.logger.LogSubprocess(toolDisplay, bin, dir, loggedArgs, res.PID, attempts, code, elapsed, res.Stdout, res.Stderr)
 		}
 		ae := apperr.NewToolError(
 			apperr.CodeToolNonZeroExit,
 			toolDisplay,
 			&code,
 			message,
-			formatSubprocessSummary(bin, dir, req.Args, res.PID, attempts, &code, elapsed, res.Stdout, res.Stderr),
+			formatSubprocessSummary(bin, dir, loggedArgs, res.PID, attempts, &code, elapsed, res.Stdout, res.Stderr),
 			runErr,
 		)
 		return res, ae
 	}
 
 	if r.logger != nil {
-		r.logger.LogSubprocess(toolDisplay, bin, dir, req.Args, res.PID, attempts, -1, elapsed, res.Stdout, res.Stderr)
+		r.logger.LogSubprocess(toolDisplay, bin, dir, loggedArgs, res.PID, attempts, -1, elapsed, res.Stdout, res.Stderr)
 	}
 	ae := apperr.NewToolError(
 		apperr.CodeToolNotFound,
 		toolDisplay,
 		nil,
 		fmt.Sprintf("无法启动外部工具 %s，请检查工具仓完整性。", toolDisplay),
-		formatSubprocessSummary(bin, dir, req.Args, res.PID, attempts, nil, elapsed, res.Stdout, res.Stderr),
+		formatSubprocessSummary(bin, dir, loggedArgs, res.PID, attempts, nil, elapsed, res.Stdout, res.Stderr),
 		runErr,
 	)
 	if r.logger != nil {
 		r.logger.LogError("executil", ae)
 	}
 	return res, ae
+}
+
+// redactSensitiveArgs returns a copy of args with known secret CLI parameter values
+// (e.g. APatch SuperKey passed via -S / --superkey) masked before logging.
+func redactSensitiveArgs(args []string) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]string, len(args))
+	copy(out, args)
+	maskNext := false
+	for i, a := range out {
+		if maskNext {
+			out[i] = "<REDACTED>"
+			maskNext = false
+			continue
+		}
+		low := strings.ToLower(strings.TrimSpace(a))
+		switch {
+		case a == "-S" || low == "--superkey" || low == "--password" || low == "--token" || low == "--secret":
+			maskNext = true
+		case strings.HasPrefix(a, "-S") && len(a) > 2:
+			out[i] = "-S<REDACTED>"
+		case strings.HasPrefix(low, "--superkey="):
+			out[i] = a[:strings.IndexByte(a, '=')+1] + "<REDACTED>"
+		case strings.HasPrefix(low, "--password="):
+			out[i] = a[:strings.IndexByte(a, '=')+1] + "<REDACTED>"
+		case strings.HasPrefix(low, "--token="):
+			out[i] = a[:strings.IndexByte(a, '=')+1] + "<REDACTED>"
+		case strings.HasPrefix(low, "--secret="):
+			out[i] = a[:strings.IndexByte(a, '=')+1] + "<REDACTED>"
+		}
+	}
+	return out
 }
 
 func formatSubprocessSummary(bin, workDir string, args []string, pid, attempts int, exitCode *int, elapsed time.Duration, stdout, stderr string) string {

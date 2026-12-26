@@ -413,10 +413,20 @@ function renderPropMergePanel(app: OmniForgeApp, board: PortingBoard, card: Port
                 仅冲突 (${conflictTotal})
               </label>
             </div>
-            <div class="of-setting-sub" style="margin-top:4px;">显示 ${Math.min(filtered.length, 100)} / ${filtered.length} 条（共 ${items.length} 条差异）</div>
+            <div class="of-setting-sub" style="margin-top:4px; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+              <span>显示 ${Math.min(filtered.length, app.portingPropLimit)} / ${filtered.length} 条（共 ${items.length} 条差异）</span>
+              ${
+                filtered.length > app.portingPropLimit
+                  ? `<span style="display:inline-flex; gap:4px;">
+                      <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-porting-prop-more="200">显示更多 (+200)</button>
+                      <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm of-kanban-mini-btn" data-porting-prop-more="all">显示全部</button>
+                    </span>`
+                  : ''
+              }
+            </div>
             <div class="of-kanban-prop-list">
               ${filtered
-                .slice(0, 100)
+                .slice(0, app.portingPropLimit)
                 .map(
                   ({ it, origIdx }) => `
                 <div class="of-kanban-prop-item">
@@ -474,9 +484,20 @@ function renderFeatureTogglePanel(app: OmniForgeApp, board: PortingBoard, card: 
         items.length > 0
           ? `<input type="search" class="md3-input" style="width:100%; height:30px; margin-top:8px; font-size:12px;"
               data-porting-feat-search placeholder="搜索特性名或 XML 文件名…" value="${esc(app.portingFeatureSearch)}" />
+            <div class="of-setting-sub" style="margin-top:4px; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+              <span>显示 ${Math.min(filtered.length, app.portingFeatureLimit)} / ${filtered.length} 项</span>
+              ${
+                filtered.length > app.portingFeatureLimit
+                  ? `<span style="display:inline-flex; gap:4px;">
+                      <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-porting-feat-more="200">显示更多 (+200)</button>
+                      <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm of-kanban-mini-btn" data-porting-feat-more="all">显示全部</button>
+                    </span>`
+                  : ''
+              }
+            </div>
             <div class="of-kanban-prop-list" style="margin-top:6px;">
               ${filtered
-                .slice(0, 100)
+                .slice(0, app.portingFeatureLimit)
                 .map(
                   ({ it, origIdx }) => `
                 <div class="of-kanban-prop-item">
@@ -818,6 +839,22 @@ export function bindPortingPanelEvents(app: OmniForgeApp, root: HTMLElement): vo
   root.querySelector<HTMLInputElement>('[data-porting-prop-conflicts-only]')?.addEventListener('change', (ev) => {
     app.portingPropConflictsOnly = (ev.currentTarget as HTMLInputElement).checked;
     app.render();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-prop-more]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.portingPropMore;
+      app.portingPropLimit = mode === 'all' ? Number.MAX_SAFE_INTEGER : app.portingPropLimit + 200;
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-feat-more]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.portingFeatMore;
+      app.portingFeatureLimit = mode === 'all' ? Number.MAX_SAFE_INTEGER : app.portingFeatureLimit + 200;
+      app.render();
+    });
   });
 
   root.querySelectorAll<HTMLButtonElement>('[data-porting-prop-idx]').forEach((btn) => {

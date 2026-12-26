@@ -93,7 +93,14 @@ func (s *SnapshotStore) RecordBeforeWrite(m *SnapshotManifest, targetPath string
 		return statErr
 	}
 	if st.IsDir() {
-		return nil
+		// Recursively snapshot every file inside the directory so directory-level operations
+		// (e.g. debloat.RemoveFromWorkTree) can be fully restored on rollback.
+		return filepath.WalkDir(absTarget, func(p string, d os.DirEntry, wErr error) error {
+			if wErr != nil || d.IsDir() {
+				return nil
+			}
+			return s.RecordBeforeWrite(m, p)
+		})
 	}
 
 	dir := s.snapDir(m.BoardID, m.ID)

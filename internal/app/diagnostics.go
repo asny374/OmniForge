@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -162,8 +163,10 @@ func (r *diagnosticRedactor) relativeDirDisplay(target, externalTag string) stri
 	return externalTag + "/" + base
 }
 
+var diagnosticSecretArgRe = regexp.MustCompile(`((?:"-S"|-S|--superkey|--password|--token|--secret)(?:\s+|=)")([^"]+)(")|((?:-S|--superkey|--password|--token|--secret)(?:\s+|=))([^\s"'\]]+)`)
+
 func (r *diagnosticRedactor) redactText(input string) string {
-	if r == nil || input == "" || len(r.rules) == 0 {
+	if r == nil || input == "" {
 		return input
 	}
 	out := input
@@ -174,6 +177,16 @@ func (r *diagnosticRedactor) redactText(input string) string {
 			out = strings.ReplaceAll(out, rule.from, rule.to)
 		}
 	}
+	out = diagnosticSecretArgRe.ReplaceAllStringFunc(out, func(m string) string {
+		sub := diagnosticSecretArgRe.FindStringSubmatch(m)
+		if len(sub) >= 4 && sub[1] != "" {
+			return sub[1] + "<REDACTED>" + sub[3]
+		}
+		if len(sub) >= 6 && sub[4] != "" {
+			return sub[4] + "<REDACTED>"
+		}
+		return m
+	})
 	return out
 }
 
