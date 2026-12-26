@@ -2321,3 +2321,49 @@ export interface PortingFeatureDiffReport {
   conflictCount: number;
   items: PortingFeatureDiffItem[];
 }
+
+export interface PortingValidationIssue {
+  cardId: string;
+  cardName: string;
+  severity: 'error' | 'warn';
+  message: string;
+}
+
+export interface PortingFilePatchRule {
+  op: 'copy_from_donor' | 'copy_external' | 'text_replace' | 'write_text' | 'delete_file';
+  sourcePath?: string;
+  targetRel: string;
+  findText?: string;
+  replaceText?: string;
+  content?: string;
+}
+
+export interface PortingVintfDiffItem {
+  name: string;
+  donorVersion?: string;
+  baseVersion?: string;
+  kind: 'conflict' | 'donor_only' | 'base_only';
+}
+
+export interface PortingVintfDiffReport {
+  donorFiles: string[];
+  baseFiles: string[];
+  items: PortingVintfDiffItem[];
+}
+
+export interface PortingSnapshotEntry {
+  targetPath: string;
+  existedBefore: boolean;
+  backupRelPath?: string;
+}
+
+export interface PortingSnapshotManifest {
+  id: string;
+  boardId: string;
+  cardId: string;
+  cardTitle: string;
+  createdAt: string;
+  summary?: string;
+  entries: PortingSnapshotEntry[];
+  restoredAt?: string;
+}

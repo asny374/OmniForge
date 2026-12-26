@@ -59,6 +59,9 @@ import type {
   PortingInputInspection,
   PortingPartitionDecisionPlan,
   PortingPropMergeReport,
+  PortingSnapshotManifest,
+  PortingValidationIssue,
+  PortingVintfDiffReport,
   PropEdit,
   PropSnapshot,
   QuickImageSummary,
@@ -138,6 +141,14 @@ interface WailsServiceBinding {
   ): Promise<ApiResponse<PortingPartitionDecisionPlan>>;
   AnalyzePortingProps(donorRoot: string, baseRoot: string): Promise<ApiResponse<PortingPropMergeReport>>;
   AnalyzePortingFeatures(donorRoot: string, baseRoot: string): Promise<ApiResponse<PortingFeatureDiffReport>>;
+  ValidatePortingBoard(boardID: string): Promise<ApiResponse<PortingValidationIssue[]>>;
+  RunPortingCard(boardID: string, cardID: string): Promise<ApiResponse<string>>;
+  RunPortingBoard(boardID: string, startFromCardID: string): Promise<ApiResponse<string>>;
+  ListPortingSnapshots(boardID: string): Promise<ApiResponse<PortingSnapshotManifest[]>>;
+  RollbackPortingSnapshot(boardID: string, snapshotID: string): Promise<ApiResponse<PortingBoard>>;
+  RollbackPortingSingleFile(boardID: string, snapshotID: string, targetPath: string): Promise<ApiResponse<boolean>>;
+  ScanPortingVintf(donorRoot: string, baseRoot: string): Promise<ApiResponse<PortingVintfDiffReport>>;
+  ScanPortingFstab(rootDir: string): Promise<ApiResponse<FstabFileInfo[]>>;
   QueryDiskSpace(dirPath: string): Promise<ApiResponse<DiskSpaceInfo>>;
   GetTasks(): Promise<ApiResponse<TaskSnapshot[]>>;
   CancelTask(taskId: string): Promise<ApiResponse<boolean>>;
@@ -1001,6 +1012,16 @@ export const Backend = {
   analyzePortingProps: (donorRoot: string, baseRoot: string) => getService().AnalyzePortingProps(donorRoot, baseRoot),
   analyzePortingFeatures: (donorRoot: string, baseRoot: string) =>
     getService().AnalyzePortingFeatures(donorRoot, baseRoot),
+  validatePortingBoard: (boardID: string) => getService().ValidatePortingBoard(boardID),
+  runPortingCard: (boardID: string, cardID: string) => getService().RunPortingCard(boardID, cardID),
+  runPortingBoard: (boardID: string, startFromCardID = '') => getService().RunPortingBoard(boardID, startFromCardID),
+  listPortingSnapshots: (boardID: string) => getService().ListPortingSnapshots(boardID),
+  rollbackPortingSnapshot: (boardID: string, snapshotID: string) =>
+    getService().RollbackPortingSnapshot(boardID, snapshotID),
+  rollbackPortingSingleFile: (boardID: string, snapshotID: string, targetPath: string) =>
+    getService().RollbackPortingSingleFile(boardID, snapshotID, targetPath),
+  scanPortingVintf: (donorRoot: string, baseRoot: string) => getService().ScanPortingVintf(donorRoot, baseRoot),
+  scanPortingFstab: (rootDir: string) => getService().ScanPortingFstab(rootDir),
   unpackFastbootSelection: (previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string) =>
     getService().UnpackFastbootSelection(previewId, members, penetrateSuper, outputRoot),
   unpackFastbootProjectBatch: (projectId: string, penetrateSuper: boolean) =>
@@ -1052,5 +1073,10 @@ export const Backend = {
   onSettingsChanged(cb: (state: BootstrapState) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};
     return window.runtime.EventsOn('settings:changed', (data) => cb(data as BootstrapState));
+  },
+
+  onPortingUpdated(cb: (board: PortingBoard) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('porting:updated', (data) => cb(data as PortingBoard));
   },
 };

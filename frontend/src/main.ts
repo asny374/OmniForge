@@ -936,6 +936,17 @@ export class OmniForgeApp {
       Backend.onAppLogBatch((batch) => {
         this.appLogViewer.appendBatch(batch);
       });
+      Backend.onPortingUpdated((updatedBoard) => {
+        const idx = this.portingBoards.findIndex((b) => b.id === updatedBoard.id);
+        if (idx >= 0) {
+          this.portingBoards[idx] = updatedBoard;
+        } else {
+          this.portingBoards.unshift(updatedBoard);
+        }
+        if (this.activeZone === 'porting' && !this.isTextEntryElement(document.activeElement) && !this.imeComposing) {
+          this.render();
+        }
+      });
       Backend.onDeviceLogBatch((batch) => {
         this.deviceLogViewer.appendBatch(batch);
       });

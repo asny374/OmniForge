@@ -1,0 +1,592 @@
+import { Backend } from '../bridge/backend';
+import type { OmniForgeApp } from '../main';
+import type {
+  FstabFileInfo,
+  PortingBoard,
+  PortingCard,
+  PortingFilePatchRule,
+  PortingVintfDiffReport,
+} from '../types/models';
+import { esc, formatBytes } from '../ui/format';
+import { resolveBoardInputPaths } from './portingPanels';
+
+export function renderModifyOrOutputPanelHtml(app: OmniForgeApp, board: PortingBoard, card: PortingCard): string {
+  switch (card.type) {
+    case 'modify_file_patch':
+      return renderFilePatchPanel(board, card);
+    case 'modify_fstab':
+      return renderFstabPanel(board, card);
+    case 'modify_vintf':
+      return renderVintfPanel(board, card);
+    case 'modify_selinux':
+      return renderSELinuxPanel(card);
+    case 'modify_debloat':
+      return renderDebloatPanel(app, board, card);
+    case 'modify_root':
+      return renderRootPanel(card);
+    case 'modify_script':
+      return renderCustomScriptPanel(card);
+    case 'output_super':
+      return renderSuperOutputPanel(board, card);
+    case 'output_avb':
+      return renderAVBOutputPanel(card);
+    case 'output_export_fastboot':
+    case 'output_export_recovery':
+    case 'output_export_dsu':
+    case 'output_export_images':
+      return renderExportPanel(board, card);
+    default:
+      return '';
+  }
+}
+
+function renderFilePatchPanel(board: PortingBoard, card: PortingCard): string {
+  const cfg = card.config || {};
+  const rules = (Array.isArray(cfg.rules) ? cfg.rules : []) as PortingFilePatchRule[];
+  const changed = card.lastRun?.changedFiles ?? [];
+  const resolved = resolveBoardInputPaths(board);
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">文件补丁规则（支持从供体复制 / 外部文件 / 文本替换 / 删除）</div>
+      <div class="of-setting-sub" style="margin-top:4px;">默认目标工作树：<code>${esc(String(cfg.targetRoot || resolved.baseUnpacked || resolved.donorUnpacked || '未指定'))}</code></div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-add-patch="copy_from_donor">+ 供体复制</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-add-patch="copy_external">+ 外部替换</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-add-patch="text_replace">+ 文本替换</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-add-patch="delete_file">+ 删除文件</button>
+      </div>
+      <div class="of-kanban-ext-list">
+        ${
+          rules.length === 0
+            ? `<div class="of-setting-sub">尚未添加补丁规则。</div>`
+            : rules
+                .map(
+                  (r, idx) => `
+              <div class="of-kanban-prop-item">
+                <div class="of-kanban-prop-head">
+                  <strong>#${idx + 1} · ${esc(r.op)}</strong>
+                  <button type="button" class="md3-btn md3-btn-danger md3-btn-sm of-kanban-mini-btn" data-porting-patch-remove="${idx}">删</button>
+                </div>
+                <input type="text" class="md3-input" style="width:100%; height:28px; margin-top:5px; font-size:12px;"
+                  data-porting-patch-field="targetRel" data-porting-patch-idx="${idx}"
+                  placeholder="目标相对路径（如 etc/overlay/foo.apk）" value="${esc(r.targetRel || '')}" />
+                ${
+                  r.op === 'copy_from_donor' || r.op === 'copy_external'
+                    ? `<div style="display:flex; gap:5px; margin-top:4px;">
+                        <input type="text" class="md3-input" style="flex:1; height:28px; font-size:12px;"
+                          data-porting-patch-field="sourcePath" data-porting-patch-idx="${idx}"
+                          placeholder="${r.op === 'copy_from_donor' ? '供体相对路径（留空同目标）' : '外部文件绝对路径'}"
+                          value="${esc(r.sourcePath || '')}" />
+                        ${r.op === 'copy_external' ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-porting-patch-pick="${idx}">选文件</button>` : ''}
+                      </div>`
+                    : ''
+                }
+                ${
+                  r.op === 'text_replace'
+                    ? `<input type="text" class="md3-input" style="width:100%; height:28px; margin-top:4px; font-size:12px;"
+                        data-porting-patch-field="findText" data-porting-patch-idx="${idx}" placeholder="查找文本" value="${esc(r.findText || '')}" />
+                       <input type="text" class="md3-input" style="width:100%; height:28px; margin-top:4px; font-size:12px;"
+                        data-porting-patch-field="replaceText" data-porting-patch-idx="${idx}" placeholder="替换为" value="${esc(r.replaceText || '')}" />`
+                    : ''
+                }
+              </div>`,
+                )
+                .join('')
+        }
+      </div>
+      ${
+        changed.length > 0 && card.snapshotId
+          ? `<div style="margin-top:8px;">
+              <div class="of-setting-label" style="font-size:12px;">最近改动清单（可回滚单项）</div>
+              ${changed
+                .map(
+                  (f) => `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:4px;">
+                  <span class="md3-mono" style="font-size:11px; overflow:hidden; text-overflow:ellipsis;">${esc(f)}</span>
+                  <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn"
+                    data-porting-rollback-file="${esc(f)}" data-porting-rollback-snap="${esc(card.snapshotId || '')}">回滚</button>
+                </div>`,
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+    </div>`;
+}
+
+function renderFstabPanel(board: PortingBoard, card: PortingCard): string {
+  const cfg = card.config || {};
+  const resolved = resolveBoardInputPaths(board);
+  const rootDir = String(cfg.rootDir || resolved.baseUnpacked || resolved.donorUnpacked || '');
+  const files = (Array.isArray(cfg.scannedFiles) ? cfg.scannedFiles : []) as FstabFileInfo[];
+  const relPath = String(cfg.relPath || '');
+  const disableAvb = cfg.disableAvb !== false;
+  const disableEnc = Boolean(cfg.disableEnc);
+  const convertFs = String(cfg.convertFs || 'none');
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">fstab 挂载表对齐与修补</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-scan-fstab>扫描 fstab 文件</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-dir="rootDir">选择扫描目录</button>
+      </div>
+      <div class="of-setting-sub md3-mono" style="margin-top:6px; word-break:break-all;">目录：${esc(rootDir || '未指定')}</div>
+      ${
+        files.length > 0
+          ? `<select class="md3-select" style="width:100%; margin-top:6px;" data-porting-cfg-select="relPath">
+              ${files
+                .map(
+                  (f) =>
+                    `<option value="${esc(f.relPath)}" ${f.relPath === relPath ? 'selected' : ''}>${esc(f.relPath)} (${f.entries?.length || 0} 条挂载)</option>`,
+                )
+                .join('')}
+            </select>`
+          : ''
+      }
+      <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px; font-size:12.5px;">
+        <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" data-porting-cfg-bool="disableAvb" ${disableAvb ? 'checked' : ''} /> 移除 avb / avb_keys 校验标志</label>
+        <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" data-porting-cfg-bool="disableEnc" ${disableEnc ? 'checked' : ''} /> 移除 fileencryption / forceencrypt 强制加密</label>
+        <label style="display:flex; align-items:center; gap:6px;">文件系统转换：
+          <select class="md3-select" style="height:28px; font-size:12px;" data-porting-cfg-select="convertFs">
+            <option value="none" ${convertFs === 'none' ? 'selected' : ''}>保持不变</option>
+            <option value="erofs_to_ext4" ${convertFs === 'erofs_to_ext4' ? 'selected' : ''}>EROFS → ext4</option>
+            <option value="ext4_to_erofs" ${convertFs === 'ext4_to_erofs' ? 'selected' : ''}>ext4 → EROFS</option>
+          </select>
+        </label>
+      </div>
+    </div>`;
+}
+
+function renderVintfPanel(board: PortingBoard, card: PortingCard): string {
+  const cfg = card.config || {};
+  const report = cfg.report as PortingVintfDiffReport | undefined;
+  const mergeMissingHals = cfg.mergeMissingHals !== false;
+  const relaxMatrix = Boolean(cfg.relaxMatrix);
+  const resolved = resolveBoardInputPaths(board);
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">VINTF manifest / compatibility matrix 处理</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-scan-vintf>扫描双包 VINTF 差异</button>
+      </div>
+      <div class="of-setting-sub" style="margin-top:6px;">供体：<code>${esc(resolved.donorUnpacked || '未指定')}</code> · 目标：<code>${esc(resolved.baseUnpacked || '未指定')}</code></div>
+      <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px; font-size:12.5px;">
+        <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" data-porting-cfg-bool="mergeMissingHals" ${mergeMissingHals ? 'checked' : ''} /> 合并供体独有 HAL 声明到目标 manifest</label>
+        <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" data-porting-cfg-bool="relaxMatrix" ${relaxMatrix ? 'checked' : ''} /> 放宽 compatibility matrix（标记 optional="true"）</label>
+      </div>
+      ${
+        report
+          ? `<div class="of-setting-sub" style="margin-top:8px;">供体 XML：${report.donorFiles.length} · 目标 XML：${report.baseFiles.length} · HAL 差异：${report.items.length}</div>
+            <div class="of-kanban-prop-list">
+              ${report.items
+                .slice(0, 60)
+                .map(
+                  (it) => `
+                <div class="of-kanban-prop-item">
+                  <code class="of-kanban-prop-key">${esc(it.name)}</code>
+                  <div class="of-setting-sub" style="font-size:11px;">供体：${esc(it.donorVersion || '无')} · 目标：${esc(it.baseVersion || '无')} (${esc(it.kind)})</div>
+                </div>`,
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+    </div>`;
+}
+
+function renderSELinuxPanel(card: PortingCard): string {
+  const cfg = card.config || {};
+  const permissive = Boolean(cfg.permissive);
+  const policyPatchPath = String(cfg.policyPatchPath || '');
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">SELinux 模式与策略补丁</div>
+      <label style="display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12.5px;">
+        <input type="checkbox" data-porting-cfg-bool="permissive" ${permissive ? 'checked' : ''} />
+        启用 Permissive（写入 permissive 标记与 cmdline 提示）
+      </label>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="policyPatchPath">导入策略补丁 (.cil / .te)</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-nav="device_log">前往 ADB 审计日志 (avc)</button>
+      </div>
+      ${policyPatchPath ? `<div class="of-setting-sub md3-mono" style="margin-top:6px; word-break:break-all;">补丁文件：${esc(policyPatchPath)}</div>` : ''}
+    </div>`;
+}
+
+function renderDebloatPanel(app: OmniForgeApp, board: PortingBoard, card: PortingCard): string {
+  const cfg = card.config || {};
+  const resolved = resolveBoardInputPaths(board);
+  const workTree = String(cfg.workTree || resolved.donorUnpacked || resolved.baseUnpacked || '');
+  const mode = String(cfg.mode || 'module');
+  const targets = (Array.isArray(cfg.targets) ? cfg.targets : []) as string[];
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">预装应用精简（复用 Debloat 引擎）</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+        <select class="md3-select" style="flex:1; height:30px; font-size:12px;" data-porting-cfg-select="workTree">
+          <option value="">选择要精简的分区工作树…</option>
+          ${app.partitionWorkTrees
+            .map(
+              (w) =>
+                `<option value="${esc(w.workTree)}" ${w.workTree === workTree ? 'selected' : ''}>${esc(w.partition)} · ${esc(w.projectName)}</option>`,
+            )
+            .join('')}
+        </select>
+        <select class="md3-select" style="height:30px; font-size:12px;" data-porting-cfg-select="mode">
+          <option value="module" ${mode === 'module' ? 'selected' : ''}>导出无损模块</option>
+          <option value="remove" ${mode === 'remove' ? 'selected' : ''}>直接删除目录</option>
+        </select>
+      </div>
+      <label class="of-setting-sub" style="display:block; margin-top:8px;">待精简相对路径清单（每行一条，如 app/MiBrowser）：</label>
+      <textarea class="md3-input" style="width:100%; height:90px; padding:6px 8px; margin-top:4px; font-size:12px;"
+        data-porting-cfg-lines="targets" placeholder="app/MiBrowser&#10;priv-app/YellowPage">${esc(targets.join('\n'))}</textarea>
+    </div>`;
+}
+
+function renderRootPanel(card: PortingCard): string {
+  const cfg = card.config || {};
+  const provider = String(cfg.provider || 'magisk');
+  const bootPath = String(cfg.bootPath || '');
+  const payloadPath = String(cfg.payloadPath || '');
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">离线 Root 注入（Magisk / KernelSU / APatch）</div>
+      <div style="margin-top:6px;">
+        <select class="md3-select" style="width:100%; height:32px;" data-porting-cfg-select="provider">
+          <option value="magisk" ${provider === 'magisk' ? 'selected' : ''}>Magisk</option>
+          <option value="kernelsu" ${provider === 'kernelsu' ? 'selected' : ''}>KernelSU (LKM)</option>
+          <option value="apatch" ${provider === 'apatch' ? 'selected' : ''}>APatch</option>
+        </select>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="bootPath">选择 boot / init_boot.img</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="payloadPath">选择 Root APK / 载荷</button>
+      </div>
+      ${bootPath ? `<div class="of-setting-sub md3-mono" style="margin-top:6px; word-break:break-all;">Boot：${esc(bootPath)}</div>` : ''}
+      ${payloadPath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px; word-break:break-all;">载荷：${esc(payloadPath)}</div>` : ''}
+    </div>`;
+}
+
+function renderCustomScriptPanel(card: PortingCard): string {
+  const cfg = card.config || {};
+  const command = String(cfg.command || '');
+  const workDir = String(cfg.workDir || '');
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">自定义脚本 / PowerShell 命令</div>
+      <div class="of-alert-error" style="margin:6px 0; padding:8px 10px; font-size:11.5px;">
+        注意：自定义脚本将以当前用户权限按序执行并记录到运行日志，脚本行为与风险由使用方自担。
+      </div>
+      <div style="display:flex; gap:6px; align-items:center; margin-top:6px;">
+        <input type="text" class="md3-input" style="flex:1; height:30px; font-size:12px;" data-porting-cfg-text="workDir"
+          placeholder="工作目录（留空默认目标工程目录）" value="${esc(workDir)}" />
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-dir="workDir">选目录</button>
+      </div>
+      <textarea class="md3-input md3-mono" style="width:100%; height:110px; padding:8px; margin-top:6px; font-size:12px;"
+        data-porting-cfg-text="command" placeholder="输入要执行的 PowerShell 命令或批处理脚本…">${esc(command)}</textarea>
+    </div>`;
+}
+
+function renderSuperOutputPanel(board: PortingBoard, card: PortingCard): string {
+  const cfg = card.config || {};
+  const sparseMode = String(cfg.sparseMode || 'keep');
+  const allowResize = Boolean(cfg.allowResize);
+  const used = board.superUsedBytes ?? 0;
+  const budget = board.superBudgetBytes ?? 0;
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">Super 动态分区重组</div>
+      <div class="of-setting-sub" style="margin-top:6px;">
+        当前规划占用：<strong>${esc(formatBytes(used))}</strong>${budget > 0 ? ` / ${esc(formatBytes(budget))}` : ''}
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; font-size:12.5px;">
+        <label>输出格式：
+          <select class="md3-select" style="height:30px; font-size:12px;" data-porting-cfg-select="sparseMode">
+            <option value="keep" ${sparseMode === 'keep' ? 'selected' : ''}>沿用目标底包</option>
+            <option value="sparse" ${sparseMode === 'sparse' ? 'selected' : ''}>Android Sparse</option>
+            <option value="raw" ${sparseMode === 'raw' ? 'selected' : ''}>Raw 镜像</option>
+          </select>
+        </label>
+        <label style="display:inline-flex; align-items:center; gap:5px;">
+          <input type="checkbox" data-porting-cfg-bool="allowResize" ${allowResize ? 'checked' : ''} /> 允许按替换分区重算大小
+        </label>
+      </div>
+    </div>`;
+}
+
+function renderAVBOutputPanel(card: PortingCard): string {
+  const cfg = card.config || {};
+  const mode = String(cfg.mode || 'vbmeta');
+  const flags = String(cfg.flags || 'keep');
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">AVB 离线重签配置</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+        <select class="md3-select" style="flex:1; height:32px;" data-porting-cfg-select="mode">
+          <option value="vbmeta" ${mode === 'vbmeta' ? 'selected' : ''}>独立 vbmeta 重签</option>
+          <option value="footer" ${mode === 'footer' ? 'selected' : ''}>分区 Hash / Hashtree Footer</option>
+          <option value="chain" ${mode === 'chain' ? 'selected' : ''}>链式公钥更新 (Chain)</option>
+        </select>
+        <select class="md3-select" style="flex:1; height:32px;" data-porting-cfg-select="flags">
+          <option value="keep" ${flags === 'keep' ? 'selected' : ''}>保持原 Flags</option>
+          <option value="0" ${flags === '0' ? 'selected' : ''}>Flags=0 (全部开启)</option>
+          <option value="1" ${flags === '1' ? 'selected' : ''}>Flags=1 (禁用 verity)</option>
+          <option value="2" ${flags === '2' ? 'selected' : ''}>Flags=2 (禁用 verification)</option>
+          <option value="3" ${flags === '3' ? 'selected' : ''}>Flags=3 (同时禁用 verity+verification)</option>
+        </select>
+      </div>
+    </div>`;
+}
+
+function renderExportPanel(_board: PortingBoard, card: PortingCard): string {
+  const cfg = card.config || {};
+  const outputDir = String(cfg.outputDir || '');
+  const imagePaths = (Array.isArray(cfg.imagePaths) ? cfg.imagePaths : []) as string[];
+  const labelMap: Record<string, string> = {
+    output_export_fastboot: '导出线刷包（images/ + flash_all.bat/.sh）',
+    output_export_recovery: '导出卡刷包（Recovery ZIP + updater-script）',
+    output_export_dsu: '导出 DSU 动态系统镜像包（DSU ZIP）',
+    output_export_images: '导出单分区镜像目录（自动防覆盖重命名）',
+  };
+
+  return `
+    <div class="of-kanban-panel">
+      <div class="of-kanban-panel-title">${esc(labelMap[card.type] || '导出产物')}</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-add-export-img>+ 添加分区镜像</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-dir="outputDir">选择输出目录</button>
+      </div>
+      <div class="of-setting-sub md3-mono" style="margin-top:6px; word-break:break-all;">
+        输出目录：${esc(outputDir || '默认 OmniForge_Data/projects/porting-outputs')}
+      </div>
+      ${
+        imagePaths.length > 0
+          ? `<div class="of-kanban-ext-list">
+              ${imagePaths
+                .map(
+                  (p, idx) => `
+                <div class="of-kanban-ext-row">
+                  <span class="md3-mono" style="flex:1; font-size:11.5px; word-break:break-all;">${esc(p)}</span>
+                  <button type="button" class="md3-btn md3-btn-danger md3-btn-sm of-kanban-mini-btn" data-porting-rm-export-img="${idx}">移</button>
+                </div>`,
+                )
+                .join('')}
+            </div>`
+          : `<div class="of-setting-sub" style="margin-top:6px;">留空时将自动汇总输入列已探测的分区 .img 文件。</div>`
+      }
+    </div>`;
+}
+
+export function bindModifyOrOutputPanelEvents(app: OmniForgeApp, root: HTMLElement): void {
+  const patchCardCfg = (updater: (cfg: Record<string, unknown>, card: PortingCard) => void) => {
+    const id = app.portingSelectedCardId;
+    if (!id) return;
+    app.mutateActivePortingBoard((b) => {
+      const card = b.cards.find((c) => c.id === id);
+      if (!card) return;
+      card.config = { ...card.config };
+      updater(card.config, card);
+      if (card.enabled && card.status === 'unconfigured') card.status = 'configured';
+    });
+  };
+
+  root.querySelectorAll<HTMLSelectElement>('[data-porting-cfg-select]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const key = sel.dataset.portingCfgSelect!;
+      patchCardCfg((cfg) => {
+        cfg[key] = sel.value;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLInputElement>('[data-porting-cfg-bool]').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      const key = chk.dataset.portingCfgBool!;
+      patchCardCfg((cfg) => {
+        cfg[key] = chk.checked;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-porting-cfg-text]').forEach((el) => {
+    el.addEventListener('change', () => {
+      const key = el.dataset.portingCfgText!;
+      patchCardCfg((cfg) => {
+        cfg[key] = el.value;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLTextAreaElement>('[data-porting-cfg-lines]').forEach((el) => {
+    el.addEventListener('change', () => {
+      const key = el.dataset.portingCfgLines!;
+      const lines = el.value
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      patchCardCfg((cfg) => {
+        cfg[key] = lines;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-pick-cfg-dir]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const key = btn.dataset.portingPickCfgDir!;
+      const res = await Backend.pickDirectoryDialog('选择目录', app.state?.settings.paths.projectsDir || '');
+      if (!res.ok || !res.data) return;
+      patchCardCfg((cfg) => {
+        cfg[key] = res.data;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-pick-cfg-file]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const key = btn.dataset.portingPickCfgFile!;
+      const res = await Backend.pickPortingInputFile('external');
+      if (!res.ok || !res.data) return;
+      patchCardCfg((cfg) => {
+        cfg[key] = res.data;
+      });
+    });
+  });
+
+  // File patch rules
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-add-patch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const op = btn.dataset.portingAddPatch as PortingFilePatchRule['op'];
+      patchCardCfg((cfg, card) => {
+        const rules = (Array.isArray(cfg.rules) ? [...cfg.rules] : []) as PortingFilePatchRule[];
+        rules.push({ op, targetRel: '' });
+        cfg.rules = rules;
+        card.subtitle = `${rules.length} 条文件补丁规则`;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-patch-remove]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.portingPatchRemove);
+      patchCardCfg((cfg, card) => {
+        const rules = ((Array.isArray(cfg.rules) ? cfg.rules : []) as PortingFilePatchRule[]).filter(
+          (_, i) => i !== idx,
+        );
+        cfg.rules = rules;
+        card.subtitle = rules.length ? `${rules.length} 条文件补丁规则` : '';
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLInputElement>('[data-porting-patch-field]').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const field = inp.dataset.portingPatchField as keyof PortingFilePatchRule;
+      const idx = Number(inp.dataset.portingPatchIdx);
+      patchCardCfg((cfg) => {
+        const rules = [...((Array.isArray(cfg.rules) ? cfg.rules : []) as PortingFilePatchRule[])];
+        if (rules[idx]) rules[idx] = { ...rules[idx], [field]: inp.value };
+        cfg.rules = rules;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-patch-pick]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const idx = Number(btn.dataset.portingPatchPick);
+      const picked = await Backend.pickPortingInputFile('external');
+      if (!picked.ok || !picked.data) return;
+      patchCardCfg((cfg) => {
+        const rules = [...((Array.isArray(cfg.rules) ? cfg.rules : []) as PortingFilePatchRule[])];
+        if (rules[idx]) rules[idx] = { ...rules[idx], sourcePath: picked.data };
+        cfg.rules = rules;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-rollback-file]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const active = app.getActivePortingBoard();
+      const target = btn.dataset.portingRollbackFile;
+      const snapId = btn.dataset.portingRollbackSnap;
+      if (!active || !target || !snapId) return;
+      const res = await Backend.rollbackPortingSingleFile(active.id, snapId, target);
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.showNotice(`已回滚文件：${target}`);
+    });
+  });
+
+  // Scan fstab
+  root.querySelector('[data-porting-scan-fstab]')?.addEventListener('click', async () => {
+    const active = app.getActivePortingBoard();
+    const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+    if (!active || !card) return;
+    const resolved = resolveBoardInputPaths(active);
+    const rootDir = String(card.config.rootDir || resolved.baseUnpacked || resolved.donorUnpacked || '');
+    if (!rootDir) {
+      app.showError({ code: 'OF-1005', userMessage: '请先指定要扫描 fstab 的已解包目录。' });
+      return;
+    }
+    const res = await Backend.scanPortingFstab(rootDir);
+    if (!res.ok || !res.data) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    patchCardCfg((cfg, target) => {
+      cfg.rootDir = rootDir;
+      cfg.scannedFiles = res.data;
+      if (!cfg.relPath && res.data[0]) cfg.relPath = res.data[0].relPath;
+      target.subtitle = `扫描到 ${res.data.length} 个 fstab 文件`;
+    });
+  });
+
+  // Scan VINTF
+  root.querySelector('[data-porting-scan-vintf]')?.addEventListener('click', async () => {
+    const active = app.getActivePortingBoard();
+    if (!active) return;
+    const resolved = resolveBoardInputPaths(active);
+    const res = await Backend.scanPortingVintf(resolved.donorUnpacked, resolved.baseUnpacked);
+    if (!res.ok || !res.data) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    patchCardCfg((cfg, target) => {
+      cfg.report = res.data;
+      target.subtitle = `${res.data.items.length} 项 HAL 差异`;
+    });
+  });
+
+  // Export image list
+  root.querySelector('[data-porting-add-export-img]')?.addEventListener('click', async () => {
+    const res = await Backend.pickPortingInputFile('gsi');
+    if (!res.ok || !res.data) return;
+    patchCardCfg((cfg, target) => {
+      const imgs = (Array.isArray(cfg.imagePaths) ? [...cfg.imagePaths] : []) as string[];
+      if (!imgs.includes(res.data)) imgs.push(res.data);
+      cfg.imagePaths = imgs;
+      target.subtitle = `已选 ${imgs.length} 个导出镜像`;
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-rm-export-img]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.portingRmExportImg);
+      patchCardCfg((cfg, target) => {
+        const imgs = ((Array.isArray(cfg.imagePaths) ? cfg.imagePaths : []) as string[]).filter((_, i) => i !== idx);
+        cfg.imagePaths = imgs;
+        target.subtitle = imgs.length ? `已选 ${imgs.length} 个导出镜像` : '';
+      });
+    });
+  });
+}

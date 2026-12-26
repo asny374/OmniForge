@@ -110,6 +110,7 @@ type Service struct {
 	schemeStore  *scheme.Store
 	recipeStore  *recipe.Store
 	portingStore *porting.Store
+	portingSnaps *porting.SnapshotStore
 	pluginHost   *pluginhost.Host
 	logger      *applog.Logger
 	queue       *taskqueue.Queue
@@ -183,6 +184,10 @@ func NewService(dataRoot string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	portingSnaps, err := porting.NewSnapshotStore(filepath.Join(absRoot, internalDataDir, "porting-snapshots"))
+	if err != nil {
+		return nil, err
+	}
 	if badBoards := portingStore.ListCorruptedFiles(); len(badBoards) > 0 {
 		startupNotices = append(startupNotices, fmt.Sprintf("已跳过损坏的移植看板文件（%s），其余看板正常加载。", strings.Join(badBoards, "、")))
 	}
@@ -215,6 +220,7 @@ func NewService(dataRoot string) (*Service, error) {
 		schemeStore:  schemeStore,
 		recipeStore:  recipeStore,
 		portingStore: portingStore,
+		portingSnaps: portingSnaps,
 		pluginHost:   pluginhost.NewHost(pluginDirs, logger),
 		logger:       logger,
 		runner:            executil.NewRunner(logger),

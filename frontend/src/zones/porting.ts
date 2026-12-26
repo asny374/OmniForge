@@ -1,3 +1,4 @@
+import { Backend } from '../bridge/backend';
 import type { OmniForgeApp } from '../main';
 import type {
   PortingBoard,
@@ -9,6 +10,7 @@ import type {
 } from '../types/models';
 import { esc, formatBytes } from '../ui/format';
 import { bindPortingPanelEvents, renderPortingCardPanelHtml } from './portingPanels';
+import { bindModifyOrOutputPanelEvents, renderModifyOrOutputPanelHtml } from './portingModifyOutputPanels';
 
 export const PORTING_COLUMNS: { id: PortingColumnId; label: string; hint: string }[] = [
   { id: 'input', label: '输入', hint: '供体包 / 底包 / GSI / 已有工程' },
@@ -118,10 +120,16 @@ export function renderPortingZone(app: OmniForgeApp): string {
       <div class="of-kanban-toolbar-right">
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="undo" ${app.portingUndoStack.length === 0 ? 'disabled' : ''} title="撤销上一步看板改动">撤销</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="redo" ${app.portingRedoStack.length === 0 ? 'disabled' : ''} title="重做改动">重做</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="validate-board">配置检查</button>
         <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-action="save-board" ${app.portingSaving ? 'disabled' : ''}>
           ${app.portingSaving ? '保存中…' : app.portingDirty ? '保存看板 *' : '已保存'}
         </button>
-        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-action="run-all" ${enabledCount === 0 ? 'disabled' : ''}>运行全部 (${enabledCount})</button>
+        ${
+          active.runState?.failedCardId
+            ? `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-resume-from="${esc(active.runState.failedCardId)}" ${active.runState?.running ? 'disabled' : ''}>从失败卡继续</button>`
+            : ''
+        }
+        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-action="run-all" ${enabledCount === 0 || active.runState?.running ? 'disabled' : ''}>${active.runState?.running ? '执行中…' : `运行全部 (${enabledCount})`}</button>
         <button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-porting-action="delete-board" title="删除当前看板">
           ${app.portingConfirmDeleteId === active.id ? '再次点击确认删除' : '删除看板'}
         </button>
@@ -218,6 +226,7 @@ export function renderPortingZone(app: OmniForgeApp): string {
                     <div class="of-kanban-card-foot">
                       <span class="of-kanban-chip ${meta.cls}">${esc(meta.label)}</span>
                       <div class="of-kanban-card-actions">
+                        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm of-kanban-mini-btn" data-porting-run-card="${esc(card.id)}" ${isRunning || active.runState?.running ? 'disabled' : ''} title="单独执行此卡片">跑</button>
                         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-porting-select-card="${esc(card.id)}">详情</button>
                         <button type="button" class="md3-btn md3-btn-danger md3-btn-sm of-kanban-mini-btn" data-porting-delete-card="${esc(card.id)}" ${isRunning ? 'disabled' : ''}>删</button>
                       </div>
@@ -282,8 +291,43 @@ export function renderPortingZone(app: OmniForgeApp): string {
           </div>
         </div>
 
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-run-card="${esc(selectedCard.id)}" ${selectedCard.status === 'running' || active.runState?.running ? 'disabled' : ''}>单卡运行</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-resume-from="${esc(selectedCard.id)}" ${active.runState?.running ? 'disabled' : ''}>从此卡继续执行</button>
+          ${
+            selectedCard.snapshotId
+              ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-rollback-snap-full="${esc(selectedCard.snapshotId)}">回滚到此卡执行前</button>`
+              : ''
+          }
+          ${
+            selectedCard.status === 'failed'
+              ? `<button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-porting-jump-log="${esc(selectedCard.lastRun?.errorCode || '')}">查看报错日志</button>`
+              : ''
+          }
+        </div>
+        ${
+          selectedCard.lastRun
+            ? `<div class="md3-card-filled" style="margin-bottom:6px; font-size:12px;">
+                <div><strong>最近运行：</strong>${esc(selectedCard.lastRun.summary || selectedCard.lastRun.errorMessage || '完成')} (${selectedCard.lastRun.elapsedMs || 0} ms)</div>
+                ${
+                  selectedCard.lastRun.outputPaths?.length
+                    ? `<div style="margin-top:4px; display:flex; gap:6px; flex-wrap:wrap;">
+                        ${selectedCard.lastRun.outputPaths
+                          .map(
+                            (p) =>
+                              `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-open-path="${esc(p)}">打开产物</button>`,
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+
         ${
           renderPortingCardPanelHtml(app, active, selectedCard) ||
+          renderModifyOrOutputPanelHtml(app, active, selectedCard) ||
           `<div class="md3-card-filled" style="margin-top:8px;">
             <div class="of-setting-label" style="margin-bottom:4px;">卡片参数配置</div>
             <div class="of-setting-sub">
@@ -390,8 +434,76 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     void app.saveActivePortingBoard(true);
   });
 
-  root.querySelector('[data-porting-action="run-all"]')?.addEventListener('click', () => {
-    app.showNotice('看板执行引擎将在批次 3 接入，当前支持先完成流程编排、拖拽排序与保存。');
+  root.querySelector('[data-porting-action="validate-board"]')?.addEventListener('click', async () => {
+    await app.saveActivePortingBoard(false);
+    const active = app.getActivePortingBoard();
+    if (!active) return;
+    const res = await Backend.validatePortingBoard(active.id);
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    const issues = res.data ?? [];
+    if (issues.length === 0) {
+      app.showNotice('配置完整性检查通过：未发现缺失路径或空字段。');
+    } else {
+      app.showNotice(
+        `检查发现 ${issues.length} 项配置提醒：${issues.map((i) => `[${i.cardName}] ${i.message}`).join('；')}`,
+      );
+    }
+  });
+
+  root.querySelector('[data-porting-action="run-all"]')?.addEventListener('click', async () => {
+    await app.saveActivePortingBoard(false);
+    const active = app.getActivePortingBoard();
+    if (!active) return;
+    const res = await Backend.runPortingBoard(active.id, '');
+    if (!res.ok && res.error) app.showError(res.error);
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-run-card]').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      await app.saveActivePortingBoard(false);
+      const active = app.getActivePortingBoard();
+      const cardId = btn.dataset.portingRunCard;
+      if (!active || !cardId) return;
+      const res = await Backend.runPortingCard(active.id, cardId);
+      if (!res.ok && res.error) app.showError(res.error);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-resume-from]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await app.saveActivePortingBoard(false);
+      const active = app.getActivePortingBoard();
+      const startId = btn.dataset.portingResumeFrom;
+      if (!active || !startId) return;
+      const res = await Backend.runPortingBoard(active.id, startId);
+      if (!res.ok && res.error) app.showError(res.error);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-rollback-snap-full]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const active = app.getActivePortingBoard();
+      const snapId = btn.dataset.portingRollbackSnapFull;
+      if (!active || !snapId) return;
+      const res = await Backend.rollbackPortingSnapshot(active.id, snapId);
+      if (!res.ok || !res.data) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      const idx = app.portingBoards.findIndex((b) => b.id === res.data.id);
+      if (idx >= 0) app.portingBoards[idx] = res.data;
+      app.showNotice('已回滚到该卡片执行前快照（外部用户文件未受影响）。');
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-jump-log]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.jumpToErrorLog(btn.dataset.portingJumpLog || '');
+    });
   });
 
   root.querySelector('[data-porting-action="delete-board"]')?.addEventListener('click', () => {
@@ -520,6 +632,7 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
   });
 
   bindPortingPanelEvents(app, root);
+  bindModifyOrOutputPanelEvents(app, root);
 
   // HTML5 Drag & Drop (intra-column reorder + cross-column move with drop placeholder)
   let draggingCardId = '';
