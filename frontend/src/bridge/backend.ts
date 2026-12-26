@@ -59,6 +59,8 @@ import type {
   PortingInputInspection,
   PortingPartitionDecisionPlan,
   PortingPropMergeReport,
+  PortingRecipeDiffPreview,
+  PortingRecipeExportResult,
   PortingSnapshotManifest,
   PortingValidationIssue,
   PortingVintfDiffReport,
@@ -149,6 +151,23 @@ interface WailsServiceBinding {
   RollbackPortingSingleFile(boardID: string, snapshotID: string, targetPath: string): Promise<ApiResponse<boolean>>;
   ScanPortingVintf(donorRoot: string, baseRoot: string): Promise<ApiResponse<PortingVintfDiffReport>>;
   ScanPortingFstab(rootDir: string): Promise<ApiResponse<FstabFileInfo[]>>;
+  CreatePortingBoardFromTemplate(templateType: string, name: string): Promise<ApiResponse<PortingBoard>>;
+  ExportPortingRecipe(
+    boardID: string,
+    author: string,
+    changeSummary: string,
+  ): Promise<ApiResponse<PortingRecipeExportResult>>;
+  ExportPortingRecipeFileDialog(boardID: string, author: string, changeSummary: string): Promise<ApiResponse<string>>;
+  ExportPortingSingleCard(
+    boardID: string,
+    cardID: string,
+    author: string,
+  ): Promise<ApiResponse<PortingRecipeExportResult>>;
+  PickPortingRecipeFile(): Promise<ApiResponse<string>>;
+  PreviewPortingRecipeImport(currentBoardID: string, rawText: string): Promise<ApiResponse<PortingRecipeDiffPreview>>;
+  ImportPortingRecipeAsBoard(rawText: string): Promise<ApiResponse<PortingBoard>>;
+  ImportPortingSingleCard(boardID: string, rawText: string, targetCol: string): Promise<ApiResponse<PortingBoard>>;
+  GeneratePortingReleaseNotes(boardID: string, cardID: string): Promise<ApiResponse<string>>;
   QueryDiskSpace(dirPath: string): Promise<ApiResponse<DiskSpaceInfo>>;
   GetTasks(): Promise<ApiResponse<TaskSnapshot[]>>;
   CancelTask(taskId: string): Promise<ApiResponse<boolean>>;
@@ -1022,6 +1041,22 @@ export const Backend = {
     getService().RollbackPortingSingleFile(boardID, snapshotID, targetPath),
   scanPortingVintf: (donorRoot: string, baseRoot: string) => getService().ScanPortingVintf(donorRoot, baseRoot),
   scanPortingFstab: (rootDir: string) => getService().ScanPortingFstab(rootDir),
+  createPortingBoardFromTemplate: (templateType: string, name = '') =>
+    getService().CreatePortingBoardFromTemplate(templateType, name),
+  exportPortingRecipe: (boardID: string, author = '', changeSummary = '') =>
+    getService().ExportPortingRecipe(boardID, author, changeSummary),
+  exportPortingRecipeFileDialog: (boardID: string, author = '', changeSummary = '') =>
+    getService().ExportPortingRecipeFileDialog(boardID, author, changeSummary),
+  exportPortingSingleCard: (boardID: string, cardID: string, author = '') =>
+    getService().ExportPortingSingleCard(boardID, cardID, author),
+  pickPortingRecipeFile: () => getService().PickPortingRecipeFile(),
+  previewPortingRecipeImport: (currentBoardID: string, rawText: string) =>
+    getService().PreviewPortingRecipeImport(currentBoardID, rawText),
+  importPortingRecipeAsBoard: (rawText: string) => getService().ImportPortingRecipeAsBoard(rawText),
+  importPortingSingleCard: (boardID: string, rawText: string, targetCol = '') =>
+    getService().ImportPortingSingleCard(boardID, rawText, targetCol),
+  generatePortingReleaseNotes: (boardID: string, cardID: string) =>
+    getService().GeneratePortingReleaseNotes(boardID, cardID),
   unpackFastbootSelection: (previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string) =>
     getService().UnpackFastbootSelection(previewId, members, penetrateSuper, outputRoot),
   unpackFastbootProjectBatch: (projectId: string, penetrateSuper: boolean) =>

@@ -643,11 +643,8 @@ func (s *Service) executeSinglePortingCard(
 		}
 
 	case porting.CardOutputReleaseNotes:
-		text := strings.TrimSpace(cfgStr(card.Config, "generatedText"))
-		if text == "" {
-			text = fmt.Sprintf("# %s\n\n- 供体机型：%s\n- 目标机型：%s\n", board.Name, firstNonEmptyStr(board.DonorModel, "未填写"), firstNonEmptyStr(board.TargetModel, "未填写"))
-			card.Config["generatedText"] = text
-		}
+		text := porting.RenderReleaseNotesMarkdown(*board, *card)
+		card.Config["generatedText"] = text
 		return porting.CardRunSummary{Summary: "发布说明文本已生成，可直接复制"}, "", nil
 	}
 

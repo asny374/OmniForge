@@ -2943,3 +2943,90 @@ mark.md3-log-mark {
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+
+.of-kanban-template-bar {
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--md-sys-rgb-primary), 0.25);
+}
+
+.of-kanban-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.of-kanban-modal {
+  width: min(980px, 96vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 22px;
+  padding: 20px;
+}
+
+.of-kanban-share-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 880px) {
+  .of-kanban-share-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.of-kanban-share-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.of-kanban-share-canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--md-sys-rgb-on-surface), 0.14);
+  background: var(--md-sys-color-surface);
+}
+
+.of-kanban-drop-recipe {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 4px;
+  padding: 18px 14px;
+  border-radius: 14px;
+  border: 1.5px dashed rgba(var(--md-sys-rgb-primary), 0.4);
+  background: var(--md-sys-color-surface-container-low);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.of-kanban-drop-recipe.drag-over {
+  border-color: var(--md-sys-color-primary);
+  background: rgba(var(--md-sys-rgb-primary), 0.12);
+}
+
+.of-kanban-diff-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container-low);
+}
+
+@media (max-width: 720px) {
+  .of-kanban-diff-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

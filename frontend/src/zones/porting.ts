@@ -11,6 +11,12 @@ import type {
 import { esc, formatBytes } from '../ui/format';
 import { bindPortingPanelEvents, renderPortingCardPanelHtml } from './portingPanels';
 import { bindModifyOrOutputPanelEvents, renderModifyOrOutputPanelHtml } from './portingModifyOutputPanels';
+import {
+  bindPortingShareModalEvents,
+  bindReleaseNotesPanelEvents,
+  renderPortingShareModalHtml,
+  renderReleaseNotesPanelHtml,
+} from './portingShare';
 
 export const PORTING_COLUMNS: { id: PortingColumnId; label: string; hint: string }[] = [
   { id: 'input', label: '输入', hint: '供体包 / 底包 / GSI / 已有工程' },
@@ -79,20 +85,42 @@ export function renderPortingZone(app: OmniForgeApp): string {
         </button>`,
         )
         .join('')}
-      <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-action="new-board">+ 新建空白看板</button>
-    </div>`;
+      <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-action="toggle-template-picker">+ 新建模板看板</button>
+      <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="open-import-modal">导入配方</button>
+    </div>
+    ${
+      app.portingTemplatePickerOpen
+        ? `<div class="of-kanban-template-bar md3-card-filled">
+            <span class="of-setting-label">选择初始模板（载入后与自建看板完全相同，可任意增删拖动）：</span>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+              <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-new-template="same_brand">同品牌跨机型模板</button>
+              <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-new-template="cross_brand">跨品牌官改模板</button>
+              <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-new-template="gsi">GSI 通刷模板</button>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-new-template="blank">空白看板</button>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="toggle-template-picker">收起</button>
+            </div>
+          </div>`
+        : ''
+    }`;
 
   if (!active) {
     return `
       <div class="of-kanban-shell">
         ${tabsHtml}
-        <div class="md3-card" style="text-align:center; padding:40px 24px;">
+        <div class="md3-card" style="text-align:center; padding:36px 24px;">
           <h2 class="md3-card-title" style="margin-bottom:8px;">可视化移植看板</h2>
-          <p class="md3-card-desc" style="max-width:540px; margin:0 auto 18px;">
-            四列自由编排（输入 → 决策 → 修改 → 输出），卡片可自由增删、拖动排序、跨列移动与单步开关。先创建一个空白看板开始配置吧。
+          <p class="md3-card-desc" style="max-width:580px; margin:0 auto 18px;">
+            四列自由编排（输入 → 决策 → 修改 → 输出），卡片可自由增删、拖动排序、跨列移动与单步开关。选择一种移植模板起步，或直接导入社区分享的配方：
           </p>
-          <button type="button" class="md3-btn md3-btn-filled" data-porting-action="new-board">创建空白移植看板</button>
+          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <button type="button" class="md3-btn md3-btn-filled" data-porting-new-template="same_brand">同品牌跨机型模板</button>
+            <button type="button" class="md3-btn md3-btn-tonal" data-porting-new-template="cross_brand">跨品牌官改模板</button>
+            <button type="button" class="md3-btn md3-btn-tonal" data-porting-new-template="gsi">GSI 通刷模板</button>
+            <button type="button" class="md3-btn md3-btn-outlined" data-porting-new-template="blank">空白看板</button>
+            <button type="button" class="md3-btn md3-btn-outlined" data-porting-action="open-import-modal">导入社区配方</button>
+          </div>
         </div>
+        ${renderPortingShareModalHtml(app)}
       </div>`;
   }
 
@@ -118,9 +146,11 @@ export function renderPortingZone(app: OmniForgeApp): string {
         </div>
       </div>
       <div class="of-kanban-toolbar-right">
+        <span class="of-badge of-badge-global" title="配方版本号">v${active.version || 1}</span>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="undo" ${app.portingUndoStack.length === 0 ? 'disabled' : ''} title="撤销上一步看板改动">撤销</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="redo" ${app.portingRedoStack.length === 0 ? 'disabled' : ''} title="重做改动">重做</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="validate-board">配置检查</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-action="open-share-modal">分享 / 配方</button>
         <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-action="save-board" ${app.portingSaving ? 'disabled' : ''}>
           ${app.portingSaving ? '保存中…' : app.portingDirty ? '保存看板 *' : '已保存'}
         </button>
@@ -161,7 +191,10 @@ export function renderPortingZone(app: OmniForgeApp): string {
           <div class="of-kanban-add-menu">
             <div class="of-kanban-add-menu-head">
               <span>选择要添加到「${esc(col.label)}」列的卡片</span>
-              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="close-add">取消</button>
+              <div style="display:flex; gap:4px;">
+                <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-import-single-col="${col.id}">导入单卡</button>
+                <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="close-add">取消</button>
+              </div>
             </div>
             <div class="of-kanban-add-list">
               ${primaryCatalog
@@ -294,6 +327,7 @@ export function renderPortingZone(app: OmniForgeApp): string {
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">
           <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-run-card="${esc(selectedCard.id)}" ${selectedCard.status === 'running' || active.runState?.running ? 'disabled' : ''}>单卡运行</button>
           <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-resume-from="${esc(selectedCard.id)}" ${active.runState?.running ? 'disabled' : ''}>从此卡继续执行</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-share-single-card="${esc(selectedCard.id)}">分享此卡</button>
           ${
             selectedCard.snapshotId
               ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-rollback-snap-full="${esc(selectedCard.snapshotId)}">回滚到此卡执行前</button>`
@@ -328,6 +362,7 @@ export function renderPortingZone(app: OmniForgeApp): string {
         ${
           renderPortingCardPanelHtml(app, active, selectedCard) ||
           renderModifyOrOutputPanelHtml(app, active, selectedCard) ||
+          renderReleaseNotesPanelHtml(app, active, selectedCard) ||
           `<div class="md3-card-filled" style="margin-top:8px;">
             <div class="of-setting-label" style="margin-bottom:4px;">卡片参数配置</div>
             <div class="of-setting-sub">
@@ -379,6 +414,7 @@ export function renderPortingZone(app: OmniForgeApp): string {
         ${drawerHtml}
       </div>
       ${bottomBarHtml}
+      ${renderPortingShareModalHtml(app)}
     </div>`;
 }
 
@@ -401,6 +437,71 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
   root.querySelectorAll<HTMLButtonElement>('[data-porting-action="new-board"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       void app.createBlankPortingBoard();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="toggle-template-picker"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.portingTemplatePickerOpen = !app.portingTemplatePickerOpen;
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-new-template]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tpl = btn.dataset.portingNewTemplate as PortingType;
+      if (!tpl) return;
+      void app.createPortingBoardFromTemplate(tpl);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="open-share-modal"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.portingShareModalOpen = true;
+      app.portingShareTab = 'export';
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="open-import-modal"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.portingShareModalOpen = true;
+      app.portingShareTab = 'import';
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-import-single-col]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const col = btn.dataset.portingImportSingleCol as PortingColumnId;
+      if (col) app.portingImportTargetCol = col;
+      app.portingAddPickerCol = null;
+      app.portingShareModalOpen = true;
+      app.portingShareTab = 'import';
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-share-single-card]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await app.saveActivePortingBoard(false);
+      const active = app.getActivePortingBoard();
+      const cardId = btn.dataset.portingShareSingleCard;
+      if (!active || !cardId) return;
+      const res = await Backend.exportPortingSingleCard(active.id, cardId, active.author || '');
+      if (!res.ok || !res.data) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(res.data.shareText);
+        app.showNotice('已复制单卡配方分享码到剪贴板，可在任意看板的「+ 加卡 → 导入单卡」粘贴。');
+      } catch {
+        app.portingLastExport = res.data;
+        app.portingShareModalOpen = true;
+        app.portingShareTab = 'export';
+        app.render();
+      }
     });
   });
 
@@ -633,6 +734,8 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
 
   bindPortingPanelEvents(app, root);
   bindModifyOrOutputPanelEvents(app, root);
+  bindReleaseNotesPanelEvents(app, root);
+  bindPortingShareModalEvents(app, root);
 
   // HTML5 Drag & Drop (intra-column reorder + cross-column move with drop placeholder)
   let draggingCardId = '';

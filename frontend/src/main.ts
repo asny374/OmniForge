@@ -54,6 +54,9 @@ import type {
   PortingCard,
   PortingCatalogEntry,
   PortingColumnId,
+  PortingRecipeDiffPreview,
+  PortingRecipeExportResult,
+  PortingType,
   PropOverride,
   PublicError,
   QuickImageSummary,
@@ -265,6 +268,15 @@ export class OmniForgeApp {
   public portingPropSearch = '';
   public portingPropConflictsOnly = false;
   public portingFeatureSearch = '';
+  public portingTemplatePickerOpen = false;
+  public portingShareModalOpen = false;
+  public portingShareTab: 'export' | 'import' = 'export';
+  public portingShareAuthor = '';
+  public portingShareSummary = '';
+  public portingLastExport: PortingRecipeExportResult | null = null;
+  public portingImportRawText = '';
+  public portingImportPreview: PortingRecipeDiffPreview | null = null;
+  public portingImportTargetCol: PortingColumnId = 'modify';
   private portingAutoSaveTimer: number | null = null;
   public tarTool = '';
   public unpackOutputRoot = '';
@@ -1449,8 +1461,11 @@ export class OmniForgeApp {
   }
 
   public async createBlankPortingBoard(): Promise<void> {
-    const idx = this.portingBoards.length + 1;
-    const res = await Backend.createPortingBoard(`移植看板 #${idx}`, 'blank');
+    await this.createPortingBoardFromTemplate('blank');
+  }
+
+  public async createPortingBoardFromTemplate(templateType: PortingType): Promise<void> {
+    const res = await Backend.createPortingBoardFromTemplate(templateType, '');
     if (!res.ok || !res.data) {
       if (res.error) this.showError(res.error);
       return;
@@ -1459,6 +1474,7 @@ export class OmniForgeApp {
     this.portingActiveBoardId = res.data.id;
     this.portingSelectedCardId = '';
     this.portingAddPickerCol = null;
+    this.portingTemplatePickerOpen = false;
     this.portingConfirmDeleteId = '';
     this.portingUndoStack = [];
     this.portingRedoStack = [];

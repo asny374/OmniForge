@@ -2367,3 +2367,54 @@ export interface PortingSnapshotManifest {
   entries: PortingSnapshotEntry[];
   restoredAt?: string;
 }
+
+export interface PortingHardwareCheckItem {
+  key: string;
+  label: string;
+  status: 'ok' | 'warn' | 'untested';
+  note?: string;
+}
+
+export interface PortingRecipe {
+  format: string;
+  schemaVersion: number;
+  kind: 'board' | 'card';
+  name: string;
+  portType: PortingType;
+  author?: string;
+  version: number;
+  changeSummary?: string;
+  changeLog?: string[];
+  donorModel?: string;
+  targetModel?: string;
+  exportedAt?: string;
+  cards?: PortingCard[];
+  singleCard?: PortingCard;
+}
+
+export interface PortingRecipeExportResult {
+  recipe: PortingRecipe;
+  json: string;
+  shareText: string;
+  board?: PortingBoard;
+}
+
+export interface PortingRecipeDiffPreview {
+  kind: 'board' | 'card';
+  schemaVersion: number;
+  recipeName: string;
+  portType: PortingType;
+  author?: string;
+  version: number;
+  changeSummary?: string;
+  changeLog?: string[];
+  donorModel?: string;
+  targetModel?: string;
+  cardCount: number;
+  addedCards: string[];
+  removedCards: string[];
+  modifiedCards: string[];
+  orderChanged: boolean;
+  pathsToReselect: string[];
+  warnings: string[];
+}
