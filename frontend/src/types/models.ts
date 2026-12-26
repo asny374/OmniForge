@@ -2168,3 +2168,69 @@ export interface SmartUnpackResult {
   penetratedSuper?: boolean;
   items: SmartUnpackItem[];
 }
+
+export type PortingColumnId = 'input' | 'decision' | 'modify' | 'output';
+export type PortingType = 'same_brand' | 'cross_brand' | 'gsi' | 'blank';
+export type PortingCardStatus = 'unconfigured' | 'configured' | 'running' | 'succeeded' | 'failed' | 'skipped';
+
+export interface PortingCatalogEntry {
+  type: string;
+  defaultColumn: PortingColumnId;
+  title: string;
+  shortDesc: string;
+  schemeStep?: string;
+}
+
+export interface PortingCardRunSummary {
+  taskId?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  elapsedMs?: number;
+  summary?: string;
+  errorMessage?: string;
+  errorCode?: string;
+  changedFiles?: string[];
+  outputPaths?: string[];
+}
+
+export interface PortingCard {
+  id: string;
+  type: string;
+  column: PortingColumnId;
+  title: string;
+  subtitle?: string;
+  status: PortingCardStatus;
+  enabled: boolean;
+  note?: string;
+  config: Record<string, unknown>;
+  lastRun?: PortingCardRunSummary;
+  snapshotId?: string;
+}
+
+export interface PortingBoardRunState {
+  running: boolean;
+  currentCardId?: string;
+  failedCardId?: string;
+  completedCount: number;
+  totalEnabled: number;
+  lastRunAt?: string;
+  lastMessage?: string;
+}
+
+export interface PortingBoard {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  portType: PortingType;
+  author?: string;
+  version: number;
+  changeLog?: string[];
+  donorModel?: string;
+  targetModel?: string;
+  createdAt: string;
+  updatedAt: string;
+  cards: PortingCard[];
+  runState?: PortingBoardRunState;
+  superBudgetBytes?: number;
+  superUsedBytes?: number;
+}

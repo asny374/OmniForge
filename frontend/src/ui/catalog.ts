@@ -1,6 +1,6 @@
 import type { BootAnimDesc } from '../types/models';
 
-export type NavZone = 'projects' | 'device_log' | 'schemes' | 'settings' | 'app_logs';
+export type NavZone = 'projects' | 'porting' | 'device_log' | 'schemes' | 'settings' | 'app_logs';
 export type ProjectSubTab = 'overview' | 'packages' | 'partitions' | 'edit' | 'verify' | 'plugins';
 
 export interface FeatureShortcut {
@@ -291,6 +291,13 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     tab: 'overview',
     anchor: 'mod-storage',
     keywords: 'storage disk rom lookup 空间 管理 清理 机型 尾码 速查',
+  },
+  {
+    id: 'porting',
+    title: '可视化移植看板（四列自由编排）',
+    groupLabel: '独立模块',
+    zone: 'porting',
+    keywords: 'porting kanban 移植 看板 供体 底包 gsi 分区取舍 prop 合并 配方',
   },
   {
     id: 'device-log',

@@ -50,6 +50,10 @@ import type {
   PartitionWorkTreeSummary,
   PayloadInspection,
   PluginWorkspaceInfo,
+  PortingBoard,
+  PortingCard,
+  PortingCatalogEntry,
+  PortingColumnId,
   PropOverride,
   PublicError,
   QuickImageSummary,
@@ -112,6 +116,7 @@ import {
   renderUpdateApplyDialogHtml,
 } from './ui/dialogs';
 import { bindDeviceLogEvents, renderDeviceLogZone } from './zones/deviceLog';
+import { bindPortingEvents, renderPortingZone } from './zones/porting';
 import { bindSchemesEvents, renderSchemesZone } from './zones/schemes';
 import { bindSettingsEvents, renderSettingsZone } from './zones/settings';
 import {
@@ -246,6 +251,17 @@ export class OmniForgeApp {
   public updateApplying = false;
   public dataCleanupSummary: DataCleanupSummary | null = null;
   public dataCleanupBusy = false;
+  public portingCatalog: PortingCatalogEntry[] = [];
+  public portingBoards: PortingBoard[] = [];
+  public portingActiveBoardId = '';
+  public portingSelectedCardId = '';
+  public portingAddPickerCol: PortingColumnId | null = null;
+  public portingConfirmDeleteId = '';
+  public portingDirty = false;
+  public portingSaving = false;
+  public portingUndoStack: string[] = [];
+  public portingRedoStack: string[] = [];
+  private portingAutoSaveTimer: number | null = null;
   public tarTool = '';
   public unpackOutputRoot = '';
   public compositeSelection = { scanId: '', indices: new Set<number>() };
@@ -1381,6 +1397,200 @@ export class OmniForgeApp {
     if (zone === 'settings') {
       void this.reloadDataCleanup(true);
     }
+    if (zone === 'porting') {
+      void this.ensurePortingLoaded();
+    }
+  }
+
+  public getActivePortingBoard(): PortingBoard | null {
+    if (!this.portingBoards.length) return null;
+    const found = this.portingBoards.find((b) => b.id === this.portingActiveBoardId);
+    if (found) return found;
+    this.portingActiveBoardId = this.portingBoards[0].id;
+    return this.portingBoards[0];
+  }
+
+  public async ensurePortingLoaded(force = false): Promise<void> {
+    try {
+      const [catRes, boardsRes] = await Promise.all([
+        this.portingCatalog.length && !force ? Promise.resolve(null) : Backend.getPortingCatalog(),
+        Backend.listPortingBoards(),
+      ]);
+      if (catRes && catRes.ok && catRes.data) {
+        this.portingCatalog = catRes.data;
+      }
+      if (boardsRes.ok && boardsRes.data) {
+        this.portingBoards = boardsRes.data;
+        if (!this.portingActiveBoardId || !this.portingBoards.some((b) => b.id === this.portingActiveBoardId)) {
+          this.portingActiveBoardId = this.portingBoards[0]?.id || '';
+        }
+      }
+      if (this.activeZone === 'porting') {
+        this.render();
+      }
+    } catch {
+      // Ignore transient IPC errors
+    }
+  }
+
+  public async createBlankPortingBoard(): Promise<void> {
+    const idx = this.portingBoards.length + 1;
+    const res = await Backend.createPortingBoard(`移植看板 #${idx}`, 'blank');
+    if (!res.ok || !res.data) {
+      if (res.error) this.showError(res.error);
+      return;
+    }
+    this.portingBoards = [res.data, ...this.portingBoards.filter((b) => b.id !== res.data.id)];
+    this.portingActiveBoardId = res.data.id;
+    this.portingSelectedCardId = '';
+    this.portingAddPickerCol = null;
+    this.portingConfirmDeleteId = '';
+    this.portingUndoStack = [];
+    this.portingRedoStack = [];
+    this.portingDirty = false;
+    this.render();
+  }
+
+  public mutateActivePortingBoard(mutator: (board: PortingBoard) => void, recordUndo = true): void {
+    const active = this.getActivePortingBoard();
+    if (!active) return;
+    if (recordUndo) {
+      this.portingUndoStack.push(JSON.stringify(active));
+      if (this.portingUndoStack.length > 40) this.portingUndoStack.shift();
+      this.portingRedoStack = [];
+    }
+    mutator(active);
+    this.portingDirty = true;
+    this.portingConfirmDeleteId = '';
+    this.render();
+    this.schedulePortingAutoSave();
+  }
+
+  public addPortingCard(cardType: string, col: PortingColumnId): void {
+    const entry = this.portingCatalog.find((e) => e.type === cardType);
+    const id = `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const card: PortingCard = {
+      id,
+      type: cardType,
+      column: col,
+      title: entry?.title || cardType,
+      status: 'unconfigured',
+      enabled: true,
+      config: {},
+    };
+    this.portingAddPickerCol = null;
+    this.portingSelectedCardId = id;
+    this.mutateActivePortingBoard((b) => {
+      b.cards.push(card);
+    });
+  }
+
+  public movePortingCard(
+    sourceCardId: string,
+    targetCol: PortingColumnId,
+    targetCardId: string | null,
+    insertBefore: boolean,
+  ): void {
+    const active = this.getActivePortingBoard();
+    if (!active) return;
+    const src = active.cards.find((c) => c.id === sourceCardId);
+    if (!src || src.status === 'running') return;
+    this.mutateActivePortingBoard((b) => {
+      const idx = b.cards.findIndex((c) => c.id === sourceCardId);
+      if (idx < 0) return;
+      const [moved] = b.cards.splice(idx, 1);
+      moved.column = targetCol;
+      if (targetCardId) {
+        const targetIdx = b.cards.findIndex((c) => c.id === targetCardId);
+        if (targetIdx >= 0) {
+          b.cards.splice(insertBefore ? targetIdx : targetIdx + 1, 0, moved);
+          return;
+        }
+      }
+      b.cards.push(moved);
+    });
+  }
+
+  public undoPortingBoard(): void {
+    const active = this.getActivePortingBoard();
+    if (!active || this.portingUndoStack.length === 0) return;
+    const prevRaw = this.portingUndoStack.pop()!;
+    this.portingRedoStack.push(JSON.stringify(active));
+    const prev = JSON.parse(prevRaw) as PortingBoard;
+    const idx = this.portingBoards.findIndex((b) => b.id === active.id);
+    if (idx >= 0) this.portingBoards[idx] = prev;
+    if (this.portingSelectedCardId && !prev.cards.some((c) => c.id === this.portingSelectedCardId)) {
+      this.portingSelectedCardId = '';
+    }
+    this.portingDirty = true;
+    this.render();
+    this.schedulePortingAutoSave();
+  }
+
+  public redoPortingBoard(): void {
+    const active = this.getActivePortingBoard();
+    if (!active || this.portingRedoStack.length === 0) return;
+    const nextRaw = this.portingRedoStack.pop()!;
+    this.portingUndoStack.push(JSON.stringify(active));
+    const next = JSON.parse(nextRaw) as PortingBoard;
+    const idx = this.portingBoards.findIndex((b) => b.id === active.id);
+    if (idx >= 0) this.portingBoards[idx] = next;
+    this.portingDirty = true;
+    this.render();
+    this.schedulePortingAutoSave();
+  }
+
+  private schedulePortingAutoSave(): void {
+    if (this.portingAutoSaveTimer !== null) {
+      window.clearTimeout(this.portingAutoSaveTimer);
+    }
+    this.portingAutoSaveTimer = window.setTimeout(() => {
+      this.portingAutoSaveTimer = null;
+      void this.saveActivePortingBoard(false);
+    }, 450);
+  }
+
+  public async saveActivePortingBoard(notify = false): Promise<void> {
+    const active = this.getActivePortingBoard();
+    if (!active || this.portingSaving) return;
+    if (this.portingAutoSaveTimer !== null) {
+      window.clearTimeout(this.portingAutoSaveTimer);
+      this.portingAutoSaveTimer = null;
+    }
+    this.portingSaving = true;
+    try {
+      const res = await Backend.savePortingBoard(active);
+      if (!res.ok || !res.data) {
+        if (notify && res.error) this.showError(res.error);
+        return;
+      }
+      const idx = this.portingBoards.findIndex((b) => b.id === res.data.id);
+      if (idx >= 0) this.portingBoards[idx] = res.data;
+      this.portingDirty = false;
+      if (notify) this.showNotice(`已保存移植看板「${res.data.name}」。`);
+      else if (this.activeZone === 'porting') this.render();
+    } finally {
+      this.portingSaving = false;
+    }
+  }
+
+  public async deleteActivePortingBoard(): Promise<void> {
+    const active = this.getActivePortingBoard();
+    if (!active) return;
+    const res = await Backend.deletePortingBoard(active.id);
+    if (!res.ok) {
+      if (res.error) this.showError(res.error);
+      return;
+    }
+    this.portingBoards = this.portingBoards.filter((b) => b.id !== active.id);
+    this.portingActiveBoardId = this.portingBoards[0]?.id || '';
+    this.portingSelectedCardId = '';
+    this.portingAddPickerCol = null;
+    this.portingConfirmDeleteId = '';
+    this.portingUndoStack = [];
+    this.portingRedoStack = [];
+    this.portingDirty = false;
+    this.showNotice(`已删除移植看板「${active.name}」。`);
   }
 
   public saveSettings(mutator: (draft: GlobalSettings) => void): Promise<boolean> {
@@ -1538,6 +1748,7 @@ export class OmniForgeApp {
           <nav class="of-sidebar-scroll">
             <div class="of-sidebar-group-label">工作区</div>
             ${this.sidebarProjectBtnHtml('overview', '工作台总览', NAV_ICONS.home, resumableCount > 0 || runningTasks > 0)}
+            ${this.navBtnHtml('porting', '移植', NAV_ICONS.kanban)}
             ${this.sidebarProjectBtnHtml('packages', '整包与 OTA', NAV_ICONS.box)}
             ${this.sidebarProjectBtnHtml('partitions', '分区与 Super', NAV_ICONS.layers)}
             ${this.sidebarProjectBtnHtml('edit', '改包与注入', NAV_ICONS.wrench)}
@@ -1612,7 +1823,7 @@ export class OmniForgeApp {
           </header>
 
           <section class="of-scroll-content" data-role="zone-body">
-            <div class="of-zone-container ${this.activeZone === 'app_logs' || this.activeZone === 'device_log' ? 'of-zone-wide' : ''}">
+            <div class="of-zone-container ${this.activeZone === 'app_logs' || this.activeZone === 'device_log' || this.activeZone === 'porting' ? 'of-zone-wide' : ''}">
               <div data-role="alerts-host">${this.renderAlertsWithJumpHtml()}</div>
               ${this.activeZone === 'app_logs' ? '<div data-role="logviewer-mount" style="flex:1; display:flex; flex-direction:column;"></div>' : this.renderZoneContentHtml()}
             </div>
@@ -1692,6 +1903,11 @@ export class OmniForgeApp {
           title: '工程工作台',
           subtitle: PROJECT_SUBTABS.find((t) => t.id === this.projectTab)?.desc || '工作台',
         };
+      case 'porting':
+        return {
+          title: '移植看板',
+          subtitle: '输入 · 决策 · 修改 · 输出（自由编排）',
+        };
       case 'device_log':
         return {
           title: 'ADB 设备日志',
@@ -1719,6 +1935,8 @@ export class OmniForgeApp {
     switch (this.activeZone) {
       case 'projects':
         return this.renderProjectsZone();
+      case 'porting':
+        return renderPortingZone(this);
       case 'device_log':
         return renderDeviceLogZone(this);
       case 'schemes':
@@ -4954,6 +5172,7 @@ export class OmniForgeApp {
     bindProjectsEditEvents(this, root);
     bindProjectsWorkbenchEvents(this, root);
     bindDeviceLogEvents(this, root);
+    bindPortingEvents(this, root);
     bindSchemesEvents(this, root);
     bindSettingsEvents(this, root);
 
@@ -5068,6 +5287,14 @@ export class OmniForgeApp {
         this.showUpdateApplyConfirm = false;
         this.dataCleanupSummary = null;
         this.startupNotice = null;
+        this.portingBoards = [];
+        this.portingActiveBoardId = '';
+        this.portingSelectedCardId = '';
+        this.portingAddPickerCol = null;
+        this.portingConfirmDeleteId = '';
+        this.portingUndoStack = [];
+        this.portingRedoStack = [];
+        this.portingDirty = false;
         this.state = res.data;
         this.nameTemplateDraft = res.data.settings.paths.outputNameTemplate;
         this.demoSchemeEnabled = false;

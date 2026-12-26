@@ -53,6 +53,8 @@ import type {
   PayloadInspection,
   PluginRunRequest,
   PluginWorkspaceInfo,
+  PortingBoard,
+  PortingCatalogEntry,
   PropEdit,
   PropSnapshot,
   QuickImageSummary,
@@ -115,6 +117,12 @@ interface WailsServiceBinding {
   ImportSettingsMigrationPackDialog(): Promise<ApiResponse<MigrationImportResult>>;
   InspectDataCleanup(): Promise<ApiResponse<DataCleanupSummary>>;
   RunDataCleanup(retentionDays: number, keepLatest: number): Promise<ApiResponse<DataCleanupResult>>;
+  GetPortingCatalog(): Promise<ApiResponse<PortingCatalogEntry[]>>;
+  ListPortingBoards(): Promise<ApiResponse<PortingBoard[]>>;
+  GetPortingBoard(id: string): Promise<ApiResponse<PortingBoard>>;
+  CreatePortingBoard(name: string, portType: string): Promise<ApiResponse<PortingBoard>>;
+  SavePortingBoard(board: PortingBoard): Promise<ApiResponse<PortingBoard>>;
+  DeletePortingBoard(id: string): Promise<ApiResponse<boolean>>;
   QueryDiskSpace(dirPath: string): Promise<ApiResponse<DiskSpaceInfo>>;
   GetTasks(): Promise<ApiResponse<TaskSnapshot[]>>;
   CancelTask(taskId: string): Promise<ApiResponse<boolean>>;
@@ -964,6 +972,12 @@ export const Backend = {
   importSettingsMigrationPackDialog: () => getService().ImportSettingsMigrationPackDialog(),
   inspectDataCleanup: () => getService().InspectDataCleanup(),
   runDataCleanup: (retentionDays = 7, keepLatest = 10) => getService().RunDataCleanup(retentionDays, keepLatest),
+  getPortingCatalog: () => getService().GetPortingCatalog(),
+  listPortingBoards: () => getService().ListPortingBoards(),
+  getPortingBoard: (id: string) => getService().GetPortingBoard(id),
+  createPortingBoard: (name: string, portType: string) => getService().CreatePortingBoard(name, portType),
+  savePortingBoard: (board: PortingBoard) => getService().SavePortingBoard(board),
+  deletePortingBoard: (id: string) => getService().DeletePortingBoard(id),
   unpackFastbootSelection: (previewId: string, members: string[], penetrateSuper: boolean, outputRoot: string) =>
     getService().UnpackFastbootSelection(previewId, members, penetrateSuper, outputRoot),
   unpackFastbootProjectBatch: (projectId: string, penetrateSuper: boolean) =>

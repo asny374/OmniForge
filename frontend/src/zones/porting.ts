@@ -1,0 +1,599 @@
+import type { OmniForgeApp } from '../main';
+import type {
+  PortingBoard,
+  PortingCard,
+  PortingCardStatus,
+  PortingCatalogEntry,
+  PortingColumnId,
+  PortingType,
+} from '../types/models';
+import { esc, formatBytes } from '../ui/format';
+
+export const PORTING_COLUMNS: { id: PortingColumnId; label: string; hint: string }[] = [
+  { id: 'input', label: '输入', hint: '供体包 / 底包 / GSI / 已有工程' },
+  { id: 'decision', label: '决策', hint: '分区取舍 / Prop 合并 / 特性开关' },
+  { id: 'modify', label: '修改', hint: '补丁 / fstab / VINTF / SELinux / Root' },
+  { id: 'output', label: '输出', hint: 'Super 重组 / AVB / 导出 / 发布说明' },
+];
+
+const PORT_TYPE_OPTIONS: { id: PortingType; label: string }[] = [
+  { id: 'same_brand', label: '同品牌' },
+  { id: 'cross_brand', label: '跨品牌' },
+  { id: 'gsi', label: 'GSI' },
+  { id: 'blank', label: '空白' },
+];
+
+function cardStatusMeta(status: PortingCardStatus): { label: string; cls: string } {
+  switch (status) {
+    case 'configured':
+      return { label: '已配置', cls: 'of-kanban-chip-configured' };
+    case 'running':
+      return { label: '运行中', cls: 'of-kanban-chip-running' };
+    case 'succeeded':
+      return { label: '完成', cls: 'of-kanban-chip-ok' };
+    case 'failed':
+      return { label: '失败', cls: 'of-kanban-chip-fail' };
+    case 'skipped':
+      return { label: '已跳过', cls: 'of-kanban-chip-skipped' };
+    default:
+      return { label: '未配置', cls: 'of-kanban-chip-unconfigured' };
+  }
+}
+
+function defaultCardSubtitle(card: PortingCard, catalog: PortingCatalogEntry[]): string {
+  if (card.subtitle && card.subtitle.trim()) return card.subtitle;
+  if (!card.enabled) return '已禁用，顺序执行时将跳过此卡片';
+  const entry = catalog.find((c) => c.type === card.type);
+  return entry?.shortDesc || '点击卡片打开右侧详情面板配置参数';
+}
+
+function buildOrderWarnings(board: PortingBoard): string[] {
+  const warnings: string[] = [];
+  const enabledCards = PORTING_COLUMNS.flatMap((col) => board.cards.filter((c) => c.column === col.id && c.enabled));
+  const hasInput = enabledCards.some((c) => c.type.startsWith('input_'));
+  const hasOutput = enabledCards.some((c) => c.type.startsWith('output_') && c.type !== 'output_release_notes');
+  if (hasOutput && !hasInput) {
+    warnings.push('提示：当前启用的流程包含输出卡片，但未添加或启用输入卡片（不拦截，可按需调整）。');
+  }
+  return warnings;
+}
+
+export function renderPortingZone(app: OmniForgeApp): string {
+  const boards = app.portingBoards;
+  const active = app.getActivePortingBoard();
+  const catalog = app.portingCatalog;
+  const selectedCard = active?.cards.find((c) => c.id === app.portingSelectedCardId) ?? null;
+
+  const tabsHtml = `
+    <div class="of-kanban-tabs" role="tablist" aria-label="移植看板标签页">
+      ${boards
+        .map(
+          (b) => `
+        <button type="button" role="tab" aria-selected="${b.id === active?.id ? 'true' : 'false'}"
+          class="of-kanban-tab ${b.id === active?.id ? 'active' : ''}" data-porting-select-board="${esc(b.id)}">
+          <span class="of-kanban-tab-title">${esc(b.name)}</span>
+          <span class="of-kanban-tab-count">${b.cards.length}</span>
+        </button>`,
+        )
+        .join('')}
+      <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-action="new-board">+ 新建空白看板</button>
+    </div>`;
+
+  if (!active) {
+    return `
+      <div class="of-kanban-shell">
+        ${tabsHtml}
+        <div class="md3-card" style="text-align:center; padding:40px 24px;">
+          <h2 class="md3-card-title" style="margin-bottom:8px;">可视化移植看板</h2>
+          <p class="md3-card-desc" style="max-width:540px; margin:0 auto 18px;">
+            四列自由编排（输入 → 决策 → 修改 → 输出），卡片可自由增删、拖动排序、跨列移动与单步开关。先创建一个空白看板开始配置吧。
+          </p>
+          <button type="button" class="md3-btn md3-btn-filled" data-porting-action="new-board">创建空白移植看板</button>
+        </div>
+      </div>`;
+  }
+
+  const warnings = buildOrderWarnings(active);
+  const superBudget = active.superBudgetBytes ?? 0;
+  const superUsed = active.superUsedBytes ?? 0;
+  const superRatio = superBudget > 0 ? Math.min(100, (superUsed / superBudget) * 100) : 0;
+  const superOver = superBudget > 0 && superUsed > superBudget;
+  const enabledCount = active.cards.filter((c) => c.enabled).length;
+
+  const toolbarHtml = `
+    <div class="of-kanban-toolbar md3-card">
+      <div class="of-kanban-toolbar-left">
+        <input type="text" class="md3-input of-kanban-name-input" data-porting-role="board-name"
+          value="${esc(active.name)}" aria-label="看板名称" placeholder="输入看板名称…" />
+        <div class="md3-segmented" role="group" aria-label="移植类型">
+          ${PORT_TYPE_OPTIONS.map(
+            (pt) => `
+            <button type="button" class="${active.portType === pt.id ? 'selected' : ''}" data-porting-type="${pt.id}">
+              ${esc(pt.label)}
+            </button>`,
+          ).join('')}
+        </div>
+      </div>
+      <div class="of-kanban-toolbar-right">
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="undo" ${app.portingUndoStack.length === 0 ? 'disabled' : ''} title="撤销上一步看板改动">撤销</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="redo" ${app.portingRedoStack.length === 0 ? 'disabled' : ''} title="重做改动">重做</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-action="save-board" ${app.portingSaving ? 'disabled' : ''}>
+          ${app.portingSaving ? '保存中…' : app.portingDirty ? '保存看板 *' : '已保存'}
+        </button>
+        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-action="run-all" ${enabledCount === 0 ? 'disabled' : ''}>运行全部 (${enabledCount})</button>
+        <button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-porting-action="delete-board" title="删除当前看板">
+          ${app.portingConfirmDeleteId === active.id ? '再次点击确认删除' : '删除看板'}
+        </button>
+      </div>
+    </div>`;
+
+  const columnsHtml = PORTING_COLUMNS.map((col) => {
+    const colCards = active.cards.filter((c) => c.column === col.id);
+    const pickerOpen = app.portingAddPickerCol === col.id;
+    const primaryCatalog = catalog.filter((entry) => entry.defaultColumn === col.id);
+    const otherCatalog = catalog.filter((entry) => entry.defaultColumn !== col.id);
+
+    return `
+      <section class="of-kanban-col" data-porting-col="${col.id}" aria-label="${esc(col.label)}列">
+        <header class="of-kanban-col-head">
+          <div style="min-width:0;">
+            <div class="of-kanban-col-title-row">
+              <h3>${esc(col.label)}</h3>
+              <span class="of-badge of-badge-global">${colCards.length}</span>
+            </div>
+            <div class="of-kanban-col-hint">${esc(col.hint)}</div>
+          </div>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-open-add="${col.id}" title="向${esc(col.label)}列添加卡片">+ 加卡</button>
+        </header>
+
+        ${
+          pickerOpen
+            ? `
+          <div class="of-kanban-add-menu">
+            <div class="of-kanban-add-menu-head">
+              <span>选择要添加到「${esc(col.label)}」列的卡片</span>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="close-add">取消</button>
+            </div>
+            <div class="of-kanban-add-list">
+              ${primaryCatalog
+                .map(
+                  (entry) => `
+                <button type="button" class="of-kanban-add-item" data-porting-add-type="${esc(entry.type)}" data-porting-add-col="${col.id}">
+                  <strong>${esc(entry.title)}</strong>
+                  <span>${esc(entry.shortDesc)}</span>
+                </button>`,
+                )
+                .join('')}
+              ${
+                otherCatalog.length > 0
+                  ? `<details class="of-kanban-add-more">
+                      <summary>跨列添加其他类型卡片 (${otherCatalog.length})</summary>
+                      ${otherCatalog
+                        .map(
+                          (entry) => `
+                        <button type="button" class="of-kanban-add-item" data-porting-add-type="${esc(entry.type)}" data-porting-add-col="${col.id}">
+                          <strong>${esc(entry.title)}</strong>
+                          <span>${esc(entry.shortDesc)}</span>
+                        </button>`,
+                        )
+                        .join('')}
+                    </details>`
+                  : ''
+              }
+            </div>
+          </div>`
+            : ''
+        }
+
+        <div class="of-kanban-card-list" data-porting-dropzone="${col.id}">
+          ${
+            colCards.length === 0
+              ? `<div class="of-kanban-empty-col">暂无卡片，可点击「+ 加卡」或拖入其他列卡片</div>`
+              : colCards
+                  .map((card) => {
+                    const meta = cardStatusMeta(card.enabled ? card.status : 'skipped');
+                    const isSelected = card.id === app.portingSelectedCardId;
+                    const isRunning = card.status === 'running';
+                    return `
+                  <article class="of-kanban-card ${isSelected ? 'selected' : ''} ${!card.enabled ? 'is-disabled' : ''}"
+                    draggable="${isRunning ? 'false' : 'true'}"
+                    data-porting-card="${esc(card.id)}"
+                    data-porting-card-col="${col.id}">
+                    <div class="of-kanban-card-top">
+                      <span class="of-kanban-drag-handle" title="${isRunning ? '运行中不可拖动' : '按住拖动排序或跨列移动'}" aria-hidden="true">⋮⋮</span>
+                      <button type="button" class="of-kanban-card-title-btn" data-porting-select-card="${esc(card.id)}">
+                        <span class="of-kanban-card-title">${esc(card.title)}</span>
+                      </button>
+                      <label class="md3-switch of-kanban-switch" title="${card.enabled ? '已启用（点击跳过）' : '已跳过（点击启用）'}">
+                        <input type="checkbox" data-porting-toggle-card="${esc(card.id)}" ${card.enabled ? 'checked' : ''} ${isRunning ? 'disabled' : ''} />
+                        <span class="md3-switch-track"></span>
+                        <span class="md3-switch-thumb"></span>
+                      </label>
+                    </div>
+                    <div class="of-kanban-card-body" data-porting-select-card="${esc(card.id)}">
+                      <p class="of-kanban-card-sub">${esc(defaultCardSubtitle(card, catalog))}</p>
+                      ${card.note ? `<p class="of-kanban-card-note">备注：${esc(card.note)}</p>` : ''}
+                    </div>
+                    <div class="of-kanban-card-foot">
+                      <span class="of-kanban-chip ${meta.cls}">${esc(meta.label)}</span>
+                      <div class="of-kanban-card-actions">
+                        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-porting-select-card="${esc(card.id)}">详情</button>
+                        <button type="button" class="md3-btn md3-btn-danger md3-btn-sm of-kanban-mini-btn" data-porting-delete-card="${esc(card.id)}" ${isRunning ? 'disabled' : ''}>删</button>
+                      </div>
+                    </div>
+                  </article>`;
+                  })
+                  .join('')
+          }
+        </div>
+      </section>`;
+  }).join('');
+
+  const drawerHtml = selectedCard
+    ? `
+    <aside class="of-kanban-drawer md3-card" aria-label="卡片详情面板">
+      <div class="md3-card-header">
+        <div>
+          <h3 class="md3-card-title">${esc(selectedCard.title)}</h3>
+          <p class="md3-card-desc md3-mono">${esc(selectedCard.type)} · ${esc(selectedCard.id)}</p>
+        </div>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="close-drawer">关闭</button>
+      </div>
+
+      <div class="of-kanban-drawer-body">
+        <div class="of-setting-row">
+          <div style="flex:1; min-width:0;">
+            <label class="of-setting-label" for="porting-card-title">卡片标题</label>
+            <input id="porting-card-title" type="text" class="md3-input" style="width:100%; margin-top:6px;"
+              data-porting-drawer-field="title" value="${esc(selectedCard.title)}" />
+          </div>
+        </div>
+
+        <div class="of-setting-row">
+          <div style="flex:1; min-width:0;">
+            <label class="of-setting-label" for="porting-card-col">所在列（决定执行顺序）</label>
+            <select id="porting-card-col" class="md3-select" style="width:100%; margin-top:6px;" data-porting-drawer-field="column">
+              ${PORTING_COLUMNS.map(
+                (c) =>
+                  `<option value="${c.id}" ${c.id === selectedCard.column ? 'selected' : ''}>${esc(c.label)}列</option>`,
+              ).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="of-setting-row">
+          <div>
+            <div class="of-setting-label">启用此卡片</div>
+            <div class="of-setting-sub">关闭后将标为「已跳过」，点击「运行全部」时自动跳过。</div>
+          </div>
+          <label class="md3-switch">
+            <input type="checkbox" data-porting-drawer-field="enabled" ${selectedCard.enabled ? 'checked' : ''} ${selectedCard.status === 'running' ? 'disabled' : ''} />
+            <span class="md3-switch-track"></span>
+            <span class="md3-switch-thumb"></span>
+          </label>
+        </div>
+
+        <div class="of-setting-row">
+          <div style="flex:1; min-width:0;">
+            <label class="of-setting-label" for="porting-card-note">卡片备注（为什么这么配，分享配方时会带上）</label>
+            <textarea id="porting-card-note" class="md3-input" style="width:100%; height:84px; padding:8px 10px; margin-top:6px; resize:vertical;"
+              data-porting-drawer-field="note" placeholder="记录适配原因、机型差异或注意事项…">${esc(selectedCard.note || '')}</textarea>
+          </div>
+        </div>
+
+        <div class="md3-card-filled" style="margin-top:8px;">
+          <div class="of-setting-label" style="margin-bottom:4px;">卡片参数配置</div>
+          <div class="of-setting-sub">
+            ${esc(catalog.find((e) => e.type === selectedCard.type)?.shortDesc || '通用移植步骤卡片')}
+          </div>
+          <div class="of-setting-sub" style="margin-top:8px;">
+            卡片当前状态：<strong>${esc(cardStatusMeta(selectedCard.enabled ? selectedCard.status : 'skipped').label)}</strong>
+          </div>
+        </div>
+      </div>
+    </aside>`
+    : '';
+
+  const bottomBarHtml = `
+    <div class="of-kanban-bottom-bar md3-card-filled">
+      <div class="of-kanban-super-meter">
+        <span class="of-setting-sub">Super 空间占用：</span>
+        <div class="md3-progress-track" style="width:180px;">
+          <div class="md3-progress-fill ${superOver ? 'of-kanban-over' : ''}" style="width:${superRatio.toFixed(1)}%;"></div>
+        </div>
+        <span class="md3-mono" style="font-size:12px; ${superOver ? 'color:var(--of-danger); font-weight:700;' : ''}">
+          ${superBudget > 0 ? `${formatBytes(superUsed)} / ${formatBytes(superBudget)}${superOver ? '（超限）' : ''}` : '尚未导入分区数据'}
+        </span>
+      </div>
+      <div class="of-kanban-bottom-right">
+        <span class="of-setting-sub">
+          ${active.runState?.running ? `正在执行：${esc(active.runState.currentCardId || '')}` : `共 ${active.cards.length} 张卡 · ${enabledCount} 张启用`}
+        </span>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="goto-applogs">查看运行日志</button>
+      </div>
+    </div>`;
+
+  return `
+    <div class="of-kanban-shell">
+      ${tabsHtml}
+      ${toolbarHtml}
+      ${
+        warnings.length > 0
+          ? `<div class="of-alert-info" style="margin:0;">${warnings.map((w) => `<div>${esc(w)}</div>`).join('')}</div>`
+          : ''
+      }
+      <div class="of-kanban-workspace ${selectedCard ? 'with-drawer' : ''}">
+        <div class="of-kanban-board-scroll">
+          <div class="of-kanban-columns">
+            ${columnsHtml}
+          </div>
+        </div>
+        ${drawerHtml}
+      </div>
+      ${bottomBarHtml}
+    </div>`;
+}
+
+export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-select-board]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.portingSelectBoard;
+      if (!id || id === app.portingActiveBoardId) return;
+      app.portingActiveBoardId = id;
+      app.portingSelectedCardId = '';
+      app.portingAddPickerCol = null;
+      app.portingConfirmDeleteId = '';
+      app.portingUndoStack = [];
+      app.portingRedoStack = [];
+      app.portingDirty = false;
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="new-board"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void app.createBlankPortingBoard();
+    });
+  });
+
+  root.querySelector<HTMLInputElement>('[data-porting-role="board-name"]')?.addEventListener('change', (ev) => {
+    const val = (ev.currentTarget as HTMLInputElement).value.trim();
+    if (!val) return;
+    app.mutateActivePortingBoard((b) => {
+      b.name = val;
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pt = btn.dataset.portingType as PortingType;
+      if (!pt) return;
+      app.mutateActivePortingBoard((b) => {
+        b.portType = pt;
+      });
+    });
+  });
+
+  root.querySelector('[data-porting-action="undo"]')?.addEventListener('click', () => {
+    app.undoPortingBoard();
+  });
+
+  root.querySelector('[data-porting-action="redo"]')?.addEventListener('click', () => {
+    app.redoPortingBoard();
+  });
+
+  root.querySelector('[data-porting-action="save-board"]')?.addEventListener('click', () => {
+    void app.saveActivePortingBoard(true);
+  });
+
+  root.querySelector('[data-porting-action="run-all"]')?.addEventListener('click', () => {
+    app.showNotice('看板执行引擎将在批次 3 接入，当前支持先完成流程编排、拖拽排序与保存。');
+  });
+
+  root.querySelector('[data-porting-action="delete-board"]')?.addEventListener('click', () => {
+    const active = app.getActivePortingBoard();
+    if (!active) return;
+    if (app.portingConfirmDeleteId !== active.id) {
+      app.portingConfirmDeleteId = active.id;
+      app.render();
+      return;
+    }
+    void app.deleteActivePortingBoard();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-open-add]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const col = btn.dataset.portingOpenAdd as PortingColumnId;
+      app.portingAddPickerCol = app.portingAddPickerCol === col ? null : col;
+      app.render();
+    });
+  });
+
+  root.querySelector('[data-porting-action="close-add"]')?.addEventListener('click', () => {
+    app.portingAddPickerCol = null;
+    app.render();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-add-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cardType = btn.dataset.portingAddType;
+      const col = btn.dataset.portingAddCol as PortingColumnId;
+      if (!cardType || !col) return;
+      app.addPortingCard(cardType, col);
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-porting-select-card]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const cardId = el.dataset.portingSelectCard;
+      if (!cardId) return;
+      app.portingSelectedCardId = cardId;
+      app.render();
+    });
+  });
+
+  root.querySelector('[data-porting-action="close-drawer"]')?.addEventListener('click', () => {
+    app.portingSelectedCardId = '';
+    app.render();
+  });
+
+  root.querySelectorAll<HTMLInputElement>('[data-porting-toggle-card]').forEach((chk) => {
+    chk.addEventListener('change', (ev) => {
+      ev.stopPropagation();
+      const cardId = chk.dataset.portingToggleCard;
+      if (!cardId) return;
+      const enabled = chk.checked;
+      app.mutateActivePortingBoard((b) => {
+        const card = b.cards.find((c) => c.id === cardId);
+        if (!card || card.status === 'running') return;
+        card.enabled = enabled;
+        if (!enabled) {
+          card.status = 'skipped';
+        } else if (card.status === 'skipped') {
+          card.status = 'unconfigured';
+        }
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-delete-card]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const cardId = btn.dataset.portingDeleteCard;
+      if (!cardId) return;
+      app.mutateActivePortingBoard((b) => {
+        b.cards = b.cards.filter((c) => c.id !== cardId);
+      });
+      if (app.portingSelectedCardId === cardId) {
+        app.portingSelectedCardId = '';
+        app.render();
+      }
+    });
+  });
+
+  // Drawer field bindings
+  root.querySelector<HTMLInputElement>('[data-porting-drawer-field="title"]')?.addEventListener('change', (ev) => {
+    const val = (ev.currentTarget as HTMLInputElement).value.trim();
+    const id = app.portingSelectedCardId;
+    if (!val || !id) return;
+    app.mutateActivePortingBoard((b) => {
+      const card = b.cards.find((c) => c.id === id);
+      if (card) card.title = val;
+    });
+  });
+
+  root.querySelector<HTMLSelectElement>('[data-porting-drawer-field="column"]')?.addEventListener('change', (ev) => {
+    const col = (ev.currentTarget as HTMLSelectElement).value as PortingColumnId;
+    const id = app.portingSelectedCardId;
+    if (!col || !id) return;
+    app.mutateActivePortingBoard((b) => {
+      const card = b.cards.find((c) => c.id === id);
+      if (card) card.column = col;
+    });
+  });
+
+  root.querySelector<HTMLInputElement>('[data-porting-drawer-field="enabled"]')?.addEventListener('change', (ev) => {
+    const enabled = (ev.currentTarget as HTMLInputElement).checked;
+    const id = app.portingSelectedCardId;
+    if (!id) return;
+    app.mutateActivePortingBoard((b) => {
+      const card = b.cards.find((c) => c.id === id);
+      if (!card || card.status === 'running') return;
+      card.enabled = enabled;
+      if (!enabled) card.status = 'skipped';
+      else if (card.status === 'skipped') card.status = 'unconfigured';
+    });
+  });
+
+  root.querySelector<HTMLTextAreaElement>('[data-porting-drawer-field="note"]')?.addEventListener('change', (ev) => {
+    const note = (ev.currentTarget as HTMLTextAreaElement).value;
+    const id = app.portingSelectedCardId;
+    if (!id) return;
+    app.mutateActivePortingBoard((b) => {
+      const card = b.cards.find((c) => c.id === id);
+      if (card) card.note = note;
+    });
+  });
+
+  // HTML5 Drag & Drop (intra-column reorder + cross-column move with drop placeholder)
+  let draggingCardId = '';
+
+  const clearDragClasses = () => {
+    root.querySelectorAll('.of-kanban-drop-before, .of-kanban-drop-after, .drag-over, .dragging').forEach((el) => {
+      el.classList.remove('of-kanban-drop-before', 'of-kanban-drop-after', 'drag-over', 'dragging');
+    });
+  };
+
+  root.querySelectorAll<HTMLElement>('[data-porting-card]').forEach((cardEl) => {
+    cardEl.addEventListener('dragstart', (ev) => {
+      if (cardEl.getAttribute('draggable') !== 'true') {
+        ev.preventDefault();
+        return;
+      }
+      draggingCardId = cardEl.dataset.portingCard || '';
+      cardEl.classList.add('dragging');
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = 'move';
+        ev.dataTransfer.setData('text/plain', draggingCardId);
+      }
+    });
+
+    cardEl.addEventListener('dragend', () => {
+      draggingCardId = '';
+      clearDragClasses();
+    });
+
+    cardEl.addEventListener('dragover', (ev) => {
+      const targetId = cardEl.dataset.portingCard || '';
+      if (!draggingCardId || draggingCardId === targetId) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+      const rect = cardEl.getBoundingClientRect();
+      const before = ev.clientY < rect.top + rect.height / 2;
+      root.querySelectorAll('.of-kanban-drop-before, .of-kanban-drop-after').forEach((el) => {
+        if (el !== cardEl) el.classList.remove('of-kanban-drop-before', 'of-kanban-drop-after');
+      });
+      cardEl.classList.toggle('of-kanban-drop-before', before);
+      cardEl.classList.toggle('of-kanban-drop-after', !before);
+    });
+
+    cardEl.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const sourceId = draggingCardId || ev.dataTransfer?.getData('text/plain') || '';
+      const targetId = cardEl.dataset.portingCard || '';
+      const targetCol = cardEl.dataset.portingCardCol as PortingColumnId;
+      const rect = cardEl.getBoundingClientRect();
+      const before = ev.clientY < rect.top + rect.height / 2;
+      clearDragClasses();
+      draggingCardId = '';
+      if (!sourceId || !targetId || sourceId === targetId || !targetCol) return;
+      app.movePortingCard(sourceId, targetCol, targetId, before);
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-porting-dropzone]').forEach((zoneEl) => {
+    zoneEl.addEventListener('dragover', (ev) => {
+      if (!draggingCardId) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+      zoneEl.closest('.of-kanban-col')?.classList.add('drag-over');
+    });
+
+    zoneEl.addEventListener('dragleave', (ev) => {
+      if (!zoneEl.contains(ev.relatedTarget as Node | null)) {
+        zoneEl.closest('.of-kanban-col')?.classList.remove('drag-over');
+      }
+    });
+
+    zoneEl.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      const sourceId = draggingCardId || ev.dataTransfer?.getData('text/plain') || '';
+      const targetCol = zoneEl.dataset.portingDropzone as PortingColumnId;
+      clearDragClasses();
+      draggingCardId = '';
+      if (!sourceId || !targetCol) return;
+      app.movePortingCard(sourceId, targetCol, null, false);
+    });
+  });
+}

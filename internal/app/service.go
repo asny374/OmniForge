@@ -26,6 +26,7 @@ import (
 	"omniforge/internal/core/executil"
 	"omniforge/internal/core/imgengine"
 	"omniforge/internal/core/pluginhost"
+	"omniforge/internal/core/porting"
 	"omniforge/internal/core/recipe"
 	"omniforge/internal/core/scheme"
 	"omniforge/internal/core/settings"
@@ -104,11 +105,12 @@ type Service struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 
-	dataRoot    string
-	settingsMgr *settings.Manager
-	schemeStore *scheme.Store
-	recipeStore *recipe.Store
-	pluginHost  *pluginhost.Host
+	dataRoot     string
+	settingsMgr  *settings.Manager
+	schemeStore  *scheme.Store
+	recipeStore  *recipe.Store
+	portingStore *porting.Store
+	pluginHost   *pluginhost.Host
 	logger      *applog.Logger
 	queue       *taskqueue.Queue
 	runner      *executil.Runner
@@ -177,6 +179,13 @@ func NewService(dataRoot string) (*Service, error) {
 	if badRecipes := recipeStore.ListCorruptedFiles(); len(badRecipes) > 0 {
 		startupNotices = append(startupNotices, fmt.Sprintf("已跳过损坏的修改配方文件（%s），其余配方正常加载。", strings.Join(badRecipes, "、")))
 	}
+	portingStore, err := porting.NewStore(filepath.Join(absRoot, "porting-boards"))
+	if err != nil {
+		return nil, err
+	}
+	if badBoards := portingStore.ListCorruptedFiles(); len(badBoards) > 0 {
+		startupNotices = append(startupNotices, fmt.Sprintf("已跳过损坏的移植看板文件（%s），其余看板正常加载。", strings.Join(badBoards, "、")))
+	}
 	if active, err := schemeStore.Active(); err == nil && active != nil {
 		mgr.SetSchemeOverride(active.Document.Overrides)
 	}
@@ -205,6 +214,7 @@ func NewService(dataRoot string) (*Service, error) {
 		settingsMgr:  mgr,
 		schemeStore:  schemeStore,
 		recipeStore:  recipeStore,
+		portingStore: portingStore,
 		pluginHost:   pluginhost.NewHost(pluginDirs, logger),
 		logger:       logger,
 		runner:            executil.NewRunner(logger),
@@ -224,6 +234,9 @@ func NewService(dataRoot string) (*Service, error) {
 	}
 	if badRecipes := recipeStore.ListCorruptedFiles(); len(badRecipes) > 0 {
 		logger.Warn("recipe", "", "跳过损坏的修改配方文件", strings.Join(badRecipes, ","))
+	}
+	if badBoards := portingStore.ListCorruptedFiles(); len(badBoards) > 0 {
+		logger.Warn("porting", "", "跳过损坏的移植看板文件", strings.Join(badBoards, ","))
 	}
 
 	svc.tools = toolset.NewManager(logger)

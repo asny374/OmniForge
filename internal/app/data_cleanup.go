@@ -141,7 +141,7 @@ func (s *Service) scanDataCleanupLocked(retentionDays, keepLatest int, _ bool) D
 		CleanableBytes: cleanable,
 		RetentionDays:  retentionDays,
 		KeepLatest:     keepLatest,
-		ProtectedNote:  "清理绝不删除工程目录 (projects/)、方案 (schemes/)、配方 (recipes/)、全局设置 (config/)、AVB 密钥库和自定义插件 (plugins/)；应用日志轮转规则保持不变。",
+		ProtectedNote:  "清理绝不删除工程目录 (projects/)、移植看板 (porting-boards/)、方案 (schemes/)、配方 (recipes/)、全局设置 (config/)、AVB 密钥库和自定义插件 (plugins/)；应用日志轮转规则保持不变。",
 		Buckets:        buckets,
 		ScannedAt:      time.Now().Format("2006-01-02 15:04:05"),
 	}

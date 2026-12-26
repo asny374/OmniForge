@@ -227,11 +227,12 @@ func writeDataRootGuide(dataRoot string) {
 
 本目录存放 OmniForge 的用户工程、日志、配置与方案：
 
-- projects\   解包与改包工程（线刷包、Payload、分区镜像、Boot 等所有输出）
-- logs\       程序运行日志与诊断记录
-- config\     全局设置文件 (settings.yaml)
-- plugins\    厂商插件目录
-- schemes\    自动化改包方案 (YAML)
+- projects\        解包与改包工程（线刷包、Payload、分区镜像、Boot 等所有输出）
+- porting-boards\  可视化移植看板与配方数据 (JSON)
+- logs\            程序运行日志与诊断记录
+- config\          全局设置文件 (settings.yaml)
+- plugins\         厂商插件目录
+- schemes\         自动化改包方案 (YAML)
 
 注：程序内部状态索引、工具运行缓存与 WebView2 缓存统一保存在隐藏目录 .internal\ 中，日常改包无需手动操作。
 `
