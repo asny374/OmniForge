@@ -245,7 +245,7 @@ export class ReusableLogViewer {
             </div>
             <button type="button" class="of-chip ${onlyErrActive ? 'active' : ''}" data-role="only-err" title="快速仅显示 WARN 和 ERROR 异常记录">⚠ 仅异常 (WARN+ERROR)</button>
             <button type="button" class="of-chip ${this.slowOnly ? 'active' : ''}" data-role="slow-only" title="仅显示耗时 ≥ 500ms 的慢操作">🐢 慢操作 (>500ms)</button>
-            <input type="text" class="md3-input md3-mono" data-role="taskid" placeholder="Task ID (task-...)" value="${escapeHtml(this.taskIdFilter)}" style="width: 128px; max-width: 100%;" />
+            <input type="text" class="md3-input md3-mono" data-role="taskid" placeholder="完整 Task ID" title="精确匹配任务 ID，部分匹配请用关键词搜索" value="${escapeHtml(this.taskIdFilter)}" style="width: 128px; max-width: 100%;" />
             <input type="text" class="md3-input" data-role="tag" placeholder="按模块/标签过滤..." value="${escapeHtml(this.tagFilter)}" style="width: 136px; max-width: 100%;" />
             <input type="text" class="md3-input" data-role="kw" placeholder="${this.opts.enableTranslationToggle ? '搜索英文或中文翻译 / 错误码...' : '搜索关键词 / 源码位置 / OF-xxxx...'}" value="${escapeHtml(this.keyword)}" style="width: 195px; max-width: 100%;" />
             <button type="button" class="of-chip ${this.useRegex ? 'active' : ''}" data-role="regex" title="启用正则表达式匹配">.* 正则</button>
@@ -538,7 +538,7 @@ export class ReusableLogViewer {
       if (this.translatedOnly && !(e.translation && e.translation.trim())) continue;
       if ((LEVEL_RANK[e.level] ?? 1) < minR) continue;
       if (this.slowOnly && (!e.durationMs || e.durationMs < 500)) continue;
-      if (taskLower && !(e.taskId || '').toLowerCase().includes(taskLower)) continue;
+      if (taskLower && (e.taskId || '').toLowerCase() !== taskLower) continue;
       if (tagLower && !e.tag.toLowerCase().includes(tagLower)) continue;
       if (kw) {
         const hay = `${e.message} ${e.translation || ''} ${e.tag} ${e.errorCode || ''} ${e.detail || ''} ${e.caller || ''} ${e.taskId || ''}`;

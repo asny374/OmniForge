@@ -855,6 +855,18 @@ async function testPillar3And4Regressions() {
     assert.ok(listEl.innerHTML.includes('of-log-slow'), 'LogViewer must highlight slow >=500ms entries');
     assert.ok(listEl.innerHTML.includes('data-copy-id="11"'), 'LogViewer must render per-row copy button');
 
+    // A partial task ID must not preview rows that an exact-ID export omits.
+    taskInput.value = 'task-000';
+    listeners['task:input']();
+    assert.ok(!listEl.innerHTML.includes('fast ok'));
+    assert.ok(!listEl.innerHTML.includes('failed magic check'));
+    taskInput.value = ' TASK-0001 ';
+    listeners['task:input']();
+    assert.ok(listEl.innerHTML.includes('fast ok'));
+    assert.ok(!listEl.innerHTML.includes('failed magic check'));
+    listeners['bundle:click']();
+    assert.equal(exportedBundleFilter.taskId, 'TASK-0001');
+
     // Test focusErrorFilter
     viewer.focusErrorFilter('OF-1003', 'task-0002');
     assert.ok(!listEl.innerHTML.includes('fast ok'), 'focusErrorFilter must hide INFO rows');
