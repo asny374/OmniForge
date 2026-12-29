@@ -15,18 +15,24 @@ func setF2FSBit(bitmap []byte, nr uint32) {
 	bitmap[nr>>3] |= byte(1 << (7 - (nr & 7)))
 }
 
+func setF2FSBitLE(bitmap []byte, nr uint32) {
+	bitmap[nr>>3] |= byte(1 << (nr & 7))
+}
+
 func writeDentryEntry(bitmap, dentries, filenames []byte, slot int, ino uint32, name string, ftype uint8) int {
-	setF2FSBit(bitmap, uint32(slot))
+	slots := (len(name) + f2fsSlotLen - 1) / f2fsSlotLen
+	if slots < 1 {
+		slots = 1
+	}
+	for i := 0; i < slots; i++ {
+		setF2FSBitLE(bitmap, uint32(slot+i))
+	}
 	dOff := slot * sizeOfDirEntry
 	binary.LittleEndian.PutUint32(dentries[dOff:dOff+4], 0x12345678) // hash_code
 	binary.LittleEndian.PutUint32(dentries[dOff+4:dOff+8], ino)
 	binary.LittleEndian.PutUint16(dentries[dOff+8:dOff+10], uint16(len(name)))
 	dentries[dOff+10] = ftype
 	copy(filenames[slot*f2fsSlotLen:], []byte(name))
-	slots := (len(name) + f2fsSlotLen - 1) / f2fsSlotLen
-	if slots < 1 {
-		slots = 1
-	}
 	return slot + slots
 }
 

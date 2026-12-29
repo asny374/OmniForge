@@ -131,12 +131,23 @@ type checkpoint struct {
 	natBitmap           []byte
 }
 
+// f2fsTestBit tests an MSB-first bit in F2FS NAT/SIT version bitmaps (Linux f2fs_test_bit).
 func f2fsTestBit(bitmap []byte, nr uint32) bool {
 	byteIdx := int(nr >> 3)
 	if byteIdx < 0 || byteIdx >= len(bitmap) {
 		return false
 	}
 	mask := byte(1 << (7 - (nr & 7)))
+	return (bitmap[byteIdx] & mask) != 0
+}
+
+// f2fsTestBitLE tests an LSB-first bit in F2FS dentry validity bitmaps (Linux test_bit_le).
+func f2fsTestBitLE(bitmap []byte, nr uint32) bool {
+	byteIdx := int(nr >> 3)
+	if byteIdx < 0 || byteIdx >= len(bitmap) {
+		return false
+	}
+	mask := byte(1 << (nr & 7))
 	return (bitmap[byteIdx] & mask) != 0
 }
 
@@ -338,45 +349,48 @@ func parseCheckpointAt(fs *f2fsFS, cpBlkAddr uint32) (*checkpoint, error) {
 			return nil, fmt.Errorf("checkpoint payload blocks %d exceeds safety limit %d", fs.sb.cpPayload, maxCPPayloadBlocks)
 		}
 		var natSlice []byte
-		if fs.sb.cpPayload > 0 {
-			if largeNat {
-				// Large NAT bitmap lives in payload blocks (cpBlkAddr+1 ..) starting at offset 0.
-				needBlocks := (uint64(cp.natVerBitmapSize) + uint64(fs.sb.blockSize) - 1) / uint64(fs.sb.blockSize)
-				if needBlocks <= uint64(fs.sb.cpPayload) {
-					payload := make([]byte, 0, int(needBlocks)*int(fs.sb.blockSize))
-					for i := uint64(0); i < needBlocks; i++ {
+		if largeNat {
+			// CP_LARGE_NAT_BITMAP_FLAG (Linux __bitmap_ptr): NAT bitmap starts at
+			// offset 192 + 4 (after the 4-byte bitmap checksum) in checkpoint block 0
+			// and spans continuously into payload blocks (cpBlkAddr+1 .. cpBlkAddr+cpPayload).
+			start := uint64(bitmapBaseOff) + 4
+			end := start + uint64(cp.natVerBitmapSize)
+			maxBytes := (1 + uint64(fs.sb.cpPayload)) * uint64(fs.sb.blockSize)
+			if end <= maxBytes {
+				needExtraBlocks := uint64(0)
+				if end > uint64(len(hdr)) {
+					needExtraBlocks = (end - uint64(len(hdr)) + uint64(fs.sb.blockSize) - 1) / uint64(fs.sb.blockSize)
+				}
+				if needExtraBlocks == 0 {
+					natSlice = hdr[start:end]
+				} else {
+					buf := make([]byte, 0, int(1+needExtraBlocks)*int(fs.sb.blockSize))
+					buf = append(buf, hdr...)
+					ok := true
+					for i := uint64(0); i < needExtraBlocks; i++ {
 						b, bErr := fs.readBlock(cpBlkAddr + 1 + uint32(i))
 						if bErr != nil {
-							payload = nil
+							ok = false
 							break
 						}
-						payload = append(payload, b...)
+						buf = append(buf, b...)
 					}
-					if uint64(cp.natVerBitmapSize) <= uint64(len(payload)) {
-						natSlice = payload[:cp.natVerBitmapSize]
+					if ok && end <= uint64(len(buf)) {
+						natSlice = buf[start:end]
 					}
-				}
-			} else {
-				// Standard cp_payload > 0: SIT bitmap is in payload blocks; NAT bitmap stays in block 0 hdr[192:].
-				if uint64(bitmapBaseOff)+uint64(cp.natVerBitmapSize) <= uint64(len(hdr)) {
-					natSlice = hdr[bitmapBaseOff : bitmapBaseOff+int(cp.natVerBitmapSize)]
 				}
 			}
+		} else if fs.sb.cpPayload > 0 {
+			// Standard cp_payload > 0: SIT bitmap is in payload blocks; NAT bitmap stays in block 0 hdr[192:].
+			if uint64(bitmapBaseOff)+uint64(cp.natVerBitmapSize) <= uint64(len(hdr)) {
+				natSlice = hdr[bitmapBaseOff : bitmapBaseOff+int(cp.natVerBitmapSize)]
+			}
 		} else {
-			if largeNat {
-				// CP_LARGE_NAT_BITMAP_FLAG with cp_payload == 0: 4-byte checksum_offset followed by NAT bitmap first.
-				start := uint64(bitmapBaseOff) + 4
-				end := start + uint64(cp.natVerBitmapSize)
-				if end <= uint64(len(hdr)) {
-					natSlice = hdr[start:end]
-				}
-			} else {
-				// Standard cp_payload == 0: SIT bitmap then NAT bitmap in hdr[192:].
-				start := uint64(bitmapBaseOff) + uint64(cp.sitVerBitmapSize)
-				end := start + uint64(cp.natVerBitmapSize)
-				if end <= uint64(len(hdr)) {
-					natSlice = hdr[start:end]
-				}
+			// Standard cp_payload == 0: SIT bitmap then NAT bitmap in hdr[192:].
+			start := uint64(bitmapBaseOff) + uint64(cp.sitVerBitmapSize)
+			end := start + uint64(cp.natVerBitmapSize)
+			if end <= uint64(len(hdr)) {
+				natSlice = hdr[start:end]
 			}
 		}
 		if len(natSlice) > 0 {
@@ -723,7 +737,7 @@ type dirChild struct {
 func parseDentrySlots(bitmap, dentries, filenames []byte, nrSlots int) []dirChild {
 	var children []dirChild
 	for i := 0; i < nrSlots; {
-		if !f2fsTestBit(bitmap, uint32(i)) {
+		if !f2fsTestBitLE(bitmap, uint32(i)) {
 			i++
 			continue
 		}
