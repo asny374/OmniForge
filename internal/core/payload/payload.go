@@ -1039,11 +1039,27 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+type cancelOnErrWriter struct {
+	w      io.Writer
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnErrWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	if err != nil && c.cancel != nil {
+		c.cancel()
+	}
+	return n, err
+}
+
 func decodeXZWithExternal(ctx context.Context, xzBin string, dst io.Writer, src io.Reader) error {
-	cmd := exec.CommandContext(ctx, xzBin, "-dc")
+	subCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(subCtx, xzBin, "-dc")
+	cmd.WaitDelay = 5 * time.Second
 	configureHiddenCmd(cmd)
 	cmd.Stdin = src
-	cmd.Stdout = dst
+	cmd.Stdout = &cancelOnErrWriter{w: dst, cancel: cancel}
 	stderr := &cappedBuffer{max: 16 * 1024}
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {

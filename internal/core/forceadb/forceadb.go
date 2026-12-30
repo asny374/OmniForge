@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/sysinfo"
 )
 
@@ -222,7 +223,7 @@ func Apply(req ApplyRequest) (ApplyResult, error) {
 	var modified []string
 	var removedSet []string
 	for _, pf := range propFiles {
-		changed, delHit, pErr := patchPropFile(pf, props, spec.DeleteKeys)
+		changed, delHit, pErr := patchPropFile(cleanRoot, pf, props, spec.DeleteKeys)
 		if pErr != nil {
 			return ApplyResult{}, pErr
 		}
@@ -290,7 +291,7 @@ func patchRamdiskRescue(ramdiskDir string, props map[string]string, appliedKeys 
 		target = filepath.Join(ramdiskDir, "prop.default")
 	}
 
-	changed, _, err := patchPropFile(target, props, nil)
+	changed, _, err := patchPropFile(ramdiskDir, target, props, nil)
 	if err != nil {
 		return ApplyResult{}, err
 	}
@@ -301,12 +302,15 @@ func patchRamdiskRescue(ramdiskDir string, props map[string]string, appliedKeys 
 
 	if patchInitRC {
 		initRC := filepath.Join(ramdiskDir, "init.rc")
+		if sErr := safepath.EnsureSafeTarget(ramdiskDir, initRC); sErr != nil {
+			return ApplyResult{}, apperr.Wrap(apperr.CodeInvalidPath, "init.rc 路径越界或为符号链接/联接点，已拒绝修补。", initRC, sErr)
+		}
 		if raw, rErr := os.ReadFile(initRC); rErr == nil {
 			text := string(raw)
 			const marker = "# OmniForge Force-ADB USB configfs trigger"
 			if !strings.Contains(text, marker) {
 				snippet := "\n" + marker + "\non property:sys.usb.configfs=1\n    setprop sys.usb.config mtp,adb\n"
-				if wErr := os.WriteFile(initRC, []byte(text+snippet), 0o644); wErr != nil {
+				if wErr := safepath.WriteFileInRoot(ramdiskDir, initRC, []byte(text+snippet), 0o644); wErr != nil {
 					return ApplyResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入 init.rc 失败。", initRC, wErr)
 				}
 				modified = append(modified, initRC)
@@ -327,7 +331,24 @@ func patchRamdiskRescue(ramdiskDir string, props map[string]string, appliedKeys 
 func discoverPropFiles(root string) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			return nil
+		}
+		if p != root {
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if safepath.EnsureSafeTarget(root, p) != nil {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
+		if d.IsDir() {
 			return nil
 		}
 		base := strings.ToLower(d.Name())
@@ -343,7 +364,10 @@ func discoverPropFiles(root string) ([]string, error) {
 	return out, nil
 }
 
-func patchPropFile(filePath string, setProps map[string]string, deleteKeys []string) (changed bool, deleted []string, err error) {
+func patchPropFile(rootDir, filePath string, setProps map[string]string, deleteKeys []string) (changed bool, deleted []string, err error) {
+	if sErr := safepath.EnsureSafeTarget(rootDir, filePath); sErr != nil {
+		return false, nil, apperr.Wrap(apperr.CodeInvalidPath, "prop 目标路径越界或为符号链接/联接点，已拒绝读写。", filePath, sErr)
+	}
 	raw, rErr := os.ReadFile(filePath)
 	if rErr != nil && !os.IsNotExist(rErr) {
 		return false, nil, apperr.Wrap(apperr.CodeInvalidPath, "读取 prop 文件失败。", filePath, rErr)
@@ -405,10 +429,7 @@ func patchPropFile(filePath string, setProps map[string]string, deleteKeys []str
 		return false, nil, nil
 	}
 	body := strings.TrimRight(strings.Join(outLines, "\n"), "\n") + "\n"
-	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
-		return false, nil, err
-	}
-	if err := os.WriteFile(filePath, []byte(body), 0o644); err != nil {
+	if err := safepath.WriteFileInRoot(rootDir, filePath, []byte(body), 0o644); err != nil {
 		return false, nil, apperr.Wrap(apperr.CodeStateSaveFailed, "写入 prop 文件失败。", filePath, err)
 	}
 	return true, deleted, nil

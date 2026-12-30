@@ -401,8 +401,8 @@ func UnpackArchive(
 	if err != nil {
 		return OdinUnpackResult{}, err
 	}
-	if err := os.WriteFile(manifestPath, rawManifest, 0644); err != nil {
-		return OdinUnpackResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法写入三星解包清单。", manifestPath, err)
+	if err := safepath.WriteFileInRoot(absOut, manifestPath, rawManifest, 0o644); err != nil {
+		return OdinUnpackResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法安全写入三星解包清单。", manifestPath, err)
 	}
 	if onProgress != nil {
 		onProgress(100, fmt.Sprintf("三星固件包解包完成，共提取 %d 个成员", len(extracted)))
@@ -455,21 +455,25 @@ func RepackFromUnpackedDir(
 			defaultName = strings.TrimSuffix(filepath.Base(unpacked.Inspection.SourcePath), ".md5")
 		}
 		for _, m := range unpacked.Members {
-			src := m.ExtractedPath
+			safeRel, sErr := sanitizeTarMemberName(m.Name)
+			if sErr != nil {
+				return OdinRepackResult{}, sErr
+			}
+			src := strings.TrimSpace(m.ExtractedPath)
 			if src == "" {
-				safeRel, sErr := sanitizeTarMemberName(m.Name)
-				if sErr != nil {
-					return OdinRepackResult{}, sErr
+				imgRel := safeRel
+				if m.Decompressed && strings.HasSuffix(strings.ToLower(imgRel), ".lz4") {
+					imgRel = imgRel[:len(imgRel)-4]
 				}
-				if m.Decompressed && strings.HasSuffix(strings.ToLower(safeRel), ".lz4") {
-					safeRel = safeRel[:len(safeRel)-4]
-				}
-				src = filepath.Join(absIn, "images", filepath.FromSlash(safeRel))
+				src = filepath.Join(absIn, "images", filepath.FromSlash(imgRel))
+			}
+			if err := safepath.EnsureSafeTarget(absIn, src); err != nil {
+				return OdinRepackResult{}, apperr.Wrap(apperr.CodeInvalidPath, "三星清单中的成员源路径越出解包目录或为符号链接，已拒绝打包。", src, err)
 			}
 			specs = append(specs, packSpec{
-				tarName:     m.Name,
+				tarName:     safeRel,
 				sourcePath:  src,
-				compressLZ4: m.Decompressed && strings.HasSuffix(strings.ToLower(m.Name), ".lz4"),
+				compressLZ4: m.Decompressed && strings.HasSuffix(strings.ToLower(safeRel), ".lz4"),
 			})
 		}
 	} else {
@@ -741,14 +745,31 @@ func sanitizeOdinTarName(raw string) (string, error) {
 }
 
 func sanitizeTarMemberName(raw string) (string, error) {
-	s := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	s := strings.ReplaceAll(raw, "\\", "/")
 	s = strings.TrimPrefix(s, "./")
-	if s == "" || strings.HasPrefix(s, "/") || strings.ContainsAny(s, "\x00\r\n<>\"|?*:") {
+	if strings.TrimSpace(s) == "" || strings.HasPrefix(s, "/") || strings.ContainsAny(s, "\x00\r\n<>\"|?*:") {
 		return "", apperr.New(apperr.CodeInvalidPath, "三星归档成员路径包含非法字符。", raw)
 	}
 	for _, seg := range strings.Split(s, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
 		if seg == ".." {
 			return "", apperr.New(apperr.CodeInvalidPath, "三星归档成员路径包含目录穿越（..）。", raw)
+		}
+		trimmed := strings.TrimRight(seg, " .")
+		if trimmed == "" || trimmed != seg {
+			return "", apperr.New(apperr.CodeInvalidPath, "三星归档成员名包含 Windows 非法末尾空格或句点，已拒绝解包。", raw)
+		}
+		base := trimmed
+		if dot := strings.IndexByte(base, '.'); dot >= 0 {
+			base = base[:dot]
+		}
+		switch strings.ToUpper(base) {
+		case "CON", "PRN", "AUX", "NUL",
+			"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+			"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+			return "", apperr.New(apperr.CodeInvalidPath, "三星归档成员名命中 Windows 保留设备名，已拦截。", raw)
 		}
 	}
 	cleaned := path.Clean(s)

@@ -25,6 +25,13 @@ import (
 	"time"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/sysinfo"
+)
+
+// Hard safety caps on sdat2img output allocation and cumulative writes (overridable in tests).
+var (
+	maxSdatOutputBytes     uint64 = 128 << 30 // 128 GiB max output image size
+	maxSdatTotalWriteBytes uint64 = 128 << 30 // 128 GiB max cumulative write budget across new/zero/erase
 )
 
 const (
@@ -722,8 +729,20 @@ func ConvertSdatToImg(ctx context.Context, req SdatToImgRequest, progress func(p
 		}
 	}
 	outDir := filepath.Dir(cleanOut)
+	if maxSdatOutputBytes > 0 && parsed.info.OutputBytes > maxSdatOutputBytes {
+		return SdatToImgResult{}, apperr.New(
+			apperr.CodeCorruptedInput,
+			fmt.Sprintf("transfer.list 声明的输出镜像体积（%d 字节）超过安全上限（%d 字节），已拒绝分配。", parsed.info.OutputBytes, maxSdatOutputBytes),
+			req.TransferListPath,
+		)
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return SdatToImgResult{}, apperr.Wrap(apperr.CodeImageUnpackFailed, "无法创建输出镜像目录。", outDir, err)
+	}
+	if parsed.info.OutputBytes > 0 {
+		if dsErr := sysinfo.CheckRequiredDiskSpace(outDir, parsed.info.OutputBytes, "sdat2img 输出镜像"); dsErr != nil {
+			return SdatToImgResult{}, dsErr
+		}
 	}
 
 	tmpFile, err := os.CreateTemp(outDir, ".sdat2img-*.tmp")
@@ -750,6 +769,14 @@ func ConvertSdatToImg(ctx context.Context, req SdatToImgRequest, progress func(p
 	zeroBuf := make([]byte, chunkBlocks*BlockSize)
 
 	var blocksWritten uint64
+	var totalBytesWritten uint64
+	chargeSdatWrite := func(n uint64) error {
+		if maxSdatTotalWriteBytes > 0 && (n > maxSdatTotalWriteBytes || totalBytesWritten > maxSdatTotalWriteBytes-n) {
+			return apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("sdat2img 累计写入字节超过安全上限（%d 字节），已立即中止。", maxSdatTotalWriteBytes), tmpPath)
+		}
+		totalBytesWritten += n
+		return nil
+	}
 	totalNewBlocks := parsed.info.NewBlockCount
 	hasWrittenNew := false
 
@@ -775,6 +802,9 @@ func ConvertSdatToImg(ctx context.Context, req SdatToImgRequest, progress func(p
 						step = chunkBlocks
 					}
 					nBytes := int(step * BlockSize)
+					if err := chargeSdatWrite(uint64(nBytes)); err != nil {
+						return SdatToImgResult{}, err
+					}
 					if _, err := tmpFile.WriteAt(zeroBuf[:nBytes], int64(curBlk*BlockSize)); err != nil {
 						return SdatToImgResult{}, apperr.Wrap(apperr.CodeImageUnpackFailed, "写入零填充块失败。", tmpPath, err)
 					}
@@ -793,6 +823,12 @@ func ConvertSdatToImg(ctx context.Context, req SdatToImgRequest, progress func(p
 						return SdatToImgResult{}, err
 					}
 					step := rem
+					if step > chunkBlocks {
+						step = chunkBlocks
+					}
+					if err := chargeSdatWrite(step * BlockSize); err != nil {
+						return SdatToImgResult{}, err
+					}
 					if step > chunkBlocks {
 						step = chunkBlocks
 					}

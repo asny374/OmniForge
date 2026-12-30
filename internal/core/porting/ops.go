@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/sparse"
 	"omniforge/internal/core/sysinfo"
 )
@@ -241,6 +242,32 @@ type FilePatchRule struct {
 }
 
 // ApplyFilePatches applies a list of FilePatchRules onto targetRoot with full snapshot tracking.
+func copyFileIntoRoot(rootDir, src, dst string) error {
+	if err := safepath.EnsureSafeTarget(rootDir, dst); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := safepath.OpenWriteFileInRoot(rootDir, dst, 0o644)
+	if err != nil {
+		return err
+	}
+	_, cpErr := io.Copy(out, in)
+	clErr := out.Close()
+	if cpErr != nil {
+		_ = os.Remove(dst)
+		return cpErr
+	}
+	if clErr != nil {
+		_ = os.Remove(dst)
+		return clErr
+	}
+	return nil
+}
+
 func ApplyFilePatches(donorRoot, targetRoot string, rules []FilePatchRule, snaps *SnapshotStore, snap *SnapshotManifest) ([]string, error) {
 	if strings.TrimSpace(targetRoot) == "" {
 		return nil, apperr.New(apperr.CodeInvalidPath, "文件补丁未指定目标工作树目录。", "")
@@ -250,10 +277,14 @@ func ApplyFilePatches(donorRoot, targetRoot string, rules []FilePatchRule, snaps
 
 	for idx, r := range rules {
 		rel := strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(r.TargetRel), "\\", "/"), "/")
-		if rel == "" || strings.Contains(rel, "..") {
+		relOS := filepath.FromSlash(rel)
+		if rel == "" || strings.Contains(rel, "..") || strings.Contains(rel, ":") || !filepath.IsLocal(relOS) {
 			return changed, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 目标相对路径无效：%q", idx+1, r.TargetRel), r.TargetRel)
 		}
-		dst := filepath.Join(cleanTarget, filepath.FromSlash(rel))
+		dst := filepath.Join(cleanTarget, relOS)
+		if err := safepath.EnsureSafeTarget(cleanTarget, dst); err != nil {
+			return changed, apperr.Wrap(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 目标路径越界或命中符号链接/联接点。", idx+1), r.TargetRel, err)
+		}
 		if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
 			return changed, err
 		}
@@ -263,15 +294,20 @@ func ApplyFilePatches(donorRoot, targetRoot string, rules []FilePatchRule, snaps
 			if strings.TrimSpace(donorRoot) == "" {
 				return changed, apperr.New(apperr.CodeInvalidPath, "从供体复制需要指定供体已解包目录。", "")
 			}
+			cleanDonor := filepath.Clean(donorRoot)
 			srcRel := strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(r.SourcePath), "\\", "/"), "/")
 			if srcRel == "" {
 				srcRel = rel
 			}
-			if strings.Contains(srcRel, "..") {
+			srcRelOS := filepath.FromSlash(srcRel)
+			if strings.Contains(srcRel, "..") || strings.Contains(srcRel, ":") || !filepath.IsLocal(srcRelOS) {
 				return changed, apperr.New(apperr.CodeInvalidPath, "供体源路径不允许路径穿越。", srcRel)
 			}
-			src := filepath.Join(filepath.Clean(donorRoot), filepath.FromSlash(srcRel))
-			if err := copyFileSimple(src, dst); err != nil {
+			src := filepath.Join(cleanDonor, srcRelOS)
+			if err := safepath.EnsureSafeTarget(cleanDonor, src); err != nil {
+				return changed, apperr.Wrap(apperr.CodeInvalidPath, "供体源路径越界或命中符号链接/联接点。", srcRel, err)
+			}
+			if err := copyFileIntoRoot(cleanTarget, src, dst); err != nil {
 				return changed, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("从供体复制文件失败：%s", srcRel), src, err)
 			}
 			changed = append(changed, dst)
@@ -281,7 +317,7 @@ func ApplyFilePatches(donorRoot, targetRoot string, rules []FilePatchRule, snaps
 			if src == "" || src == "." {
 				return changed, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 缺少外部源文件路径。", idx+1), "")
 			}
-			if err := copyFileSimple(src, dst); err != nil {
+			if err := copyFileIntoRoot(cleanTarget, src, dst); err != nil {
 				return changed, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("复制外部文件失败：%s", src), src, err)
 			}
 			changed = append(changed, dst)
@@ -295,16 +331,13 @@ func ApplyFilePatches(donorRoot, targetRoot string, rules []FilePatchRule, snaps
 				return changed, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 查找内容不能为空。", idx+1), rel)
 			}
 			next := strings.ReplaceAll(string(raw), r.FindText, r.ReplaceText)
-			if err := os.WriteFile(dst, []byte(next), 0o644); err != nil {
+			if err := safepath.WriteFileInRoot(cleanTarget, dst, []byte(next), 0o644); err != nil {
 				return changed, apperr.Wrap(apperr.CodeStateSaveFailed, "写入文本替换结果失败。", dst, err)
 			}
 			changed = append(changed, dst)
 
 		case "write_text":
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return changed, err
-			}
-			if err := os.WriteFile(dst, []byte(r.Content), 0o644); err != nil {
+			if err := safepath.WriteFileInRoot(cleanTarget, dst, []byte(r.Content), 0o644); err != nil {
 				return changed, apperr.Wrap(apperr.CodeStateSaveFailed, "写入文件内容失败。", dst, err)
 			}
 			changed = append(changed, dst)
@@ -693,10 +726,14 @@ func ApplyFeatureDecisions(donorRoot, targetRoot string, items []FeatureDiffItem
 				continue
 			}
 			cleanRel := strings.TrimLeft(strings.ReplaceAll(relFile, "\\", "/"), "/")
-			if cleanRel == "" || strings.Contains(cleanRel, "..") {
+			cleanRelOS := filepath.FromSlash(cleanRel)
+			if cleanRel == "" || strings.Contains(cleanRel, "..") || strings.Contains(cleanRel, ":") || !filepath.IsLocal(cleanRelOS) {
 				continue
 			}
-			dst = filepath.Join(targetRoot, filepath.FromSlash(cleanRel))
+			dst = filepath.Join(targetRoot, cleanRelOS)
+		}
+		if err := safepath.EnsureSafeTarget(targetRoot, dst); err != nil {
+			return changed, apperr.Wrap(apperr.CodeInvalidPath, "特性 XML 目标路径越界或为符号链接/联接点，已拒绝读写。", dst, err)
 		}
 
 		raw, rErr := os.ReadFile(dst)
@@ -751,13 +788,13 @@ func ApplyFeatureDecisions(donorRoot, targetRoot string, items []FeatureDiffItem
 		}
 
 		if text != orig {
+			if err := safepath.EnsureSafeTarget(targetRoot, dst); err != nil {
+				return changed, err
+			}
 			if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
 				return changed, err
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return changed, err
-			}
-			if err := os.WriteFile(dst, []byte(text), 0o644); err != nil {
+			if err := safepath.WriteFileInRoot(targetRoot, dst, []byte(text), 0o644); err != nil {
 				return changed, apperr.Wrap(apperr.CodeStateSaveFailed, "写回特性 XML 文件失败。", dst, err)
 			}
 			changed = append(changed, dst)

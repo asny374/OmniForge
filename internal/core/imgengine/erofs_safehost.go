@@ -22,7 +22,10 @@ import (
 // erofsHasWindowsHostileNames probes an EROFS image in pure Go (metadata only) and reports
 // whether any node has a Windows-illegal filename, reserved device name, trailing dot/space,
 // or case-only sibling collision that would corrupt or silently overwrite on NTFS.
-func erofsHasWindowsHostileNames(rawImgPath string) bool {
+func erofsHasWindowsHostileNames(ctx context.Context, rawImgPath string) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
 	f, err := os.Open(rawImgPath)
 	if err != nil {
 		return false
@@ -37,10 +40,21 @@ func erofsHasWindowsHostileNames(rawImgPath string) bool {
 		return false
 	}
 
+	const maxProbeDepth = 64
+	visitedDirs := make(map[int64]bool)
+	if rootInfo, rErr := iofs.Stat(img, "."); rErr == nil {
+		if stat, ok := rootInfo.Sys().(*erofs.Stat); ok && stat != nil && stat.Ino != 0 {
+			visitedDirs[stat.Ino] = true
+		}
+	}
+
 	hostile := false
-	var walk func(dir string)
-	walk = func(dir string) {
-		if hostile {
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		if hostile || depth > maxProbeDepth {
+			return
+		}
+		if ctx != nil && ctx.Err() != nil {
 			return
 		}
 		entries, err := iofs.ReadDir(img, dir)
@@ -49,6 +63,9 @@ func erofsHasWindowsHostileNames(rawImgPath string) bool {
 		}
 		seenLower := make(map[string]string, len(entries))
 		for _, de := range entries {
+			if ctx != nil && ctx.Err() != nil {
+				return
+			}
 			name := de.Name()
 			if name == "." || name == ".." {
 				continue
@@ -64,15 +81,23 @@ func erofsHasWindowsHostileNames(rawImgPath string) bool {
 			}
 			seenLower[low] = name
 			if de.IsDir() {
+				if info, iErr := de.Info(); iErr == nil {
+					if stat, ok := info.Sys().(*erofs.Stat); ok && stat != nil && stat.Ino != 0 {
+						if visitedDirs[stat.Ino] {
+							continue // cycle detected; break recursion
+						}
+						visitedDirs[stat.Ino] = true
+					}
+				}
 				child := name
 				if dir != "." && dir != "" {
 					child = path.Join(dir, name)
 				}
-				walk(child)
+				walk(child, depth+1)
 			}
 		}
 	}
-	walk(".")
+	walk(".", 0)
 	return hostile
 }
 
@@ -153,6 +178,12 @@ func (e *Engine) unpackErofsSafeHost(
 	var totalCopied int64
 	const maxErofsCopyBytes int64 = 128 * 1024 * 1024 * 1024
 	const maxErofsDepth = 64
+	visitedDirs := make(map[int64]bool)
+	if rootInfo, rErr := iofs.Stat(efs, "."); rErr == nil {
+		if stat, ok := rootInfo.Sys().(*erofs.Stat); ok && stat != nil && stat.Ino != 0 {
+			visitedDirs[stat.Ino] = true
+		}
+	}
 
 	var walk func(erofsDir string, depth int) error
 	walk = func(erofsDir string, depth int) error {
@@ -195,6 +226,12 @@ func (e *Engine) unpackErofsSafeHost(
 			recordNodeMeta(relPosix, info)
 
 			if info.IsDir() {
+				if stat, ok := info.Sys().(*erofs.Stat); ok && stat != nil && stat.Ino != 0 {
+					if visitedDirs[stat.Ino] {
+						return apperr.New(apperr.CodeCorruptedInput, "检测到 EROFS 目录环引用，已中止解包以防死循环。", relPosix)
+					}
+					visitedDirs[stat.Ino] = true
+				}
 				dirCount++
 				if err := safepath.MkdirAllInRoot(workDir, hostDest, 0o755); err != nil {
 					return apperr.Wrap(apperr.CodeImageUnpackFailed, "创建本地子目录失败。", hostDest, err)

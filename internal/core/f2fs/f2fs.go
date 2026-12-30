@@ -682,6 +682,17 @@ func (fs *f2fsFS) writeInodeDataTo(ctx context.Context, in *parsedInode, dst io.
 	if fs.sb.blockCount > 0 && fs.sb.blockCount < maxAllowedBlocks {
 		maxAllowedBlocks = fs.sb.blockCount
 	}
+	// Never trust sb.blockCount above the actual backing image size: prevents a 64 KiB crafted
+	// F2FS image from synthesizing gigabytes of sparse zero holes via nid==0 indirect pointers.
+	if fs.size > 0 {
+		physBlocks := uint64(fs.size) / blkSz
+		if physBlocks == 0 {
+			physBlocks = 1
+		}
+		if physBlocks < maxAllowedBlocks {
+			maxAllowedBlocks = physBlocks
+		}
+	}
 	if numBlocks > maxAllowedBlocks {
 		return 0, fmt.Errorf("inode %d size %d exceeds filesystem bounds (%d blocks)", in.ino, in.size, maxAllowedBlocks)
 	}
@@ -828,7 +839,7 @@ func isSafeF2FSChildName(name string) bool {
 		return false
 	}
 	trimmed := strings.TrimRight(name, " .")
-	if trimmed == "" {
+	if trimmed == "" || trimmed != name {
 		return false
 	}
 	base := trimmed
@@ -889,8 +900,17 @@ func ExtractF2FS(ctx context.Context, srcPath, outDir string, progress func(pct 
 	}
 	var symlinks []symlinkRecord
 	seenInos := make(map[uint32]bool)
+	seenRelLower := make(map[string]string)
 	extractedRegByIno := make(map[uint32]string)
 	const maxTotalF2FSExtractBytes int64 = 64 << 30 // 64 GiB cumulative extraction cap
+	// Cap total extracted bytes relative to the backing image (allow modest sparse expansion, never 1000x zero bombs).
+	effectiveCap := maxTotalF2FSExtractBytes
+	if size > 0 {
+		imgBound := size*4 + (16 << 20)
+		if imgBound > 0 && imgBound < effectiveCap {
+			effectiveCap = imgBound
+		}
+	}
 
 	if progress != nil {
 		progress(5, "正在解析 F2FS 超级块、检查点与 NAT 表")
@@ -929,6 +949,11 @@ func ExtractF2FS(ctx context.Context, srcPath, outDir string, progress func(pct 
 			if relDir != "" {
 				childRel = relDir + "/" + ch.name
 			}
+			lowRel := strings.ToLower(childRel)
+			if prev, dup := seenRelLower[lowRel]; dup {
+				return apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("F2FS 存在 Windows 大小写或别名冲突的路径：%s（与 %s 冲突），已拒绝静默覆盖。", childRel, prev), childRel)
+			}
+			seenRelLower[lowRel] = childRel
 			targetPath := filepath.Join(cleanOut, filepath.FromSlash(childRel))
 			if relCheck, rErr := filepath.Rel(cleanOut, targetPath); rErr != nil || !filepath.IsLocal(relCheck) {
 				continue
@@ -963,8 +988,8 @@ func ExtractF2FS(ctx context.Context, srcPath, outDir string, progress func(pct 
 						continue
 					}
 				}
-				if res.BytesExtracted+int64(childInode.size) > maxTotalF2FSExtractBytes {
-					return apperr.New(apperr.CodeCorruptedInput, "F2FS 累计解包体积超过安全上限（64 GiB）。", childRel)
+				if res.BytesExtracted+int64(childInode.size) > effectiveCap {
+					return apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("F2FS 累计解包体积超过安全上限（%d 字节）。", effectiveCap), childRel)
 				}
 				outFile, err := safepath.OpenWriteFileInRoot(cleanOut, targetPath, 0o644)
 				if err != nil {

@@ -279,6 +279,8 @@ func zipArchiveInventory(ctx context.Context, src string, before fs.FileInfo, ti
 
 	entries := make(inventory, len(zr.File))
 	total := len(zr.File)
+	var totalZipDecomp int64
+	const maxZipDiffDecompBytes int64 = 16 << 30 // 16 GiB cumulative zip hash cap
 	for i, f := range zr.File {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
@@ -305,10 +307,36 @@ func zipArchiveInventory(ctx context.Context, src string, before fs.FileInfo, ti
 				entry.Bytes = int64(len(b))
 			}
 		} else if f.UncompressedSize64 <= 64<<20 {
+			const maxEntryHashBytes int64 = 64 << 20
 			rc, rErr := f.Open()
 			if rErr == nil {
 				h := sha256.New()
-				n, cpErr := io.Copy(h, rc)
+				var n int64
+				var cpErr error
+				buf := make([]byte, 32<<10)
+				for {
+					if cErr := ctx.Err(); cErr != nil {
+						_ = rc.Close()
+						return nil, "", cErr
+					}
+					nr, rReadErr := rc.Read(buf)
+					if nr > 0 {
+						n += int64(nr)
+						totalZipDecomp += int64(nr)
+						if n > maxEntryHashBytes || (maxZipDiffDecompBytes > 0 && totalZipDecomp > maxZipDiffDecompBytes) {
+							_ = rc.Close()
+							return nil, "", apperr.New(apperr.CodeCorruptedInput, "对比 ZIP 归档实际解压体积超出安全上限，已中止以防解压炸弹。", name)
+						}
+						_, _ = h.Write(buf[:nr])
+					}
+					if rReadErr == io.EOF {
+						break
+					}
+					if rReadErr != nil {
+						cpErr = rReadErr
+						break
+					}
+				}
 				_ = rc.Close()
 				if cpErr == nil {
 					entry.Bytes = n

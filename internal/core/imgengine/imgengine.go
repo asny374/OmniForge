@@ -421,7 +421,7 @@ func (e *Engine) unpackErofs(
 	// Check if the EROFS image contains Windows-hostile names or case-only collisions.
 	// If so, unpack via pure-Go go-erofs with reversible NTFS host path escaping so zero
 	// files are silently overwritten or lost on Windows NTFS.
-	if erofsHasWindowsHostileNames(rawImgPath) {
+	if erofsHasWindowsHostileNames(ctx, rawImgPath) {
 		return e.unpackErofsSafeHost(ctx, summary, partName, rawImgPath, srcHash, workDir, ctxDir, report)
 	}
 	toolsRoot := req.ToolsWorkDir
