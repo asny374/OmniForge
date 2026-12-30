@@ -890,8 +890,12 @@ func (s *Service) executeSinglePortingCard(
 		if !disableAvb && !disableEnc && convertFrom == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "请至少勾选一项 fstab 修补选项（移除 AVB / 强制加密 / 文件系统转换）。", card.ID)
 		}
+		cleanRel := filepath.Clean(filepath.FromSlash(strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")))
+		if cleanRel == "" || cleanRel == "." || strings.Contains(cleanRel, ":") || !filepath.IsLocal(cleanRel) {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "fstab 目标相对路径非法或包含目录穿越，已拒绝执行。", relPath)
+		}
 		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
-		fullTarget := filepath.Join(rootDir, filepath.FromSlash(relPath))
+		fullTarget := filepath.Join(rootDir, cleanRel)
 		if rErr := s.portingSnaps.RecordBeforeWrite(snap, fullTarget); rErr != nil {
 			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 fstab 修改前快照失败，已停止以免无法回滚。", fullTarget, rErr)
 		}
@@ -1014,17 +1018,39 @@ func (s *Service) executeSinglePortingCard(
 		var snap *porting.SnapshotManifest
 		if !exportMod && strings.TrimSpace(wt) != "" {
 			snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
-			for _, candidate := range []string{
-				filepath.Join(wt, "build.prop"),
-				filepath.Join(wt, "default.prop"),
-				filepath.Join(wt, "prop.default"),
-				filepath.Join(wt, "init.rc"),
-				filepath.Join(wt, "system", "build.prop"),
-				filepath.Join(wt, "system", "etc", "prop.default"),
-			} {
-				if st, sErr := os.Stat(candidate); sErr == nil && !st.IsDir() {
-					if rErr := s.portingSnaps.RecordBeforeWrite(snap, candidate); rErr != nil {
-						return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录强开 ADB 前快照失败，已停止。", candidate, rErr)
+			// Snapshot every build.prop / default.prop / prop.default discovered under wt (matching forceadb.Apply),
+			// plus init.rc and unconditionally prop.default for PresetRamdiskRescue (recording ExistedBefore=false when absent).
+			walkErr := filepath.WalkDir(wt, func(p string, d os.DirEntry, wErr error) error {
+				if wErr != nil {
+					return wErr
+				}
+				if d.Type()&os.ModeSymlink != 0 {
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if d.IsDir() {
+					return nil
+				}
+				base := strings.ToLower(d.Name())
+				if base == "build.prop" || base == "default.prop" || base == "prop.default" {
+					if rErr := s.portingSnaps.RecordBeforeWrite(snap, p); rErr != nil {
+						return rErr
+					}
+				}
+				return nil
+			})
+			if walkErr != nil {
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "扫描并记录强开 ADB 前 prop 快照失败，已停止。", wt, walkErr)
+			}
+			if presetID == forceadb.PresetRamdiskRescue {
+				if rErr := s.portingSnaps.RecordBeforeWrite(snap, filepath.Join(wt, "prop.default")); rErr != nil {
+					return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 ramdisk prop.default 前快照失败，已停止。", wt, rErr)
+				}
+				if patchInitRC {
+					if rErr := s.portingSnaps.RecordBeforeWrite(snap, filepath.Join(wt, "init.rc")); rErr != nil {
+						return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 ramdisk init.rc 前快照失败，已停止。", wt, rErr)
 					}
 				}
 			}

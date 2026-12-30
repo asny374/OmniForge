@@ -128,6 +128,9 @@ func sanitizeRamdiskRelPath(raw string) (string, error) {
 		if seg == "" || seg == "." || seg == ".." {
 			return "", apperr.New(apperr.CodeInvalidPath, "Ramdisk 条目包含越界路径段。", raw)
 		}
+		if strings.TrimRight(seg, " .") != seg {
+			return "", apperr.New(apperr.CodeInvalidPath, "Ramdisk 条目包含 Windows 非法末尾空格或句点。", raw)
+		}
 		if isWindowsReservedName(seg) {
 			return "", apperr.New(apperr.CodeInvalidPath, "Ramdisk 条目包含 Windows 保留设备名。", raw)
 		}

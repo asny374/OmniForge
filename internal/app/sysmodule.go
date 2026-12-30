@@ -134,7 +134,10 @@ func (s *Service) BuildUniversalModuleZIP(req sysmodule.UniversalModuleRequest) 
 		}()
 
 		if strings.TrimSpace(runReq.WorkTree) != "" {
-			unlock := s.lockProject(runReq.WorkTree)
+			unlock, lErr := s.lockProjectContext(ctx, runReq.WorkTree)
+			if lErr != nil {
+				return nil, lErr
+			}
 			defer unlock()
 		}
 

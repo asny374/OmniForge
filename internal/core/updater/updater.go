@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/sysinfo"
 )
 
@@ -1068,24 +1069,20 @@ func extractUpdateZipSafely(zipPath, extractDir string) (int, []string, error) {
 		}
 
 		if zf.FileInfo().IsDir() {
-			if err := os.MkdirAll(targetPath, 0o755); err != nil {
+			if err := safepath.MkdirAllInRoot(extractDir, targetPath, 0o755); err != nil {
 				return 0, nil, apperr.Wrap(apperr.CodeStateSaveFailed, "创建更新解包目录失败。", targetPath, err)
 			}
 			continue
-		}
-
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-			return 0, nil, apperr.Wrap(apperr.CodeStateSaveFailed, "创建更新解包父目录失败。", targetPath, err)
 		}
 
 		rc, err := zf.Open()
 		if err != nil {
 			return 0, nil, apperr.Wrap(apperr.CodeCorruptedInput, "读取更新压缩包条目失败。", zf.Name, err)
 		}
-		out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		out, err := safepath.OpenWriteFileInRoot(extractDir, targetPath, 0o755)
 		if err != nil {
 			_ = rc.Close()
-			return 0, nil, apperr.Wrap(apperr.CodeStateSaveFailed, "写出更新文件失败。", targetPath, err)
+			return 0, nil, apperr.Wrap(apperr.CodeStateSaveFailed, "安全写出更新文件失败。", targetPath, err)
 		}
 
 		n, copyErr := io.Copy(out, io.LimitReader(rc, MaxExtractedFileBytes+1))

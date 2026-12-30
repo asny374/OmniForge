@@ -162,11 +162,15 @@ func main() {
 			os.Exit(1)
 		}
 		reportPath := filepath.Join(task.OutputDir, "odin-repack-report.json")
-		raw, _ := json.MarshalIndent(res, "", "  ")
-		_ = os.WriteFile(reportPath, raw, 0644)
+		artifacts := []string{res.OutputPath}
+		if raw, mErr := json.MarshalIndent(res, "", "  "); mErr == nil {
+			if wErr := os.WriteFile(reportPath, raw, 0644); wErr == nil {
+				artifacts = append(artifacts, reportPath)
+			}
+		}
 		emit(pluginhost.ResultMessage{
 			Type:      pluginhost.TypeResult,
-			Artifacts: []string{res.OutputPath, reportPath},
+			Artifacts: artifacts,
 			Summary:   fmt.Sprintf("已回打包 %s（%d 成员，%d 项 LZ4 -B6 重压，MD5 校验通过）", filepath.Base(res.OutputPath), res.MembersWritten, res.LZ4Recompressed),
 			Metadata: map[string]any{
 				"outputPath":      res.OutputPath,

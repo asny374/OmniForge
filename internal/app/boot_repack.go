@@ -106,6 +106,11 @@ func (s *Service) RepackBootImage(req bootimg.RepackDirRequest) Response[string]
 		outName += ".img"
 	}
 	id, err := s.queue.Submit("boot_repack", "回打包 Boot · "+filepath.Base(cleanWork), func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
+		unlock, lErr := s.lockProjectContext(ctx, cleanWork)
+		if lErr != nil {
+			return nil, lErr
+		}
+		defer unlock()
 		rep.Report(15, "正在读取修改后的 Ramdisk 目录与内核组件")
 		outBase := filepath.Join(cleanWork, "out")
 		if err := os.MkdirAll(outBase, 0o755); err != nil {

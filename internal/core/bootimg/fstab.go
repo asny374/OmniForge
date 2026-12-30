@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/safepath"
 )
 
 const maxFstabFileBytes = 1 << 20 // 1 MiB safety cap for fstab text files
@@ -227,10 +228,6 @@ func resolveSafeFstabTarget(rootDir, relPath string) (string, error) {
 	if err != nil {
 		return "", apperr.Wrap(apperr.CodeInvalidPath, "无法解析 fstab 根目录。", rootDir, err)
 	}
-	realRoot, err := filepath.EvalSymlinks(absRoot)
-	if err != nil {
-		realRoot = absRoot
-	}
 	cleanRel, err := sanitizeRamdiskRelPath(relPath)
 	if err != nil || cleanRel == "" {
 		if err != nil {
@@ -239,25 +236,15 @@ func resolveSafeFstabTarget(rootDir, relPath string) (string, error) {
 		return "", apperr.New(apperr.CodeInvalidPath, "fstab 相对路径为空。", relPath)
 	}
 	target := filepath.Join(absRoot, filepath.FromSlash(cleanRel))
-	relCheck, rErr := filepath.Rel(absRoot, target)
-	if rErr != nil || !filepath.IsLocal(relCheck) {
-		return "", apperr.New(apperr.CodeInvalidPath, "fstab 目标路径越出根目录范围。", relPath)
+	if err := safepath.EnsureSafeTarget(absRoot, target); err != nil {
+		return "", apperr.Wrap(apperr.CodeInvalidPath, "fstab 目标路径越界或命中符号链接/联接点。", relPath, err)
 	}
 	st, err := os.Lstat(target)
 	if err != nil {
 		return "", apperr.Wrap(apperr.CodeFileNotFound, "目标 fstab 文件不存在。", target, err)
 	}
-	if st.Mode()&os.ModeSymlink != 0 {
-		return "", apperr.New(apperr.CodeInvalidPath, "目标 fstab 为符号链接，已拦截防止目录逃逸。", relPath)
-	}
 	if !st.Mode().IsRegular() {
 		return "", apperr.New(apperr.CodeInvalidPath, "目标 fstab 不是普通文件。", relPath)
-	}
-	if realTarget, eErr := filepath.EvalSymlinks(target); eErr == nil {
-		realRel, rrErr := filepath.Rel(realRoot, realTarget)
-		if rrErr != nil || !filepath.IsLocal(realRel) {
-			return "", apperr.New(apperr.CodeInvalidPath, "目标 fstab 实际路径越出根目录范围。", relPath)
-		}
 	}
 	return target, nil
 }
@@ -427,8 +414,8 @@ func PatchFstabFile(rootDir, relPath string, opts FstabPatchOptions) (FstabPatch
 	backupPath := targetPath + ".bak"
 	if changedLines > 0 {
 		if _, err := os.Stat(backupPath); os.IsNotExist(err) {
-			if wErr := os.WriteFile(backupPath, rawBytes, 0o644); wErr != nil {
-				return FstabPatchResult{}, apperr.Wrap(apperr.CodeImageRepackFailed, "保存 fstab 原始备份 (.bak) 失败。", backupPath, wErr)
+			if wErr := safepath.WriteFileInRoot(rootDir, backupPath, rawBytes, 0o644); wErr != nil {
+				return FstabPatchResult{}, apperr.Wrap(apperr.CodeImageRepackFailed, "安全保存 fstab 原始备份 (.bak) 失败。", backupPath, wErr)
 			}
 		}
 		patchedContent := strings.Join(outLines, lineEnding)

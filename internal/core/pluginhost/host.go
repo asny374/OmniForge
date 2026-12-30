@@ -431,11 +431,15 @@ func (h *Host) RunTask(
 	case <-drainDone:
 		waitErr = cmd.Wait()
 	case <-time.After(3 * time.Second):
-		// Plugin sent terminal message but kept stdout open; terminate it before waiting.
+		// Plugin sent terminal message but kept stdout open; terminate it and bound drain wait
+		// so a grandchild process inheriting stdout cannot hang RunTask indefinitely.
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
-		<-drainDone
+		select {
+		case <-drainDone:
+		case <-time.After(2 * time.Second):
+		}
 		waitErr = cmd.Wait()
 	}
 	elapsed := time.Since(start)

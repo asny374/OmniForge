@@ -94,12 +94,30 @@ func fileLinkCount(path string) (uint32, error) {
 	return info.NumberOfLinks, nil
 }
 
-// handleLinkCountAndReparse inspects an already-opened *os.File handle to verify link count
-// and reparse attribute atomically before truncating or writing.
-func handleLinkCountAndReparse(f *os.File) (links uint32, isReparse bool, err error) {
+// handleLinkCountAndReparse inspects an already-opened *os.File handle to verify link count,
+// reparse attribute, and final normalized path atomically before truncating or writing.
+func handleLinkCountAndReparse(f *os.File) (links uint32, isReparse bool, finalPath string, err error) {
 	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil {
-		return 0, false, err
+	h := windows.Handle(f.Fd())
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return 0, false, "", err
 	}
-	return info.NumberOfLinks, (info.FileAttributes & syscall.FILE_ATTRIBUTE_REPARSE_POINT) != 0, nil
+	buf := make([]uint16, 512)
+	for {
+		n, gErr := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
+		if gErr != nil {
+			return info.NumberOfLinks, (info.FileAttributes & syscall.FILE_ATTRIBUTE_REPARSE_POINT) != 0, "", gErr
+		}
+		if int(n) < len(buf) {
+			raw := windows.UTF16ToString(buf[:n])
+			resolved := strings.TrimPrefix(raw, `\\?\UNC\`)
+			if strings.HasPrefix(raw, `\\?\UNC\`) {
+				resolved = `\\` + resolved
+			} else {
+				resolved = strings.TrimPrefix(raw, `\\?\`)
+			}
+			return info.NumberOfLinks, (info.FileAttributes & syscall.FILE_ATTRIBUTE_REPARSE_POINT) != 0, filepath.Clean(resolved), nil
+		}
+		buf = make([]uint16, n+1)
+	}
 }

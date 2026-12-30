@@ -1137,9 +1137,14 @@ func ExportFastbootFolderWithOptions(imagePaths []string, desiredDir, boardName 
 	if err != nil {
 		return "", err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(outDir)
+		}
+	}()
 	imgDir := filepath.Join(outDir, "images")
 	if err := os.MkdirAll(imgDir, 0o755); err != nil {
-		_ = os.RemoveAll(outDir)
 		return "", apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建线刷包输出目录。", imgDir, err)
 	}
 
@@ -1402,6 +1407,7 @@ func ExportFastbootFolderWithOptions(imagePaths []string, desiredDir, boardName 
 		_ = os.MkdirAll(filepath.Join(outDir, "backup_images"), 0o755)
 	}
 
+	committed = true
 	return outDir, nil
 }
 

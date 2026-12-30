@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 
@@ -123,11 +122,12 @@ func readHeader(r io.Reader) (*HeaderInfo, bool, error) {
 			fmt.Sprintf("file_hdr_sz=%d chunk_hdr_sz=%d", raw.FileHeaderSize, raw.ChunkHeaderSize),
 		)
 	}
-	if raw.BlockSize == 0 || raw.BlockSize%4 != 0 || uint64(raw.TotalBlocks)*uint64(raw.BlockSize) > math.MaxInt64 {
+	const maxSparseLogicalBytes uint64 = 128 << 30 // 128 GiB hard cap against sparse allocation bombs
+	if raw.BlockSize == 0 || raw.BlockSize%4 != 0 || uint64(raw.TotalBlocks)*uint64(raw.BlockSize) > maxSparseLogicalBytes {
 		return nil, true, apperr.New(
 			apperr.CodeCorruptedInput,
-			"Sparse 镜像块大小无效（必须为 4 的正整数倍）。",
-			fmt.Sprintf("blk_sz=%d", raw.BlockSize),
+			"Sparse 镜像块大小无效或声明逻辑体积超过安全上限（128 GiB）。",
+			fmt.Sprintf("blk_sz=%d total_blks=%d", raw.BlockSize, raw.TotalBlocks),
 		)
 	}
 

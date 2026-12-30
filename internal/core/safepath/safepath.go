@@ -178,12 +178,12 @@ func OpenWriteFileInRoot(rootDir, targetPath string, perm os.FileMode) (*os.File
 		}
 	}
 
-	// Open WITHOUT O_TRUNC first so a TOCTOU hardlink/reparse swap can never truncate an outside file.
+	// Open WITHOUT O_TRUNC first so a TOCTOU hardlink/symlink/reparse swap can never truncate an outside file.
 	f, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY, perm)
 	if err != nil {
 		return nil, err
 	}
-	links, isReparse, hErr := handleLinkCountAndReparse(f)
+	links, isReparse, finalPath, hErr := handleLinkCountAndReparse(f)
 	if hErr != nil {
 		_ = f.Close()
 		return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法核验已打开目标文件的链接属性，已中止写入。", targetPath, hErr)
@@ -191,6 +191,23 @@ func OpenWriteFileInRoot(rootDir, targetPath string, perm os.FileMode) (*os.File
 	if isReparse || links > 1 {
 		_ = f.Close()
 		return nil, apperr.New(apperr.CodeInvalidPath, "目标文件在打开时检测到硬链接或重解析点，已中止截断与写入。", targetPath)
+	}
+	if finalPath != "" {
+		absRoot, aErr := filepath.Abs(filepath.Clean(rootDir))
+		if aErr != nil {
+			_ = f.Close()
+			return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法解析根目录路径。", rootDir, aErr)
+		}
+		realRoot, rErr := resolveRealPathWithAncestors(absRoot)
+		if rErr != nil {
+			_ = f.Close()
+			return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法解析根目录真实路径。", rootDir, rErr)
+		}
+		relFinal, relErr := filepath.Rel(realRoot, finalPath)
+		if relErr != nil || relFinal == "." || !filepath.IsLocal(relFinal) {
+			_ = f.Close()
+			return nil, apperr.New(apperr.CodeInvalidPath, "已打开目标句柄的真实路径逃逸出提取根目录（疑似竞态符号链接），已中止截断与写入。", targetPath)
+		}
 	}
 	if err := f.Truncate(0); err != nil {
 		_ = f.Close()

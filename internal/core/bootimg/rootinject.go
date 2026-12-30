@@ -620,8 +620,12 @@ func loadKernelPayload(payloadPath string) ([]byte, string, error) {
 					if oErr != nil {
 						continue
 					}
-					data, rErr := io.ReadAll(io.LimitReader(rc, 160<<20))
+					const maxKernelBytes = 160 << 20
+					data, rErr := io.ReadAll(io.LimitReader(rc, maxKernelBytes+1))
 					_ = rc.Close()
+					if rErr == nil && len(data) > maxKernelBytes {
+						return nil, "", apperr.New(apperr.CodeCorruptedInput, "AnyKernel3 压缩包内内核体积超过 160 MiB 安全上限，已拒绝截断注入。", f.Name)
+					}
 					if rErr == nil && len(data) > 0 {
 						return data, fmt.Sprintf("%s!%s", filepath.Base(cleanPath), f.Name), nil
 					}

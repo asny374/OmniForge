@@ -20,6 +20,8 @@ func (s *Service) ApplyForceADB(req forceadb.ApplyRequest) Response[forceadb.App
 		req.OutputDir = s.settingsMgr.Get().Paths.ProjectsDir
 	}
 	if !req.ExportAsModule && strings.TrimSpace(req.WorkTreeDir) != "" {
+		s.workspaceMu.RLock()
+		defer s.workspaceMu.RUnlock()
 		unlock := s.lockProject(req.WorkTreeDir)
 		defer unlock()
 	}

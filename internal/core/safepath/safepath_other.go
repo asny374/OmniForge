@@ -30,13 +30,14 @@ func fileLinkCount(path string) (uint32, error) {
 	return 1, nil
 }
 
-func handleLinkCountAndReparse(f *os.File) (links uint32, isReparse bool, err error) {
+func handleLinkCountAndReparse(f *os.File) (links uint32, isReparse bool, finalPath string, err error) {
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, false, err
+		return 0, false, "", err
 	}
+	resolved, _ := filepath.EvalSymlinks(f.Name())
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
-		return uint32(st.Nlink), fi.Mode()&os.ModeSymlink != 0, nil
+		return uint32(st.Nlink), fi.Mode()&os.ModeSymlink != 0, resolved, nil
 	}
-	return 1, fi.Mode()&os.ModeSymlink != 0, nil
+	return 1, fi.Mode()&os.ModeSymlink != 0, resolved, nil
 }

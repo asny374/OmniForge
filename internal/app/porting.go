@@ -77,6 +77,12 @@ func (s *Service) DeletePortingBoard(id string) Response[bool] {
 	if s.portingStore == nil {
 		return errResp[bool](s.logger, "porting", apperr.New(apperr.CodeInternalError, "移植看板存储未初始化。", ""))
 	}
+	s.portingRunMu.Lock()
+	_, running := s.portingActiveBoards[id]
+	s.portingRunMu.Unlock()
+	if running {
+		return errResp[bool](s.logger, "porting", apperr.New(apperr.CodeBlocked, "该移植看板正在执行中，请先取消任务再删除。", id))
+	}
 	if err := s.portingStore.Delete(id); err != nil {
 		return errResp[bool](s.logger, "porting", err)
 	}

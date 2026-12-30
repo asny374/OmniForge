@@ -216,7 +216,10 @@ func (s *Service) ReplayRecipeBatch(id string, targetWorkTrees []string, outputR
 			}
 
 			item, itemErr := func() (recipe.BatchItemResult, error) {
-				unlock := s.lockProject(proj.WorkTree)
+				unlock, lErr := s.lockProjectContext(ctx, proj.WorkTree)
+				if lErr != nil {
+					return recipe.BatchItemResult{}, lErr
+				}
 				defer unlock()
 				if ctx.Err() != nil {
 					return recipe.BatchItemResult{}, ctx.Err()

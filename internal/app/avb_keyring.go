@@ -151,8 +151,12 @@ func (s *Service) RemoveAVBKey(sha string) Response[bool] {
 		return errResp[bool](s.logger, "avb", apperr.New(apperr.CodeKeyInvalid, "无效的 AVB 公钥指纹。", ""))
 	}
 	for _, task := range s.queue.List() {
-		if (task.Kind == "avb_sign" || task.Kind == "fastboot_p1_sign") && (task.Status == taskqueue.StatusRunning || task.Status == taskqueue.StatusQueued) {
-			return errResp[bool](s.logger, "avb", apperr.New(apperr.CodeStateSaveFailed, "请等待签名任务结束后再移除密钥。", task.ID))
+		if task.Status != taskqueue.StatusRunning && task.Status != taskqueue.StatusQueued {
+			continue
+		}
+		switch task.Kind {
+		case "avb_sign", "fastboot_avb_sign", "avb_batch_sign", "scheme_run", "scheme_batch", "porting_run":
+			return errResp[bool](s.logger, "avb", apperr.New(apperr.CodeStateSaveFailed, "请等待签名/管线任务结束后再移除密钥。", task.ID))
 		}
 	}
 	root, err := s.keyring()

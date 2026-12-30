@@ -127,7 +127,10 @@ func (s *Service) RepackVendorBoot(workDir string, opts bootimg.VendorBootRepack
 		if canon, cErr := canonicalDir(cleanWork); cErr == nil {
 			lockTarget = canon
 		}
-		unlock := s.lockProject(lockTarget)
+		unlock, lErr := s.lockProjectContext(ctx, lockTarget)
+		if lErr != nil {
+			return nil, lErr
+		}
 		defer unlock()
 
 		rep.Report(12, "正在准备 vendor_boot 回打包输出目录")

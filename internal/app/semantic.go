@@ -206,7 +206,10 @@ func (s *Service) ApplyGAppsPackage(workTree, zipPath, mode, outputRoot string) 
 				return nil, apperr.Wrap(apperr.CodeImageRepackFailed, "无法创建 GApps 模块受管目录。", canonRoot, mErr)
 			}
 		} else {
-			unlock := s.lockProject(canonTree)
+			unlock, lErr := s.lockProjectContext(ctx, canonTree)
+			if lErr != nil {
+				return nil, lErr
+			}
 			defer unlock()
 			outDir = canonTree
 			targetWorkTree = canonTree

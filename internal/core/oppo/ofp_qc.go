@@ -153,20 +153,23 @@ type ProgressFunc func(percent float64, message string)
 // safeRelativeEntryPath normalizes and validates a relative path extracted from a firmware manifest,
 // rejecting absolute paths and `..` directory traversal escapes with OF-1004.
 func safeRelativeEntryPath(raw string) (string, error) {
-	norm := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	norm := strings.ReplaceAll(raw, "\\", "/")
 	norm = strings.TrimLeft(norm, "/")
-	if norm == "" {
+	if strings.TrimSpace(norm) == "" {
 		return "", apperr.New(apperr.CodeCorruptedInput, "固件条目文件名为空。", "empty entry filename")
 	}
 	parts := strings.Split(norm, "/")
 	cleanParts := make([]string, 0, len(parts))
 	for _, p := range parts {
-		p = strings.TrimSpace(p)
 		if p == "" || p == "." {
 			continue
 		}
 		if p == ".." || strings.Contains(p, ":") {
 			return "", apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("固件条目包含非法路径穿越片段：%s", raw), raw)
+		}
+		trimmed := strings.TrimRight(p, " .")
+		if trimmed == "" || trimmed != p {
+			return "", apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("固件条目包含 Windows 非法末尾空格或句点：%s", raw), raw)
 		}
 		cleanParts = append(cleanParts, p)
 	}
@@ -943,6 +946,9 @@ func RepackOFPQCFromManifest(ctx context.Context, unpackedDir string, manifest *
 			return nil, pErr
 		}
 		p := filepath.Join(imagesDir, rel)
+		if err := safepath.EnsureSafeTarget(imagesDir, p); err != nil {
+			return nil, apperr.Wrap(apperr.CodeInvalidPath, fmt.Sprintf("回打包成员路径越界或为符号链接/联接点：%s", e.RelativePath), p, err)
+		}
 		if _, sErr := os.Stat(p); sErr != nil {
 			return nil, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("回打包缺少解包成员文件：%s", e.RelativePath), p, sErr)
 		}

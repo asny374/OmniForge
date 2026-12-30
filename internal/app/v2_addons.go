@@ -371,6 +371,12 @@ func (s *Service) AutoFixCrossFSFstab(fstabRootDir, partitionName, targetFS stri
 	if strings.TrimSpace(fstabRootDir) == "" {
 		return errResp[CrossFSFstabFixResult](s.logger, "fstab", apperr.New(apperr.CodeInvalidPath, "请先选择已解包的 vendor_boot 或 vendor 目录以扫描 fstab。", ""))
 	}
+	if apply {
+		s.workspaceMu.RLock()
+		defer s.workspaceMu.RUnlock()
+		unlock := s.lockProject(fstabRootDir)
+		defer unlock()
+	}
 	targetFS = strings.ToLower(strings.TrimSpace(targetFS))
 	fromFS := "erofs"
 	if targetFS == "erofs" {
@@ -700,6 +706,8 @@ func (s *Service) ScanWorkTreeDebugFlags(workTree string) Response[forceadb.Debu
 }
 
 func (s *Service) CleanWorkTreeDebugFlags(workTree string) Response[forceadb.DebugCleanReport] {
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
 	unlock := s.lockProject(workTree)
 	defer unlock()
 	rep, err := forceadb.ScanOrCleanDebugFlags(workTree, true)

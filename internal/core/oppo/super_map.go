@@ -249,13 +249,26 @@ func MergeSuperFromMap(ctx context.Context, inputPath, outDir, targetNVID string
 		return nil, apperr.Wrap(apperr.CodeImageUnpackFailed, "无法创建 super 合并输出目录。", outDir, err)
 	}
 	safeNV := sanitizeFileToken(chosen.NVID)
-	outPath := filepath.Join(filepath.Clean(outDir), fmt.Sprintf("super.%s.raw.img", safeNV))
-	_ = os.Remove(outPath)
+	cleanOutDir := filepath.Clean(outDir)
+	outPath := filepath.Join(cleanOutDir, fmt.Sprintf("super.%s.raw.img", safeNV))
+	tmpFile, tErr := os.CreateTemp(cleanOutDir, ".super-merge-*.tmp")
+	if tErr != nil {
+		return nil, apperr.Wrap(apperr.CodeImageUnpackFailed, "无法创建 super 合并临时文件。", cleanOutDir, tErr)
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	_ = os.Remove(tmpPath)
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
 	if progress != nil {
 		progress(15, fmt.Sprintf("正在按 super_map.csv.txt 顺序流式合并运营商 %s 的 %d 个 Sparse 分片", chosen.NVID, len(resolvedPaths)))
 	}
-	err = sparse.UnsparseMultiToFile(ctx, resolvedPaths, outPath, func(written, total int64) {
+	err = sparse.UnsparseMultiToFile(ctx, resolvedPaths, tmpPath, func(written, total int64) {
 		if progress != nil && total > 0 {
 			pct := 15 + 75*float64(written)/float64(total)
 			progress(pct, fmt.Sprintf("正在流式合并 super.raw.img (%d / %d MiB)", written>>20, total>>20))
@@ -268,10 +281,17 @@ func MergeSuperFromMap(ctx context.Context, inputPath, outDir, targetNVID string
 	if progress != nil {
 		progress(93, "正在计算合并后 super.raw.img 的 SHA-256 指纹")
 	}
-	outSHA, outSize, err := sha256File(ctx, outPath)
+	outSHA, outSize, err := sha256File(ctx, tmpPath)
 	if err != nil {
 		return nil, err
 	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		_ = os.Remove(outPath)
+		if err2 := os.Rename(tmpPath, outPath); err2 != nil {
+			return nil, apperr.Wrap(apperr.CodeImageRepackFailed, "原子落盘合并后的 super.raw.img 失败。", outPath, err2)
+		}
+	}
+	committed = true
 	res := &SuperMergeResult{
 		MapPath:       mapPath,
 		NVID:          chosen.NVID,

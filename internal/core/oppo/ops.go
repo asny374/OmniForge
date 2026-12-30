@@ -501,6 +501,9 @@ func RepackOPSFromManifest(ctx context.Context, unpackedDir string, manifest *Un
 			return nil, pErr
 		}
 		p := filepath.Join(imagesDir, rel)
+		if err := safepath.EnsureSafeTarget(imagesDir, p); err != nil {
+			return nil, apperr.Wrap(apperr.CodeInvalidPath, fmt.Sprintf("回打包 OPS 成员路径越界或为符号链接/联接点：%s", e.RelativePath), p, err)
+		}
 		if _, sErr := os.Stat(p); sErr != nil {
 			return nil, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("回打包缺少 OPS 成员文件：%s", e.RelativePath), p, sErr)
 		}

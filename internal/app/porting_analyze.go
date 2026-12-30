@@ -14,6 +14,7 @@ import (
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/fastboot"
 	"omniforge/internal/core/porting"
+	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
 )
 
@@ -137,6 +138,9 @@ func (s *Service) unpackFastbootArchiveDirect(archivePath, outputRoot string) Re
 		if len(selected) == 0 {
 			return nil, apperr.New(apperr.CodeFileNotFound, "线刷包中未找到可提取的有效镜像。", archivePath)
 		}
+		if err := os.MkdirAll(outputRoot, 0o755); err != nil {
+			return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法创建线刷包解包输出根目录。", outputRoot, err)
+		}
 		canonRoot, err := canonicalDir(outputRoot)
 		if err != nil {
 			return nil, err
@@ -145,6 +149,13 @@ func (s *Service) unpackFastbootArchiveDirect(archivePath, outputRoot string) Re
 		if err != nil {
 			return nil, err
 		}
+		complete := false
+		defer func() {
+			if !complete {
+				_ = os.RemoveAll(outDir)
+				s.removeProjectOutputRecord(outDir)
+			}
+		}()
 		extractDir := filepath.Join(outDir, wsDirRawImages)
 		if err := os.MkdirAll(extractDir, 0o755); err != nil {
 			return nil, err
@@ -155,17 +166,18 @@ func (s *Service) unpackFastbootArchiveDirect(archivePath, outputRoot string) Re
 		exErr := fastboot.ExtractSelection(ctx, preview, selected, func(p int) {
 			rep.Report(20+float64(p)*0.30, "正在提取线刷包镜像…")
 		}, func(img fastboot.Image, r io.Reader) error {
-			dst := filepath.Join(extractDir, img.Name)
-			outFile, fErr := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+			outFile, dst, _, fErr := sysinfo.ReserveUniqueFile(filepath.Join(extractDir, img.Name), 0o644)
 			if fErr != nil {
 				return fErr
 			}
 			_, cpErr := io.Copy(outFile, r)
 			clErr := outFile.Close()
 			if cpErr != nil {
+				_ = os.Remove(dst)
 				return cpErr
 			}
 			if clErr != nil {
+				_ = os.Remove(dst)
 				return clErr
 			}
 			extractedPaths = append(extractedPaths, dst)
@@ -174,7 +186,12 @@ func (s *Service) unpackFastbootArchiveDirect(archivePath, outputRoot string) Re
 		if exErr != nil {
 			return nil, exErr
 		}
-		return s.smartUnpackFileList(ctx, rep, "fastboot_archive", filepath.Base(archivePath), outDir, extractedPaths, true, canonRoot, 50, 50)
+		res, uErr := s.smartUnpackFileList(ctx, rep, "fastboot_archive", filepath.Base(archivePath), outDir, extractedPaths, true, canonRoot, 50, 50)
+		if uErr != nil {
+			return nil, uErr
+		}
+		complete = true
+		return res, nil
 	})
 	if err != nil {
 		return errResp[string](s.logger, "porting", err)

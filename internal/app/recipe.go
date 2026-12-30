@@ -332,7 +332,10 @@ func (s *Service) ReplayRecipe(id, targetWorkTree, outputRoot string, confirmRem
 	targetFS := bundle.Meta.FilesystemType
 
 	taskID, err := s.queue.Submit("recipe_replay", "重放修改配方 · "+doc.Meta.Name, func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
-		unlock := s.lockProject(proj.WorkTree)
+		unlock, lErr := s.lockProjectContext(ctx, proj.WorkTree)
+		if lErr != nil {
+			return nil, lErr
+		}
 		defer unlock()
 
 		rep.Report(15, "正在校验目标分区布局与配方兼容性")

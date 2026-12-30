@@ -234,7 +234,10 @@ func (s *Service) ApplyDebloatRemove(workTree string, relPaths []string, confirm
 	partition := s.inferWorkTreePartition(cleanTree)
 	targets := slices.Clone(relPaths)
 	id, err := s.queue.Submit("debloat_remove", "删本体精简 · "+filepath.Base(cleanTree), func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
-		unlock := s.lockProject(cleanTree)
+		unlock, lErr := s.lockProjectContext(ctx, cleanTree)
+		if lErr != nil {
+			return nil, lErr
+		}
 		defer unlock()
 		rep.Report(25, "正在校验路径并从解包工作树移出所选应用")
 		res, err := debloat.RemoveFromWorkTree(ctx, cleanTree, partition, targets)

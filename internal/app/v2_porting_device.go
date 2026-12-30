@@ -635,11 +635,16 @@ func (s *Service) ArchiveWorkspaceWorkTrees(targetPaths []string) Response[Works
 		}
 		var workDirs []string
 		workDirs = append(workDirs, filepath.Join(canonical, "work"))
-		// Also clean nested smart-unpack partition worktrees (<project>/partitions/*/work)
-		if entries, rErr := os.ReadDir(filepath.Join(canonical, "partitions")); rErr == nil {
-			for _, e := range entries {
-				if e.IsDir() {
-					workDirs = append(workDirs, filepath.Join(canonical, "partitions", e.Name(), "work"))
+		// Clean nested smart-unpack partition worktrees (<project>/03-已解包分区/*/work and legacy <project>/partitions/*/work).
+		for _, subName := range []string{wsDirPartitions, "partitions"} {
+			subParent := filepath.Join(canonical, subName)
+			if pst, pErr := os.Lstat(subParent); pErr == nil && pst.IsDir() && pst.Mode()&os.ModeSymlink == 0 {
+				if entries, rErr := os.ReadDir(subParent); rErr == nil {
+					for _, e := range entries {
+						if e.IsDir() {
+							workDirs = append(workDirs, filepath.Join(subParent, e.Name(), "work"))
+						}
+					}
 				}
 			}
 		}

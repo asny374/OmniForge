@@ -124,6 +124,14 @@ func BuildBootAnimationZIP(req BootAnimBuildRequest) (BootAnimBuildResult, error
 			truncated = true
 			break
 		}
+		const maxSourceImageBytes int64 = 64 << 20 // 64 MiB cap per source GIF/PNG/JPG before loading into RAM
+		if st, sErr := os.Stat(sp); sErr != nil {
+			_ = zw.Close()
+			return BootAnimBuildResult{}, apperr.Wrap(apperr.CodeFileNotFound, "无法读取素材文件。", sp, sErr)
+		} else if st.Size() > maxSourceImageBytes {
+			_ = zw.Close()
+			return BootAnimBuildResult{}, apperr.New(apperr.CodeCorruptedInput, "素材文件体积超过 64 MiB 安全上限，已拒绝加载。", sp)
+		}
 		raw, rErr := os.ReadFile(sp)
 		if rErr != nil {
 			_ = zw.Close()

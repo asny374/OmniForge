@@ -191,11 +191,15 @@ func main() {
 			os.Exit(1)
 		}
 		reportPath := filepath.Join(task.OutputDir, "oppo-repack-report.json")
-		raw, _ := json.MarshalIndent(res, "", "  ")
-		_ = os.WriteFile(reportPath, raw, 0o644)
+		artifacts := []string{res.OutputPath}
+		if raw, mErr := json.MarshalIndent(res, "", "  "); mErr == nil {
+			if wErr := os.WriteFile(reportPath, raw, 0o644); wErr == nil {
+				artifacts = append(artifacts, reportPath)
+			}
+		}
 		emit(pluginhost.ResultMessage{
 			Type:      pluginhost.TypeResult,
-			Artifacts: []string{res.OutputPath, reportPath},
+			Artifacts: artifacts,
 			Summary:   fmt.Sprintf("已回打包 %s（%s，%d 项，回读校验通过）", filepath.Base(res.OutputPath), res.Format, res.EntriesWritten),
 			Metadata: map[string]any{
 				"format":         res.Format,
