@@ -266,13 +266,17 @@ export function encodeQRCode(text: string): QRCodeMatrix | null {
     if (!isFunc[i][6]) setFunc(i, 6, i % 2 === 0);
   }
 
-  // Alignment patterns
+  // Alignment patterns (skip only the 3 corners overlapping finder patterns;
+  // intermediate patterns along row 6 / col 6 intentionally overlap timing patterns)
   const alignPos = ALIGNMENT_POSITIONS[version];
+  const lastAlign = alignPos.length - 1;
   for (let i = 0; i < alignPos.length; i++) {
     for (let j = 0; j < alignPos.length; j++) {
+      if ((i === 0 && j === 0) || (i === 0 && j === lastAlign) || (i === lastAlign && j === 0)) {
+        continue;
+      }
       const r = alignPos[i];
       const c = alignPos[j];
-      if (isFunc[r][c]) continue;
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           setFunc(r + dr, c + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
@@ -367,15 +371,15 @@ export function encodeQRCode(text: string): QRCodeMatrix | null {
     }
   }
 
-  // Write format bits for chosen mask
+  // Write format bits for chosen mask (ISO/IEC 18004 Figure 25, row-major [row][col])
   const fmt = encodeFormatBits(bestMask);
-  for (let i = 0; i <= 5; i++) modules[8][i] = ((fmt >>> i) & 1) !== 0;
-  modules[8][7] = ((fmt >>> 6) & 1) !== 0;
+  for (let i = 0; i <= 5; i++) modules[i][8] = ((fmt >>> i) & 1) !== 0;
+  modules[7][8] = ((fmt >>> 6) & 1) !== 0;
   modules[8][8] = ((fmt >>> 7) & 1) !== 0;
-  modules[7][8] = ((fmt >>> 8) & 1) !== 0;
-  for (let i = 9; i < 15; i++) modules[14 - i][8] = ((fmt >>> i) & 1) !== 0;
-  for (let i = 0; i < 8; i++) modules[size - 1 - i][8] = ((fmt >>> i) & 1) !== 0;
-  for (let i = 8; i < 15; i++) modules[8][size - 15 + i] = ((fmt >>> i) & 1) !== 0;
+  modules[8][7] = ((fmt >>> 8) & 1) !== 0;
+  for (let i = 9; i < 15; i++) modules[8][14 - i] = ((fmt >>> i) & 1) !== 0;
+  for (let i = 0; i < 8; i++) modules[8][size - 1 - i] = ((fmt >>> i) & 1) !== 0;
+  for (let i = 8; i < 15; i++) modules[size - 15 + i][8] = ((fmt >>> i) & 1) !== 0;
   modules[size - 8][8] = true;
 
   return { version, size, modules };
