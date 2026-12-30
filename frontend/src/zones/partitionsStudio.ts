@@ -2098,6 +2098,9 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       const res = await Backend.diffWorkTreeExternalChanges(wt);
       if (res.error) return app.showError(res.error);
       app.externalDiffReport = res.data ?? null;
+      if (app.activeZone !== 'projects' && !(await app.switchZone('projects'))) return;
+      app.projectTab = 'partitions';
+      app.activeToolByTab.partitions = 'mod-unpack';
       if (res.data) app.showNotice(res.data.summary);
       app.render();
     });
@@ -2132,29 +2135,31 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     const btn = ev.currentTarget as HTMLButtonElement;
     const part = btn.dataset.crossfsPart || '';
     const targetFs = btn.dataset.crossfsTarget || 'ext4';
-    let dir = app.fstabRootDir || app.vendorBootWorkDirs?.[0]?.workDir || '';
-    if (!dir) {
-      const picked = await Backend.pickDirectoryDialog(
-        '选择包含 fstab.* 的已解包 vendor_boot 或 vendor 目录',
-        app.state?.settings.paths.projectsDir ?? '',
-      );
-      if (picked.error) return app.showError(picked.error);
-      dir = picked.data || '';
-    }
-    if (!dir) return;
-    const res = await Backend.autoFixCrossFSFstab(dir, part, targetFs, true);
-    if (res.error) return app.showError(res.error);
-    if (res.data) {
-      app.fstabRootDir = dir;
-      app.fstabLastPatch = null;
-      const scanned = await Backend.scanFstabInDir(dir);
-      if (scanned.ok && scanned.data) {
-        app.fstabFiles = scanned.data;
-        app.selectedFstabRelPath = scanned.data[0]?.relPath ?? '';
+    await app.busyOps.run('studio:autofix-fstab', async () => {
+      let dir = app.fstabRootDir || app.vendorBootWorkDirs?.[0]?.workDir || '';
+      if (!dir) {
+        const picked = await Backend.pickDirectoryDialog(
+          '选择包含 fstab.* 的已解包 vendor_boot 或 vendor 目录',
+          app.state?.settings.paths.projectsDir ?? '',
+        );
+        if (picked.error) return app.showError(picked.error);
+        dir = picked.data || '';
       }
-      app.showNotice(res.data.summary);
-      app.render();
-    }
+      if (!dir) return;
+      const res = await Backend.autoFixCrossFSFstab(dir, part, targetFs, true);
+      if (res.error) return app.showError(res.error);
+      if (res.data) {
+        app.fstabRootDir = dir;
+        app.fstabLastPatch = null;
+        const scanned = await Backend.scanFstabInDir(dir);
+        if (scanned.ok && scanned.data) {
+          app.fstabFiles = scanned.data;
+          app.selectedFstabRelPath = scanned.data[0]?.relPath ?? '';
+        }
+        app.showNotice(res.data.summary);
+        app.render();
+      }
+    });
   });
   root.querySelectorAll<HTMLButtonElement>('[data-inspect-boot-ko]').forEach((btn) => {
     btn.addEventListener('click', async () => {

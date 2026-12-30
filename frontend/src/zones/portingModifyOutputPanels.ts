@@ -554,15 +554,18 @@ export function bindModifyOrOutputPanelEvents(app: OmniForgeApp, root: HTMLEleme
   });
 
   root.querySelectorAll<HTMLTextAreaElement>('[data-porting-cfg-lines]').forEach((el) => {
-    el.addEventListener('change', () => {
+    el.addEventListener('input', () => {
       const key = el.dataset.portingCfgLines!;
       const lines = el.value
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
-      patchCardCfg((cfg) => {
-        cfg[key] = lines;
-      });
+      const active = app.getActivePortingBoard();
+      const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+      if (!active || !card) return;
+      card.config = { ...(card.config || {}), [key]: lines };
+      app.markPortingBoardDirty(active.id);
+      app.schedulePortingAutoSave(active.id);
     });
   });
 
@@ -637,14 +640,17 @@ export function bindModifyOrOutputPanelEvents(app: OmniForgeApp, root: HTMLEleme
   });
 
   root.querySelectorAll<HTMLInputElement>('[data-porting-patch-field]').forEach((inp) => {
-    inp.addEventListener('change', () => {
+    inp.addEventListener('input', () => {
       const field = inp.dataset.portingPatchField as keyof PortingFilePatchRule;
       const idx = Number(inp.dataset.portingPatchIdx);
-      patchCardCfg((cfg) => {
-        const rules = [...((Array.isArray(cfg.rules) ? cfg.rules : []) as PortingFilePatchRule[])];
-        if (rules[idx]) rules[idx] = { ...rules[idx], [field]: inp.value };
-        cfg.rules = rules;
-      });
+      const active = app.getActivePortingBoard();
+      const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+      if (!active || !card) return;
+      const rules = [...((Array.isArray(card.config?.rules) ? card.config.rules : []) as PortingFilePatchRule[])];
+      if (rules[idx]) rules[idx] = { ...rules[idx], [field]: inp.value };
+      card.config = { ...(card.config || {}), rules };
+      app.markPortingBoardDirty(active.id);
+      app.schedulePortingAutoSave(active.id);
     });
   });
 
@@ -669,12 +675,14 @@ export function bindModifyOrOutputPanelEvents(app: OmniForgeApp, root: HTMLEleme
       const target = btn.dataset.portingRollbackFile;
       const snapId = btn.dataset.portingRollbackSnap;
       if (!active || !target || !snapId) return;
-      const res = await Backend.rollbackPortingSingleFile(active.id, snapId, target);
-      if (!res.ok) {
-        if (res.error) app.showError(res.error);
-        return;
-      }
-      app.showNotice(`已回滚文件：${target}`);
+      await app.busyOps.run('porting:rollback-file', async () => {
+        const res = await Backend.rollbackPortingSingleFile(active.id, snapId, target);
+        if (!res.ok) {
+          if (res.error) app.showError(res.error);
+          return;
+        }
+        app.showNotice(`已回滚文件：${target}`);
+      });
     });
   });
 

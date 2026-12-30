@@ -988,17 +988,18 @@ export function bindPortingPanelEvents(app: OmniForgeApp, root: HTMLElement): vo
   });
 
   root.querySelectorAll<HTMLInputElement>('[data-porting-prop-custom]').forEach((inp) => {
-    inp.addEventListener('change', () => {
+    inp.addEventListener('input', () => {
       const idx = Number(inp.dataset.portingPropCustom);
       const cardId = app.portingSelectedCardId;
-      app.mutateActivePortingBoard((b) => {
-        const card = b.cards.find((c) => c.id === cardId);
-        if (!card || !Array.isArray(card.config.items)) return;
-        const items = [...(card.config.items as PortingPropDiffItem[])];
-        if (!items[idx]) return;
-        items[idx] = { ...items[idx], customValue: inp.value };
-        card.config = { ...card.config, items };
-      });
+      const active = app.getActivePortingBoard();
+      const card = active?.cards.find((c) => c.id === cardId);
+      if (!active || !card || !Array.isArray(card.config.items)) return;
+      const items = [...(card.config.items as PortingPropDiffItem[])];
+      if (!items[idx]) return;
+      items[idx] = { ...items[idx], customValue: inp.value };
+      card.config = { ...card.config, items };
+      app.markPortingBoardDirty(active.id);
+      app.schedulePortingAutoSave(active.id);
     });
   });
 

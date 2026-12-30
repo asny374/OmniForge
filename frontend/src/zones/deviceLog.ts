@@ -945,8 +945,10 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     });
   });
   root.querySelector('[data-action="dev-refresh"]')?.addEventListener('click', async () => {
+    const seq = ++app.devRefreshSeq;
     const prevSerial = app.devSelectedSerial;
     const res = await Backend.listADBDevices(app.devBackend, app.devADBPath, app.devServerAddr);
+    if (seq !== app.devRefreshSeq) return;
     if (res.error) return app.showError(res.error);
     app.devDevices = res.data ?? [];
     if (!app.devDevices.some((d) => d.serial === app.devSelectedSerial)) {
@@ -963,6 +965,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     if (activeDev && activeDev.state === 'device') {
       const targetSerial = activeDev.serial;
       const infoRes = await Backend.getADBDeviceInfo(app.devBackend, app.devADBPath, app.devServerAddr, targetSerial);
+      if (seq !== app.devRefreshSeq) return;
       if (app.devSelectedSerial === targetSerial && infoRes.ok && infoRes.data) {
         app.devInfo = infoRes.data;
       }
@@ -1180,25 +1183,34 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
   });
   root.querySelector('[data-action="dev-start-capture"]')?.addEventListener('click', async () => {
     if (!app.devSelectedSerial) return;
-    app.deviceLogViewer.setEntries([]);
-    app.devAnalysis = null;
-    app.devSELinuxExtract = null;
-    const res = await Backend.startDeviceLogCapture(
-      app.devBackend,
-      app.devADBPath,
-      app.devServerAddr,
-      app.devSelectedSerial,
-      app.devFilterSpec,
-    );
-    if (res.error) return app.showError(res.error);
-    if (res.data) app.devLogStatus = res.data;
-    app.render();
+    await app.busyOps.run('dev:start-capture', async () => {
+      const res = await Backend.startDeviceLogCapture(
+        app.devBackend,
+        app.devADBPath,
+        app.devServerAddr,
+        app.devSelectedSerial,
+        app.devFilterSpec,
+      );
+      if (res.error) {
+        app.showError(res.error);
+        return;
+      }
+      // Only clear prior replay/capture logs & analysis AFTER capture actually started!
+      app.devCaptureSeq++;
+      app.deviceLogViewer.setEntries([]);
+      app.devAnalysis = null;
+      app.devSELinuxExtract = null;
+      if (res.data) app.devLogStatus = res.data;
+      app.render();
+    });
   });
   root.querySelector('[data-action="dev-stop-capture"]')?.addEventListener('click', async () => {
+    const capSeq = app.devCaptureSeq;
     const res = await Backend.stopDeviceLogCapture();
     if (res.error) return app.showError(res.error);
     if (res.data) app.devLogStatus = res.data;
     const ana = await Backend.analyzeCurrentDeviceLogs();
+    if (capSeq !== app.devCaptureSeq) return;
     if (ana.ok && ana.data) app.devAnalysis = ana.data;
     app.render();
   });

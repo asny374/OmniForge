@@ -1736,7 +1736,10 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
         } else if (f === 'imgPartition') {
           app.imgToSdatPartition = inp.value;
           const runBtn = root.querySelector<HTMLButtonElement>('[data-action="img-to-sdat-run"]');
-          if (runBtn) runBtn.disabled = !(app.imgToSdatInputPath && app.imgToSdatPartition.trim());
+          const busy = (app.state?.tasks ?? []).some(
+            (t) => t.kind === 'img_to_sdat' && (t.status === 'queued' || t.status === 'running'),
+          );
+          if (runBtn) runBtn.disabled = busy || !(app.imgToSdatInputPath && app.imgToSdatPartition.trim());
         }
       });
     }
@@ -2070,7 +2073,10 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
       if (f === 'taskType') app.pluginTaskType = inp.value;
       else if (f === 'paramsJson') app.pluginParamsJson = inp.value;
       const runBtn = root.querySelector<HTMLButtonElement>('[data-action="plugin-run"]');
-      if (runBtn) runBtn.disabled = !(app.pluginInputPath && app.pluginTaskType.trim());
+      const pluginBusy = (app.state?.tasks ?? []).some(
+        (t) => t.kind === 'plugin_task' && (t.status === 'queued' || t.status === 'running'),
+      );
+      if (runBtn) runBtn.disabled = pluginBusy || !(app.pluginInputPath && app.pluginTaskType.trim());
     });
   });
   root.querySelector('[data-action="plugin-pick-input"]')?.addEventListener('click', async () => {
@@ -2112,26 +2118,9 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
   root.querySelector('[data-action="ws-archive-all"]')?.addEventListener('click', async () => {
     const targets = (app.workspaceStorage?.items ?? []).map((it) => it.path);
     if (!targets.length) return;
-    const res = await Backend.archiveWorkspaceWorkTrees(targets);
-    if (res.error) return app.showError(res.error);
-    if (res.data) {
-      await Promise.all([
-        app.refreshWorkspaceStorage(false),
-        app.reloadPartitionWorkTrees(false),
-        app.reloadBootWorkDirs(false),
-        app.reloadVendorBootWorkDirs(false),
-      ]);
-      if (app.studioWorkTree && !app.partitionWorkTrees.some((w) => w.workTree === app.studioWorkTree)) {
-        app.studioWorkTree = app.partitionWorkTrees[0]?.workTree ?? '';
-      }
-      app.showNotice(res.data.summary);
-      app.render();
-    }
-  });
-  root.querySelectorAll<HTMLButtonElement>('[data-ws-archive]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const target = btn.dataset.wsArchive!;
-      const res = await Backend.archiveWorkspaceWorkTrees([target]);
+    if (!window.confirm(`确定归档全部 ${targets.length} 个工程的中间解包工作树（work/）以释放磁盘空间吗？`)) return;
+    await app.busyOps.run('ws:archive', async () => {
+      const res = await Backend.archiveWorkspaceWorkTrees(targets);
       if (res.error) return app.showError(res.error);
       if (res.data) {
         await Promise.all([
@@ -2146,6 +2135,28 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
         app.showNotice(res.data.summary);
         app.render();
       }
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-ws-archive]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const target = btn.dataset.wsArchive!;
+      await app.busyOps.run('ws:archive', async () => {
+        const res = await Backend.archiveWorkspaceWorkTrees([target]);
+        if (res.error) return app.showError(res.error);
+        if (res.data) {
+          await Promise.all([
+            app.refreshWorkspaceStorage(false),
+            app.reloadPartitionWorkTrees(false),
+            app.reloadBootWorkDirs(false),
+            app.reloadVendorBootWorkDirs(false),
+          ]);
+          if (app.studioWorkTree && !app.partitionWorkTrees.some((w) => w.workTree === app.studioWorkTree)) {
+            app.studioWorkTree = app.partitionWorkTrees[0]?.workTree ?? '';
+          }
+          app.showNotice(res.data.summary);
+          app.render();
+        }
+      });
     });
   });
   root.querySelectorAll<HTMLButtonElement>('[data-recent-open-path]').forEach((btn) => {
@@ -2174,8 +2185,13 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
   root.querySelectorAll<HTMLButtonElement>('[data-ws-delete-confirm]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const target = btn.dataset.wsDeleteConfirm!;
-      btn.disabled = true;
-      const res = await Backend.deleteWorkspaceItem(target);
+      if (app.busyOps.isBusy('ws:delete')) return;
+      const runRes = await app.busyOps.run('ws:delete', async () => {
+        btn.disabled = true;
+        return Backend.deleteWorkspaceItem(target);
+      });
+      if (!runRes.executed || !runRes.value) return;
+      const res = runRes.value;
       app.deletingWorkspacePath = '';
       if (!res.ok || !res.data) {
         if (res.error) app.showError(res.error);

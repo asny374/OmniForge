@@ -1292,8 +1292,12 @@ export function bindProjectsEditEvents(app: OmniForgeApp, root: HTMLElement): vo
   root.querySelector('[data-action="debloat-apply-remove"]')?.addEventListener('click', async () => {
     const verified = getVerifiedDebloatScan();
     if (!verified || !app.debloatSelected.size || !app.debloatRemoveConfirmed) return;
-    const res = await Backend.applyDebloatRemove(verified.effectiveDir, [...app.debloatSelected], true);
-    if (res.error) app.showError(res.error);
+    await app.busyOps.run('debloat:remove', async () => {
+      app.debloatRemoveConfirmed = false;
+      app.render();
+      const res = await Backend.applyDebloatRemove(verified.effectiveDir, [...app.debloatSelected], true);
+      if (res.error) app.showError(res.error);
+    });
   });
   // C1: Pre-debloat reverse dependency check
   root.querySelector('[data-action="debloat-check-deps"]')?.addEventListener('click', async () => {
@@ -1313,9 +1317,13 @@ export function bindProjectsEditEvents(app: OmniForgeApp, root: HTMLElement): vo
   root.querySelector('[data-action="debloat-slim-repack"]')?.addEventListener('click', async () => {
     const verified = getVerifiedDebloatScan();
     if (!verified || !app.debloatSelected.size || !app.debloatRemoveConfirmed) return;
-    const res = await Backend.runWorkTreeSlimAndRepack(verified.effectiveDir, [...app.debloatSelected]);
-    if (res.error) app.showError(res.error);
-    else app.showNotice('已提交纯瘦身并原格式回打包任务，完成后可在分区工作台查看成品。');
+    await app.busyOps.run('debloat:remove', async () => {
+      app.debloatRemoveConfirmed = false;
+      app.render();
+      const res = await Backend.runWorkTreeSlimAndRepack(verified.effectiveDir, [...app.debloatSelected]);
+      if (res.error) app.showError(res.error);
+      else app.showNotice('已提交纯瘦身并原格式回打包任务，完成后可在分区工作台查看成品。');
+    });
   });
   // C3: Boot animation builder events
   root.querySelector('[data-action="bootanim-pick-sources"]')?.addEventListener('click', async () => {
@@ -1770,8 +1778,10 @@ export function bindProjectsEditEvents(app: OmniForgeApp, root: HTMLElement): vo
     }
   });
   root.querySelector('[data-action="semantic-scan"]')?.addEventListener('click', async () => {
-    if (!app.semanticWorkTree) return;
-    const res = await Backend.scanWorkTreeResources(app.semanticWorkTree);
+    const targetTree = app.semanticWorkTree;
+    if (!targetTree) return;
+    const res = await Backend.scanWorkTreeResources(targetTree);
+    if (app.semanticWorkTree !== targetTree) return;
     if (res.error) return app.showError(res.error);
     app.semanticScan = res.data ?? null;
     app.semanticOdexSelected.clear();
@@ -1783,34 +1793,38 @@ export function bindProjectsEditEvents(app: OmniForgeApp, root: HTMLElement): vo
   });
   root.querySelectorAll<HTMLButtonElement>('[data-semantic-replace-bootanim]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      const targetTree = app.semanticWorkTree;
       const targetRel = btn.dataset.semanticReplaceBootanim!;
       const picked = await Backend.pickSemanticFile('bootanim');
       if (picked.error) return app.showError(picked.error);
-      if (!picked.data) return;
+      if (!picked.data || !targetTree) return;
       const res = await Backend.replaceWorkTreeBootAnimation(
-        app.semanticWorkTree,
+        targetTree,
         targetRel,
         picked.data,
         app.semanticBootAnimStoreOnly,
       );
       if (res.error) return app.showError(res.error);
+      if (app.semanticWorkTree !== targetTree) return;
       app.semanticNotice = `已替换开机动画 ${targetRel}（新 SHA-256 ${res.data?.newSha256.slice(0, 12)}…${res.data?.repackedStore ? ' · 已自动重压为 STORE' : ''}）`;
-      const rescanned = await Backend.scanWorkTreeResources(app.semanticWorkTree);
-      if (rescanned.ok && rescanned.data) app.semanticScan = rescanned.data;
+      const rescanned = await Backend.scanWorkTreeResources(targetTree);
+      if (app.semanticWorkTree === targetTree && rescanned.ok && rescanned.data) app.semanticScan = rescanned.data;
       app.render();
     });
   });
   root.querySelectorAll<HTMLButtonElement>('[data-semantic-replace-font]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      const targetTree = app.semanticWorkTree;
       const targetRel = btn.dataset.semanticReplaceFont!;
       const picked = await Backend.pickSemanticFile('font');
       if (picked.error) return app.showError(picked.error);
-      if (!picked.data) return;
-      const res = await Backend.replaceWorkTreeFont(app.semanticWorkTree, targetRel, picked.data);
+      if (!picked.data || !targetTree) return;
+      const res = await Backend.replaceWorkTreeFont(targetTree, targetRel, picked.data);
       if (res.error) return app.showError(res.error);
+      if (app.semanticWorkTree !== targetTree) return;
       app.semanticNotice = `已替换字体 ${targetRel}（${res.data?.fontFormat} · 新 SHA-256 ${res.data?.newSha256.slice(0, 12)}…）`;
-      const rescanned = await Backend.scanWorkTreeResources(app.semanticWorkTree);
-      if (rescanned.ok && rescanned.data) app.semanticScan = rescanned.data;
+      const rescanned = await Backend.scanWorkTreeResources(targetTree);
+      if (app.semanticWorkTree === targetTree && rescanned.ok && rescanned.data) app.semanticScan = rescanned.data;
       app.render();
     });
   });
@@ -1823,14 +1837,19 @@ export function bindProjectsEditEvents(app: OmniForgeApp, root: HTMLElement): vo
     });
   });
   root.querySelector('[data-action="semantic-strip-odex"]')?.addEventListener('click', async () => {
-    if (!app.semanticWorkTree || app.semanticOdexSelected.size === 0) return;
-    const res = await Backend.stripRedundantOdex(app.semanticWorkTree, Array.from(app.semanticOdexSelected));
-    if (res.error) return app.showError(res.error);
-    app.semanticNotice = `已安全清理 ${res.data?.removedPaths.length ?? 0} 项冗余 Odex（释放 ${formatBytes(res.data?.freedBytes ?? 0)}）`;
-    app.semanticOdexSelected.clear();
-    const rescanned = await Backend.scanWorkTreeResources(app.semanticWorkTree);
-    if (rescanned.ok && rescanned.data) app.semanticScan = rescanned.data;
-    app.render();
+    const targetTree = app.semanticWorkTree;
+    if (!targetTree || app.semanticOdexSelected.size === 0) return;
+    const selected = Array.from(app.semanticOdexSelected);
+    await app.busyOps.run('semantic:strip-odex', async () => {
+      const res = await Backend.stripRedundantOdex(targetTree, selected);
+      if (res.error) return app.showError(res.error);
+      if (app.semanticWorkTree !== targetTree) return;
+      app.semanticNotice = `已安全清理 ${res.data?.removedPaths.length ?? 0} 项冗余 Odex（释放 ${formatBytes(res.data?.freedBytes ?? 0)}）`;
+      app.semanticOdexSelected.clear();
+      const rescanned = await Backend.scanWorkTreeResources(targetTree);
+      if (app.semanticWorkTree === targetTree && rescanned.ok && rescanned.data) app.semanticScan = rescanned.data;
+      app.render();
+    });
   });
   root.querySelector('[data-action="semantic-pick-gapps"]')?.addEventListener('click', async () => {
     const picked = await Backend.pickSemanticFile('gapps');
@@ -1931,12 +1950,12 @@ export function bindProjectsEditEvents(app: OmniForgeApp, root: HTMLElement): vo
       if (inp.dataset.rootField === 'superKey') {
         app.rootSuperKey = inp.value;
         const btn = root.querySelector<HTMLButtonElement>('[data-action="root-run"]');
+        const rootBusy = (app.state?.tasks ?? []).some(
+          (t) => t.kind === 'root_inject' && (t.status === 'queued' || t.status === 'running'),
+        );
         if (btn)
-          btn.disabled = !(
-            app.rootBootPath &&
-            app.rootPayloadPath &&
-            (!app.rootKPToolsPath || app.rootSuperKey.trim())
-          );
+          btn.disabled =
+            rootBusy || !(app.rootBootPath && app.rootPayloadPath && (!app.rootKPToolsPath || app.rootSuperKey.trim()));
       }
     });
   });
@@ -2081,8 +2100,11 @@ export function bindProjectsEditEvents(app: OmniForgeApp, root: HTMLElement): vo
           .map((s) => s.trim())
           .filter(Boolean).length;
         const empty = app.sysModSelectedFiles.size + app.sysModSelectedProps.size + rCount === 0;
+        const buildBusy = (app.state?.tasks ?? []).some(
+          (t) => t.kind === 'sysmodule_build' && (t.status === 'queued' || t.status === 'running'),
+        );
         const buildBtn = root.querySelector<HTMLButtonElement>('[data-action="sysmod-build"]');
-        if (buildBtn) buildBtn.disabled = empty;
+        if (buildBtn) buildBtn.disabled = buildBusy || empty;
         const prevBtn = root.querySelector<HTMLButtonElement>('[data-action="sysmod-preview-tree"]');
         if (prevBtn) prevBtn.disabled = empty;
       }

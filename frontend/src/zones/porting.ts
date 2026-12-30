@@ -836,12 +836,14 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     });
   });
 
-  root.querySelector<HTMLInputElement>('[data-porting-role="board-name"]')?.addEventListener('change', (ev) => {
+  root.querySelector<HTMLInputElement>('[data-porting-role="board-name"]')?.addEventListener('input', (ev) => {
     const val = (ev.currentTarget as HTMLInputElement).value.trim();
     if (!val) return;
-    app.mutateActivePortingBoard((b) => {
-      b.name = val;
-    });
+    const active = app.getActivePortingBoard();
+    if (!active) return;
+    active.name = val;
+    app.markPortingBoardDirty(active.id);
+    app.schedulePortingAutoSave(active.id);
   });
 
   root.querySelector<HTMLInputElement>('[data-porting-role="card-search"]')?.addEventListener('input', (ev) => {
@@ -864,7 +866,9 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     if (app.portingSnapshotBarOpen) {
       const active = app.getActivePortingBoard();
       if (active) {
-        const res = await Backend.listPortingSnapshots(active.id);
+        const targetId = active.id;
+        const res = await Backend.listPortingSnapshots(targetId);
+        if (app.portingActiveBoardId !== targetId) return;
         if (res.ok && res.data) app.portingSnapshots = res.data;
       }
     }
@@ -872,6 +876,7 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
   });
   root.querySelector('[data-porting-action="check-elf-deps"]')?.addEventListener('click', async () => {
     const active = app.getActivePortingBoard();
+    const targetBoardId = active?.id || '';
     let targetRoot = '';
     let donorRoot = '';
     if (active) {
@@ -895,6 +900,7 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     }
     if (!targetRoot) return;
     const res = await Backend.checkPortingELFDependencies(targetRoot, donorRoot, []);
+    if (targetBoardId && app.portingActiveBoardId !== targetBoardId) return;
     if (res.error) return app.showError(res.error);
     app.portingELFReport = res.data ?? null;
     if (res.data) app.showNotice(res.data.summary);
@@ -1107,34 +1113,42 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
 
   root.querySelectorAll('[data-porting-action="run-all"]').forEach((el) => {
     el.addEventListener('click', async () => {
-      if (!(await app.ensureActivePortingBoardSaved('执行移植看板'))) return;
-      const active = app.getActivePortingBoard();
-      if (!active) return;
-      const res = await Backend.runPortingBoard(active.id, '');
-      if (!res.ok && res.error) app.showError(res.error);
+      await app.busyOps.run('porting:run', async () => {
+        if (!(await app.ensureActivePortingBoardSaved('执行移植看板'))) return;
+        const active = app.getActivePortingBoard();
+        if (!active) return;
+        const res = await Backend.runPortingBoard(active.id, '');
+        if (!res.ok && res.error) app.showError(res.error);
+      });
     });
   });
 
   root.querySelectorAll<HTMLButtonElement>('[data-porting-run-card]').forEach((btn) => {
     btn.addEventListener('click', async (ev) => {
       ev.stopPropagation();
-      if (!(await app.ensureActivePortingBoardSaved('执行单卡'))) return;
-      const active = app.getActivePortingBoard();
       const cardId = btn.dataset.portingRunCard;
-      if (!active || !cardId) return;
-      const res = await Backend.runPortingCard(active.id, cardId);
-      if (!res.ok && res.error) app.showError(res.error);
+      if (!cardId) return;
+      await app.busyOps.run('porting:run', async () => {
+        if (!(await app.ensureActivePortingBoardSaved('执行单卡'))) return;
+        const active = app.getActivePortingBoard();
+        if (!active) return;
+        const res = await Backend.runPortingCard(active.id, cardId);
+        if (!res.ok && res.error) app.showError(res.error);
+      });
     });
   });
 
   root.querySelectorAll<HTMLButtonElement>('[data-porting-resume-from]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!(await app.ensureActivePortingBoardSaved('从指定卡片继续执行'))) return;
-      const active = app.getActivePortingBoard();
       const startId = btn.dataset.portingResumeFrom;
-      if (!active || !startId) return;
-      const res = await Backend.runPortingBoard(active.id, startId);
-      if (!res.ok && res.error) app.showError(res.error);
+      if (!startId) return;
+      await app.busyOps.run('porting:run', async () => {
+        if (!(await app.ensureActivePortingBoardSaved('从指定卡片继续执行'))) return;
+        const active = app.getActivePortingBoard();
+        if (!active) return;
+        const res = await Backend.runPortingBoard(active.id, startId);
+        if (!res.ok && res.error) app.showError(res.error);
+      });
     });
   });
 
@@ -1260,15 +1274,18 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     });
   });
 
-  // Drawer field bindings
-  root.querySelector<HTMLInputElement>('[data-porting-drawer-field="title"]')?.addEventListener('change', (ev) => {
+  // Drawer field bindings (update model on input without re-rendering to avoid blur/click swallowing)
+  root.querySelector<HTMLInputElement>('[data-porting-drawer-field="title"]')?.addEventListener('input', (ev) => {
     const val = (ev.currentTarget as HTMLInputElement).value.trim();
     const id = app.portingSelectedCardId;
-    if (!val || !id) return;
-    app.mutateActivePortingBoard((b) => {
-      const card = b.cards.find((c) => c.id === id);
-      if (card) card.title = val;
-    });
+    const active = app.getActivePortingBoard();
+    if (!val || !id || !active) return;
+    const card = active.cards.find((c) => c.id === id);
+    if (card) {
+      card.title = val;
+      app.markPortingBoardDirty(active.id);
+      app.schedulePortingAutoSave(active.id);
+    }
   });
 
   root.querySelector<HTMLSelectElement>('[data-porting-drawer-field="column"]')?.addEventListener('change', (ev) => {

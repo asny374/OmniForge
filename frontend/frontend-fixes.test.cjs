@@ -544,6 +544,10 @@ async function testSchemesFixes() {
     unpackOutputRoot: '',
     schemes: [],
     state: { settings: { paths: { projectsDir: '/p' } } },
+    busyOps: {
+      run: async (_key, fn) => await fn(),
+      isBusy: () => false,
+    },
     notices: [],
     showNotice(m) {
       this.notices.push(m);
@@ -1299,6 +1303,10 @@ async function testUserPerspectiveAuditFixes() {
         verifyAfterRepack: { value: true, source: 'global' },
       },
       settings: { paths: { projectsDir: '/p' } },
+    },
+    busyOps: {
+      run: async (_key, fn) => await fn(),
+      isBusy: () => false,
     },
     render() {},
     showError() {},

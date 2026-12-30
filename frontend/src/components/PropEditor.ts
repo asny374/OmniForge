@@ -560,11 +560,26 @@ export class PropEditor {
     }
   }
 
+  private isDraftDirty(): boolean {
+    if (!this.snapshot) return Boolean(this.draft.key.trim() || this.draft.value.trim());
+    const edit = this.draft;
+    if (!edit.key.trim() && !edit.value.trim()) return false;
+    const original = edit.line > 0 ? this.snapshot.properties.find((row) => row.line === edit.line) : undefined;
+    if (!original) return Boolean(edit.key.trim() || edit.value.trim());
+    return original.value !== edit.value || original.key !== edit.key;
+  }
+
+  private confirmDiscardDraft(actionLabel: string): boolean {
+    if (!this.isDraftDirty()) return true;
+    return window.confirm(`当前 Prop 编辑框有未保存改动，确定要放弃改动并${actionLabel}吗？`);
+  }
+
   private bindRowButtons(scope: ParentNode, visible: PropRow[]): void {
     scope.querySelectorAll<HTMLButtonElement>('[data-prop-line]').forEach((button) => {
       button.addEventListener('click', () => {
         const row = visible.find((item) => item.line === Number(button.dataset.propLine));
         if (!row) return;
+        if (row.line !== this.draft.line && !this.confirmDiscardDraft('切换选中行')) return;
         this.selectRow(row);
       });
     });
@@ -576,8 +591,13 @@ export class PropEditor {
       root.querySelector(`[data-prop-action="${name}"]`)?.addEventListener('click', fn);
 
     root.querySelector<HTMLSelectElement>('[data-prop-wt-select]')?.addEventListener('change', (ev) => {
-      const next = (ev.currentTarget as HTMLSelectElement).value;
+      const selectEl = ev.currentTarget as HTMLSelectElement;
+      const next = selectEl.value;
       if (!next || next === this.workTree) return;
+      if (!this.confirmDiscardDraft('切换工作树')) {
+        selectEl.value = this.workTree;
+        return;
+      }
       this.workTree = next;
       this.snapshot = null;
       this.auditOpen = false;
@@ -589,22 +609,26 @@ export class PropEditor {
     });
 
     root.querySelectorAll<HTMLButtonElement>('[data-prop-quick]').forEach((btn) => {
-      btn.addEventListener(
-        'click',
-        () =>
-          void this.perform(async () => {
-            const tree = this.workTree;
-            const rel = btn.dataset.propQuick!;
-            const data = this.unwrap(await Backend.readProp(tree, rel));
-            if (this.workTree !== tree) return;
-            this.load(data, true);
-          }),
-      );
+      btn.addEventListener('click', () => {
+        if (!this.confirmDiscardDraft('切换 .prop 文件')) return;
+        void this.perform(async () => {
+          const tree = this.workTree;
+          const rel = btn.dataset.propQuick!;
+          const data = this.unwrap(await Backend.readProp(tree, rel));
+          if (this.workTree !== tree) return;
+          this.load(data, true);
+        });
+      });
     });
 
     root.querySelector<HTMLSelectElement>('[data-prop-quick-select]')?.addEventListener('change', (ev) => {
-      const rel = (ev.currentTarget as HTMLSelectElement).value;
+      const selectEl = ev.currentTarget as HTMLSelectElement;
+      const rel = selectEl.value;
       if (!rel) return;
+      if (!this.confirmDiscardDraft('切换 .prop 文件')) {
+        selectEl.value = this.snapshot ? this.relativePropPath(this.snapshot.path) : '';
+        return;
+      }
       void this.perform(async () => {
         const tree = this.workTree;
         const data = this.unwrap(await Backend.readProp(tree, rel));
@@ -638,17 +662,16 @@ export class PropEditor {
           }
         }),
     );
-    on(
-      'reload',
-      () =>
-        void this.perform(async () => {
-          const tree = this.workTree;
-          const snap = this.snapshot;
-          if (!snap || !tree) return;
-          const data = this.unwrap(await Backend.readProp(tree, snap.path));
-          if (this.workTree === tree) this.load(data);
-        }),
-    );
+    on('reload', () => {
+      if (!this.confirmDiscardDraft('重新加载当前文件')) return;
+      void this.perform(async () => {
+        const tree = this.workTree;
+        const snap = this.snapshot;
+        if (!snap || !tree) return;
+        const data = this.unwrap(await Backend.readProp(tree, snap.path));
+        if (this.workTree === tree) this.load(data);
+      });
+    });
     on(
       'preserve-layout',
       () =>

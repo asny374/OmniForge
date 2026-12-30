@@ -303,6 +303,10 @@ export class OmniForgeApp {
   public portingCatalog: PortingCatalogEntry[] = [];
   public portingBoards: PortingBoard[] = [];
   public portingActiveBoardId = '';
+  public devRefreshSeq = 0;
+  public devCaptureSeq = 0;
+  public fastbootOpenSeq = 0;
+  public compareInspectSeq = 0;
   public portingSelectedCardId = '';
   public portingAddPickerCol: PortingColumnId | null = null;
   public portingConfirmDeleteId = '';
@@ -841,6 +845,7 @@ export class OmniForgeApp {
               (target.hasAttribute('data-browse-filter') ||
                 target.hasAttribute('data-adb-pkg-kw') ||
                 target.hasAttribute('data-debloat-filter') ||
+                target.hasAttribute('data-compare-filter-kw') ||
                 target.dataset.action === 'ide-tree-filter' ||
                 target.dataset.portingRole === 'card-search' ||
                 target.hasAttribute('data-porting-prop-search') ||
@@ -1810,21 +1815,22 @@ export class OmniForgeApp {
 
   public jumpToErrorLog(errorCode?: string): void {
     const code = (errorCode || this.bannerError?.code || '').trim();
-    this.switchZone('app_logs');
-    this.appLogViewer.focusErrorFilter(code);
-    void Backend.queryAppLogs({
-      minLevel: 'DEBUG',
-      tag: '',
-      keyword: '',
-      useRegex: false,
-      afterId: 0,
-      limit: 2000,
-    }).then((res) => {
+    void (async () => {
+      if (!(await this.switchZone('app_logs'))) return;
+      this.appLogViewer.focusErrorFilter(code);
+      const res = await Backend.queryAppLogs({
+        minLevel: 'DEBUG',
+        tag: '',
+        keyword: '',
+        useRegex: false,
+        afterId: 0,
+        limit: 2000,
+      });
       if (res.ok && res.data) {
         this.appLogViewer.setEntries(res.data);
         this.appLogViewer.focusErrorFilter(code);
       }
-    });
+    })();
   }
 
   public renderAlertsOnly(): void {
@@ -1887,7 +1893,11 @@ export class OmniForgeApp {
         }
       }
       if (this.activeZone === 'porting') {
-        this.render();
+        if (this.isTextEntryElement(document.activeElement) || this.imeComposing) {
+          this.pendingRenderAfterTyping = true;
+        } else {
+          this.render();
+        }
       }
     } catch {
       // Ignore transient IPC errors
@@ -2286,6 +2296,7 @@ export class OmniForgeApp {
         (ae.hasAttribute('data-browse-filter') ||
           ae.hasAttribute('data-adb-pkg-kw') ||
           ae.hasAttribute('data-debloat-filter') ||
+          ae.hasAttribute('data-compare-filter-kw') ||
           ae.hasAttribute('data-fastboot-filter'))
       ) {
         return;
@@ -3717,26 +3728,29 @@ export class OmniForgeApp {
       return;
     }
     const p = analysis.path;
-    const goProjects = (tab: ProjectSubTab, toolId: string) => {
-      if (this.activeZone !== 'projects') this.switchZone('projects');
+    const goProjects = async (tab: ProjectSubTab, toolId: string): Promise<boolean> => {
+      if (this.activeZone !== 'projects' && !(await this.switchZone('projects'))) {
+        return false;
+      }
       this.projectTab = tab;
       if (tab !== 'overview') this.activeToolByTab[tab] = toolId;
       this.highlightedAnchor = toolId;
       this.render();
+      return true;
     };
 
     switch (actionId) {
       case 'fastboot_preview': {
-        goProjects('packages', 'mod-fastboot');
+        if (!(await goProjects('packages', 'mod-fastboot'))) return;
         const res = await Backend.previewFastboot(p);
         if (res.error) return this.showError(res.error);
         if (res.data) this.activateFastbootPreview(p, res.data);
         return;
       }
       case 'payload_inspect': {
+        if (!(await goProjects('packages', 'mod-payload'))) return;
         this.payloadMode = 'local';
         this.payloadInputPath = p;
-        goProjects('packages', 'mod-payload');
         const insp = await Backend.inspectPayload(p);
         if (insp.error) {
           this.payloadInspect = null;
@@ -3750,7 +3764,7 @@ export class OmniForgeApp {
       }
       case 'sdat_inspect': {
         const lower = p.toLowerCase();
-        goProjects('packages', 'mod-sdat');
+        if (!(await goProjects('packages', 'mod-sdat'))) return;
         if (lower.endsWith('.zip')) {
           this.sdatSourceMode = 'zip';
           this.sdatZipPath = p;
@@ -3779,7 +3793,7 @@ export class OmniForgeApp {
         return;
       }
       case 'super_preview': {
-        goProjects('partitions', 'mod-super');
+        if (!(await goProjects('partitions', 'mod-super'))) return;
         const res = await Backend.previewSuper(p, 0);
         if (res.error) return this.showError(res.error);
         this.clearSuperSelectionState();
@@ -3790,14 +3804,14 @@ export class OmniForgeApp {
         return;
       }
       case 'partition_unpack': {
-        goProjects('partitions', 'mod-unpack');
+        if (!(await goProjects('partitions', 'mod-unpack'))) return;
         const res = await Backend.unpackPartition(p, this.unpackOutputRoot);
         if (res.error) return this.showError(res.error);
         this.showNotice(`已提交分区解包任务：${analysis.fileName}`);
         return;
       }
       case 'browse_partition': {
-        goProjects('partitions', 'mod-browse');
+        if (!(await goProjects('partitions', 'mod-browse'))) return;
         const res = await Backend.browsePartition(p, '.', '', 0);
         if (res.error) return this.showError(res.error);
         this.browseId = res.data ?? '';
@@ -3805,7 +3819,7 @@ export class OmniForgeApp {
         return;
       }
       case 'f2fs_extract': {
-        goProjects('partitions', 'mod-unpack');
+        if (!(await goProjects('partitions', 'mod-unpack'))) return;
         const insp = await Backend.inspectF2FSImage(p);
         if (insp.ok && insp.data) this.f2fsInspect = insp.data;
         const res = await Backend.extractF2FSImage(p, this.unpackOutputRoot);
@@ -3814,8 +3828,8 @@ export class OmniForgeApp {
         return;
       }
       case 'vendor_boot_unpack': {
+        if (!(await goProjects('partitions', 'mod-boot-studio'))) return;
         this.bootStudioSubTab = 'vendor_boot';
-        goProjects('partitions', 'mod-boot-studio');
         if (analysis.isDir) {
           this.selectedVendorBootWorkDir = p;
           if (this.fstabRootDir !== p) {
@@ -3833,8 +3847,8 @@ export class OmniForgeApp {
         return;
       }
       case 'boot_unpack': {
+        if (!(await goProjects('partitions', 'mod-boot-studio'))) return;
         this.bootStudioSubTab = 'boot';
-        goProjects('partitions', 'mod-boot-studio');
         if (analysis.isDir) {
           this.selectedBootWorkDir = p;
           void this.reloadBootWorkDirs(true, true, true);
@@ -3846,8 +3860,8 @@ export class OmniForgeApp {
         return;
       }
       case 'root_inject': {
+        if (!(await goProjects('edit', 'mod-root'))) return;
         this.rootBootPath = p;
-        goProjects('edit', 'mod-root');
         const insp = await Backend.inspectBootImage(p);
         this.rootBootInfo = insp.ok ? (insp.data ?? null) : null;
         this.render();
@@ -3855,44 +3869,46 @@ export class OmniForgeApp {
       }
       case 'avb_inspect': {
         if (analysis.detectedKind === 'vbmeta_img') {
+          if (!(await goProjects('verify', 'mod-avb'))) return;
           this.avbSignMode = 'vbmeta';
           this.avbSignSource = p;
           this.avbSignPreviewId = '';
           this.chainAnchor = null;
           this.avbSignPartition = '';
-          goProjects('verify', 'mod-avb');
           const res = await Backend.inspectVBMetaForSigning(p);
           if (res.error) return this.showError(res.error);
           this.avbSignPreviewId = res.data ?? '';
           this.render();
           return;
         }
-        goProjects('partitions', 'mod-unpack');
+        if (!(await goProjects('partitions', 'mod-unpack'))) return;
         const res = await Backend.inspectPartitionAVB(p);
         if (res.error) this.showError(res.error);
         return;
       }
       case 'repack_worktree': {
+        if (!(await goProjects('partitions', 'mod-repack'))) return;
         if (this.studioWorkTree !== p) {
           this.repackOutName = '';
         }
         this.studioWorkTree = p;
         this.studioWorkTreeManual = !this.partitionWorkTrees.some((w) => w.workTree === p);
-        goProjects('partitions', 'mod-repack');
+        this.render();
         return;
       }
       case 'prop_edit': {
+        if (!(await goProjects('edit', 'mod-prop'))) return;
         this.studioWorkTree = p;
         this.propForceSwitch = true;
-        goProjects('edit', 'mod-prop');
+        this.render();
         return;
       }
       case 'debloat_scan': {
+        if (!(await goProjects('edit', 'mod-debloat'))) return;
         this.debloatWorkTree = p;
         this.debloatSelected.clear();
         this.debloatRemoveConfirmed = false;
         this.debloatLastChecklist = null;
-        goProjects('edit', 'mod-debloat');
         const res = await Backend.scanDebloatApps(p);
         if (res.error) return this.showError(res.error);
         this.debloatScanId = res.data ?? '';
@@ -3900,8 +3916,8 @@ export class OmniForgeApp {
         return;
       }
       case 'sysmodule_diff': {
+        if (!(await goProjects('edit', 'mod-sysmodule'))) return;
         this.sysModWorkTree = p;
-        goProjects('edit', 'mod-sysmodule');
         const res = await Backend.diffWorkTreeForModule(p);
         if (res.error) return this.showError(res.error);
         if (res.data) {
@@ -3913,9 +3929,10 @@ export class OmniForgeApp {
         return;
       }
       case 'plugin_input': {
+        if (!(await goProjects('plugins', 'mod-plugins'))) return;
         this.pluginInputPath = p;
         await this.autoSelectPluginForInput(p, analysis.pluginHint);
-        goProjects('plugins', 'mod-plugins');
+        this.render();
         return;
       }
       default:
@@ -5287,16 +5304,24 @@ export class OmniForgeApp {
       this.avbSigningKey = this.storedAVBKeys.find((key) => key.sha256 === sha) ?? null;
       this.render();
     });
-    root.querySelector('[data-action="save-avb-key"]')?.addEventListener('click', async (event) => {
+    root.querySelector('[data-action="save-avb-key"]')?.addEventListener('click', async () => {
       const key = this.avbSigningKey;
       if (!key) return;
-      (event.currentTarget as HTMLButtonElement).disabled = true;
-      const saved = await Backend.saveAVBKey(key);
-      if (saved.error) return this.showError(saved.error);
-      if (!saved.data) return;
-      this.storedAVBKeys.push(saved.data);
-      if (this.avbSigningKey === key) this.avbSigningKey = saved.data;
-      this.showNotice('密钥已加密保存，重启后可从本地密钥库选用。');
+      await this.busyOps.run('avb:save-key', async () => {
+        this.render();
+        const saved = await Backend.saveAVBKey(key);
+        if (saved.error) {
+          this.showError(saved.error);
+          return;
+        }
+        if (!saved.data) return;
+        if (!this.storedAVBKeys.some((k) => k.sha256 === saved.data!.sha256)) {
+          this.storedAVBKeys.push(saved.data);
+        }
+        if (this.avbSigningKey === key) this.avbSigningKey = saved.data;
+        this.showNotice('密钥已加密保存，重启后可从本地密钥库选用。');
+      });
+      this.render();
     });
     root.querySelector('[data-action="ask-remove-avb-key"]')?.addEventListener('click', () => {
       this.removingAVBKey = this.avbSigningKey?.sha256 ?? '';
@@ -5306,18 +5331,24 @@ export class OmniForgeApp {
       this.removingAVBKey = '';
       this.render();
     });
-    root.querySelector('[data-action="remove-avb-key"]')?.addEventListener('click', async (event) => {
+    root.querySelector('[data-action="remove-avb-key"]')?.addEventListener('click', async () => {
       const sha = this.removingAVBKey;
       if (!sha || this.avbSigningKey?.sha256 !== sha) return;
-      (event.currentTarget as HTMLButtonElement).disabled = true;
-      const removed = await Backend.removeAVBKey(sha);
-      if (removed.error) return this.showError(removed.error);
-      if (this.storedAVBKeys.some((key) => key.sha256 === sha && key.path === this.avbSigningKey?.path)) {
-        this.avbSigningKey = null;
-      }
-      this.storedAVBKeys = this.storedAVBKeys.filter((key) => key.sha256 !== sha);
-      this.removingAVBKey = '';
-      this.showNotice('已移除本地密钥副本。');
+      await this.busyOps.run('avb:remove-key', async () => {
+        this.render();
+        const removed = await Backend.removeAVBKey(sha);
+        if (removed.error) {
+          this.showError(removed.error);
+          return;
+        }
+        if (this.storedAVBKeys.some((key) => key.sha256 === sha && key.path === this.avbSigningKey?.path)) {
+          this.avbSigningKey = null;
+        }
+        this.storedAVBKeys = this.storedAVBKeys.filter((key) => key.sha256 !== sha);
+        this.removingAVBKey = '';
+        this.showNotice('已移除本地密钥副本。');
+      });
+      this.render();
     });
     root.querySelector('[data-action="clear-vbmeta-key"]')?.addEventListener('click', () => {
       this.removingAVBKey = '';
@@ -5730,24 +5761,27 @@ export class OmniForgeApp {
       }
     });
     root.querySelector('[data-action="repack-fastboot"]')?.addEventListener('click', async () => {
-      const replacements = Array.from(this.fastbootReplacements, ([member, source]) => ({ member, source }));
-      const exportFormat = this.effectiveFastbootExportFormat();
+      await this.busyOps.run('fastboot:repack', async () => {
+        const replacements = Array.from(this.fastbootReplacements, ([member, source]) => ({ member, source }));
+        const exportFormat = this.effectiveFastbootExportFormat();
+        this.render();
+        const result =
+          exportFormat === 'fastboot_script'
+            ? await Backend.exportFastbootScriptPackage(
+                this.fastbootPreviewId,
+                replacements,
+                this.unpackOutputRoot,
+                this.avbTrustAnchor,
+              )
+            : await Backend.repackFastboot(
+                this.fastbootPreviewId,
+                replacements,
+                this.unpackOutputRoot,
+                this.avbTrustAnchor,
+              );
+        if (result.error) this.showError(result.error);
+      });
       this.render();
-      const result =
-        exportFormat === 'fastboot_script'
-          ? await Backend.exportFastbootScriptPackage(
-              this.fastbootPreviewId,
-              replacements,
-              this.unpackOutputRoot,
-              this.avbTrustAnchor,
-            )
-          : await Backend.repackFastboot(
-              this.fastbootPreviewId,
-              replacements,
-              this.unpackOutputRoot,
-              this.avbTrustAnchor,
-            );
-      if (result.error) this.showError(result.error);
     });
     root.querySelector<HTMLInputElement>('[data-browse-filter]')?.addEventListener('input', (ev) => {
       const el = ev.currentTarget as HTMLInputElement;
@@ -6025,25 +6059,35 @@ export class OmniForgeApp {
       btn.addEventListener('click', async () => {
         const relPath = btn.dataset.compareInspectPath || '';
         if (!relPath || !this.comparePaths.every(Boolean) || this.compareInspectLoading) return;
+        const seq = ++this.compareInspectSeq;
+        const snapMode = this.compareMode;
+        const snapLeft = this.comparePaths[0];
+        const snapRight = this.comparePaths[1];
         this.compareInspectPath = relPath;
         this.compareInspectLoading = true;
         this.compareInspectDiff = null;
         this.render();
         try {
-          const res = await Backend.inspectCompareFileDiff(
-            this.compareMode,
-            this.comparePaths[0],
-            this.comparePaths[1],
-            relPath,
-          );
+          const res = await Backend.inspectCompareFileDiff(snapMode, snapLeft, snapRight, relPath);
+          if (
+            seq !== this.compareInspectSeq ||
+            this.compareMode !== snapMode ||
+            this.comparePaths[0] !== snapLeft ||
+            this.comparePaths[1] !== snapRight ||
+            this.compareInspectPath !== relPath
+          ) {
+            return;
+          }
           if (res.error) return this.showError(res.error);
           this.compareInspectDiff = res.data ?? null;
         } finally {
-          this.compareInspectLoading = false;
-          this.render();
-          requestAnimationFrame(() => {
-            document.querySelector('.of-diff-viewer-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          });
+          if (seq === this.compareInspectSeq) {
+            this.compareInspectLoading = false;
+            this.render();
+            requestAnimationFrame(() => {
+              document.querySelector('.of-diff-viewer-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+          }
         }
       });
     });
@@ -6243,16 +6287,18 @@ export class OmniForgeApp {
     });
     root.querySelector('[data-action="avb-batch-run"]')?.addEventListener('click', async () => {
       if (!this.avbSignSource || !this.avbSigningKey || !this.avbBatchQueue.length) return;
-      const outRoot = this.unpackOutputRoot || this.state?.settings.paths.projectsDir || '';
-      const res = await Backend.runBatchAVBChainSign(
-        this.avbSignSource,
-        this.avbBatchQueue,
-        this.avbSigningKey.path,
-        this.avbSigningKey.sha256,
-        outRoot,
-      );
-      if (res.error) return this.showError(res.error);
-      this.showNotice(`已提交 vbmeta 多分区批量链式重签任务（${this.avbBatchQueue.length} 个分区）`);
+      await this.busyOps.run('avb:batch-sign', async () => {
+        const outRoot = this.unpackOutputRoot || this.state?.settings.paths.projectsDir || '';
+        const res = await Backend.runBatchAVBChainSign(
+          this.avbSignSource,
+          this.avbBatchQueue,
+          this.avbSigningKey!.path,
+          this.avbSigningKey!.sha256,
+          outRoot,
+        );
+        if (res.error) this.showError(res.error);
+        else this.showNotice(`已提交 vbmeta 多分区批量链式重签任务（${this.avbBatchQueue.length} 个分区）`);
+      });
     });
 
     root.querySelector('[data-action="cancel-diag-export"]')?.addEventListener('click', () => {
@@ -6405,19 +6451,21 @@ export class OmniForgeApp {
     });
 
     root.querySelector('[data-action="confirm-reset"]')?.addEventListener('click', async () => {
-      this.showResetConfirm = false;
-      this.demoSchemeEnabled = false;
-      this.demoProjectEnabled = false;
-      const res = await Backend.resetSettings();
-      if (!res.ok || !res.data) {
-        if (res.error) this.showError(res.error);
-        return;
-      }
-      this.state = res.data;
-      this.nameTemplateDraft = res.data.settings.paths.outputNameTemplate;
-      this.templatePreviewText = '';
-      this.reapplyTheme();
-      this.showNotice('已恢复全局默认设置。');
+      await this.busyOps.run('settings:reset', async () => {
+        this.showResetConfirm = false;
+        this.demoSchemeEnabled = false;
+        this.demoProjectEnabled = false;
+        const res = await Backend.resetSettings();
+        if (!res.ok || !res.data) {
+          if (res.error) this.showError(res.error);
+          return;
+        }
+        this.state = res.data;
+        this.nameTemplateDraft = res.data.settings.paths.outputNameTemplate;
+        this.templatePreviewText = '';
+        this.reapplyTheme();
+        this.showNotice('已恢复全局默认设置。');
+      });
     });
 
     root.querySelector('[data-action="ask-factory-reset"]')?.addEventListener('click', () => {
@@ -6631,6 +6679,9 @@ export class OmniForgeApp {
         this.romLookupInput = '';
         this.romLookupResult = null;
         this.templatePreviewText = '';
+        this.selectedSchemeId = '';
+        this.schemeDraftYaml = '';
+        this.schemeDraftDoc = null;
         this.schemeStepParamDrafts = {};
         this.schemeValidationNotice = '';
         this.schemeValidationError = '';
@@ -6646,7 +6697,7 @@ export class OmniForgeApp {
         this.hashDelete = '';
         await this.updateHashes();
         const [, , , , dictResp, logsResp] = await Promise.all([
-          this.reloadSchemes(),
+          this.reloadSchemes(undefined, true),
           this.reloadDebloatPresets(false),
           this.refreshWorkspaceStorage(false),
           this.reloadPlugins(false),

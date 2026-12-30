@@ -818,45 +818,49 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     app.render();
   });
   root.querySelector('[data-action="scheme-save-yaml"]')?.addEventListener('click', async () => {
-    const res = await Backend.saveUserSchemeYAML(app.selectedSchemeId, app.schemeDraftYaml);
-    if (!res.ok || !res.data) {
-      app.schemeValidationError = res.error ? `[${res.error.code}] ${res.error.userMessage}` : '保存方案失败。';
-      app.schemeValidationNotice = '';
-      app.render();
-      return;
-    }
-    const savedMsg = `已保存用户方案：${res.data.document.meta.name}`;
-    const boot = await Backend.getBootstrapState();
-    if (boot.ok && boot.data) app.state = boot.data;
-    await app.reloadSchemes(res.data.id);
-    app.schemeValidationError = '';
-    app.schemeValidationNotice = savedMsg;
-    app.showNotice(savedMsg);
+    await app.busyOps.run('scheme:save', async () => {
+      const res = await Backend.saveUserSchemeYAML(app.selectedSchemeId, app.schemeDraftYaml);
+      if (!res.ok || !res.data) {
+        app.schemeValidationError = res.error ? `[${res.error.code}] ${res.error.userMessage}` : '保存方案失败。';
+        app.schemeValidationNotice = '';
+        app.render();
+        return;
+      }
+      const savedMsg = `已保存用户方案：${res.data.document.meta.name}`;
+      const boot = await Backend.getBootstrapState();
+      if (boot.ok && boot.data) app.state = boot.data;
+      await app.reloadSchemes(res.data.id);
+      app.schemeValidationError = '';
+      app.schemeValidationNotice = savedMsg;
+      app.showNotice(savedMsg);
+    });
   });
   root.querySelector('[data-action="scheme-save-form"]')?.addEventListener('click', async () => {
-    const { doc, error } = collectFormDoc();
-    if (error) {
-      app.schemeValidationError = error;
-      app.schemeValidationNotice = '';
-      app.render();
-      return;
-    }
-    if (!doc) return;
-    app.schemeStepParamDrafts = {};
-    const res = await Backend.saveUserSchemeDocument(app.selectedSchemeId, doc);
-    if (!res.ok || !res.data) {
-      app.schemeValidationError = res.error ? `[${res.error.code}] ${res.error.userMessage}` : '保存方案失败。';
-      app.schemeValidationNotice = '';
-      app.render();
-      return;
-    }
-    const savedMsg = `已保存用户方案：${res.data.document.meta.name}`;
-    const boot = await Backend.getBootstrapState();
-    if (boot.ok && boot.data) app.state = boot.data;
-    await app.reloadSchemes(res.data.id);
-    app.schemeValidationError = '';
-    app.schemeValidationNotice = savedMsg;
-    app.showNotice(savedMsg);
+    await app.busyOps.run('scheme:save', async () => {
+      const { doc, error } = collectFormDoc();
+      if (error) {
+        app.schemeValidationError = error;
+        app.schemeValidationNotice = '';
+        app.render();
+        return;
+      }
+      if (!doc) return;
+      app.schemeStepParamDrafts = {};
+      const res = await Backend.saveUserSchemeDocument(app.selectedSchemeId, doc);
+      if (!res.ok || !res.data) {
+        app.schemeValidationError = res.error ? `[${res.error.code}] ${res.error.userMessage}` : '保存方案失败。';
+        app.schemeValidationNotice = '';
+        app.render();
+        return;
+      }
+      const savedMsg = `已保存用户方案：${res.data.document.meta.name}`;
+      const boot = await Backend.getBootstrapState();
+      if (boot.ok && boot.data) app.state = boot.data;
+      await app.reloadSchemes(res.data.id);
+      app.schemeValidationError = '';
+      app.schemeValidationNotice = savedMsg;
+      app.showNotice(savedMsg);
+    });
   });
   root.querySelectorAll<HTMLInputElement>('[data-dryrun-field]').forEach((inp) => {
     inp.addEventListener('input', () => {
@@ -930,33 +934,37 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
     });
   });
   root.querySelector('[data-action="scheme-run-pipeline"]')?.addEventListener('click', async () => {
-    const rawYaml = await syncActiveSchemeYaml();
-    if (rawYaml === null) return;
-    const parts = app.schemeRunPartitions
-      .split(/[,，]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const res = await Backend.runSchemePipeline({
-      schemeId: app.selectedSchemeId || undefined,
-      rawYaml: rawYaml.trim() || undefined,
-      packagePath: app.schemeRunInputPath,
-      model: app.schemeRunModel.trim() || undefined,
-      version: app.schemeRunVersion.trim() || undefined,
-      partitions: parts.length ? parts : undefined,
-      outputRoot: app.unpackOutputRoot || undefined,
+    await app.busyOps.run('scheme:run', async () => {
+      const rawYaml = await syncActiveSchemeYaml();
+      if (rawYaml === null) return;
+      const parts = app.schemeRunPartitions
+        .split(/[,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await Backend.runSchemePipeline({
+        schemeId: app.selectedSchemeId || undefined,
+        rawYaml: rawYaml.trim() || undefined,
+        packagePath: app.schemeRunInputPath,
+        model: app.schemeRunModel.trim() || undefined,
+        version: app.schemeRunVersion.trim() || undefined,
+        partitions: parts.length ? parts : undefined,
+        outputRoot: app.unpackOutputRoot || undefined,
+      });
+      if (res.error) app.showError(res.error);
     });
-    if (res.error) app.showError(res.error);
   });
   // G2: Multi-firmware batch scheme runner
   root.querySelector('[data-action="scheme-batch-run"]')?.addEventListener('click', async () => {
     if (!app.selectedSchemeId) return;
-    const picked = await Backend.pickMultipleSchemeInputs();
-    if (picked.error) return app.showError(picked.error);
-    if (!picked.data?.length) return;
-    const outRoot = app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '';
-    const res = await Backend.runSchemeBatchFolders(app.selectedSchemeId, picked.data, outRoot);
-    if (res.error) return app.showError(res.error);
-    app.showNotice(`已提交多固件批量方案执行任务（${picked.data.length} 份固件）`);
+    await app.busyOps.run('scheme:run', async () => {
+      const picked = await Backend.pickMultipleSchemeInputs();
+      if (picked.error) return app.showError(picked.error);
+      if (!picked.data?.length) return;
+      const outRoot = app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '';
+      const res = await Backend.runSchemeBatchFolders(app.selectedSchemeId, picked.data, outRoot);
+      if (res.error) return app.showError(res.error);
+      app.showNotice(`已提交多固件批量方案执行任务（${picked.data.length} 份固件）`);
+    });
   });
 
   // Schemes 3-tier priority project temporary override toggle

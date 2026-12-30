@@ -230,16 +230,17 @@ export function bindReleaseNotesPanelEvents(app: OmniForgeApp, root: HTMLElement
   });
 
   root.querySelectorAll<HTMLInputElement>('[data-porting-hw-note]').forEach((input) => {
-    input.addEventListener('change', () => {
+    input.addEventListener('input', () => {
       const idx = Number(input.dataset.portingHwNote);
       const id = app.portingSelectedCardId;
-      if (!Number.isFinite(idx) || !id) return;
-      app.mutateActivePortingBoard((b) => {
-        const c = b.cards.find((x) => x.id === id);
-        if (!c) return;
-        const list = ensureChecklist(c);
-        if (list[idx]) list[idx].note = input.value.trim();
-      });
+      const active = app.getActivePortingBoard();
+      if (!Number.isFinite(idx) || !id || !active) return;
+      const c = active.cards.find((x) => x.id === id);
+      if (!c) return;
+      const list = ensureChecklist(c);
+      if (list[idx]) list[idx].note = input.value.trim();
+      app.markPortingBoardDirty(active.id);
+      app.schedulePortingAutoSave(active.id);
     });
   });
 

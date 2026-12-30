@@ -848,14 +848,19 @@ export function bindIdePanelEvents(app: OmniForgeApp, root: HTMLElement): void {
       const id = btn.dataset.ideTreeFb;
       if (!id) return;
       if (app.activeZone !== 'projects' && !(await app.switchZone('projects'))) return;
-      const result = await Backend.openFastbootProject(id);
+      const seq = ++app.fastbootOpenSeq;
+      const [result, baseRes] = await Promise.all([
+        Backend.openFastbootProject(id),
+        Backend.getFastbootProjectBaseline(id),
+      ]);
+      if (seq !== app.fastbootOpenSeq) return;
       if (result.error) {
         app.showError(result.error);
         return;
       }
       if (result.data) {
         app.fastbootProject = result.data;
-        app.fastbootBaseline = null;
+        app.fastbootBaseline = baseRes.ok ? (baseRes.data ?? null) : null;
       }
       app.projectTab = 'packages';
       app.activeToolByTab.packages = 'mod-fastboot';
@@ -1138,11 +1143,16 @@ export function bindIdePanelEvents(app: OmniForgeApp, root: HTMLElement): void {
             if (res.error) app.showError(res.error);
           } else if (action === 'open-proj') {
             if (app.activeZone !== 'projects' && !(await app.switchZone('projects'))) return;
-            const res = await Backend.openFastbootProject(id);
+            const seq = ++app.fastbootOpenSeq;
+            const [res, baseRes] = await Promise.all([
+              Backend.openFastbootProject(id),
+              Backend.getFastbootProjectBaseline(id),
+            ]);
+            if (seq !== app.fastbootOpenSeq) return;
             if (res.error) return app.showError(res.error);
             if (res.data) {
               app.fastbootProject = res.data;
-              app.fastbootBaseline = null;
+              app.fastbootBaseline = baseRes.ok ? (baseRes.data ?? null) : null;
             }
             app.projectTab = 'packages';
             app.activeToolByTab.packages = 'mod-fastboot';
