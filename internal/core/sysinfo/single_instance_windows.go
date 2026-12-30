@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
@@ -82,31 +84,69 @@ func (l *InstanceLock) Release() {
 	l.handle = 0
 }
 
+type enumWindowSearch struct {
+	title   string
+	pid     uint32
+	matched uintptr
+}
+
+var (
+	enumWindowOnce     sync.Once
+	enumWindowCB       uintptr
+	enumWindowMu       sync.Mutex
+	enumWindowSeq      atomic.Uintptr
+	enumWindowSearches = map[uintptr]*enumWindowSearch{}
+)
+
+func getEnumWindowsCallback() uintptr {
+	enumWindowOnce.Do(func() {
+		enumWindowCB = syscall.NewCallback(func(hwnd, lParam uintptr) uintptr {
+			enumWindowMu.Lock()
+			st := enumWindowSearches[lParam]
+			enumWindowMu.Unlock()
+			if st == nil {
+				return 0
+			}
+			var winPID uint32
+			_, _, _ = procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&winPID)))
+			if st.pid != 0 && winPID != st.pid {
+				return 1 // continue
+			}
+			textLen, _, _ := procGetWindowTextLenW.Call(hwnd)
+			if textLen == 0 || textLen > 512 {
+				return 1
+			}
+			buf := make([]uint16, textLen+1)
+			n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+			if n > 0 && windows.UTF16ToString(buf[:n]) == st.title {
+				st.matched = hwnd
+				return 0 // stop
+			}
+			return 1
+		})
+	})
+	return enumWindowCB
+}
+
 func findWindowByTitleAndPID(title string, pid uint32) uintptr {
 	if strings.TrimSpace(title) == "" {
 		return 0
 	}
-	var matched uintptr
-	cb := syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
-		var winPID uint32
-		_, _, _ = procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&winPID)))
-		if pid != 0 && winPID != pid {
-			return 1 // continue
-		}
-		textLen, _, _ := procGetWindowTextLenW.Call(hwnd)
-		if textLen == 0 || textLen > 512 {
-			return 1
-		}
-		buf := make([]uint16, textLen+1)
-		n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-		if n > 0 && windows.UTF16ToString(buf[:n]) == title {
-			matched = hwnd
-			return 0 // stop
-		}
-		return 1
-	})
-	_, _, _ = procEnumWindows.Call(cb, 0)
-	return matched
+	st := &enumWindowSearch{title: title, pid: pid}
+	token := enumWindowSeq.Add(1)
+	if token == 0 {
+		token = enumWindowSeq.Add(1)
+	}
+	enumWindowMu.Lock()
+	enumWindowSearches[token] = st
+	enumWindowMu.Unlock()
+	defer func() {
+		enumWindowMu.Lock()
+		delete(enumWindowSearches, token)
+		enumWindowMu.Unlock()
+	}()
+	_, _, _ = procEnumWindows.Call(getEnumWindowsCallback(), token)
+	return st.matched
 }
 
 func focusHWND(hwnd uintptr) bool {

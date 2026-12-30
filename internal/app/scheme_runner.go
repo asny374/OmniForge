@@ -458,12 +458,17 @@ func (s *Service) executeSchemePipelineInline(ctx context.Context, rep taskqueue
 				})
 				if mErr != nil {
 					s.logger.Warn("checkpoint", apperr.CodeStateSaveFailed, "更新方案管线步骤检查点失败", mErr.Error())
-				} else if hErr == nil && len(artifacts) > 0 {
-					// If this completed step legitimately mutated a file inside an earlier completed
-					// directory artifact (e.g. edit_prop modifying build.prop inside unpack_image's workDir),
-					// refresh the parent directory's completion inventory digest so resume stays accurate.
+				} else if hErr == nil && (len(artifacts) > 0 || step.Step == "debloat" || step.Step == "run_command") {
+					// If this completed step legitimately mutated files inside an earlier completed
+					// directory artifact (e.g. edit_prop, debloat(remove), or run_command modifying
+					// unpack_image's workDir), refresh the parent directory's inventory digest so
+					// checkpoint resume does not spuriously demote unpack_image.
 					if cpCur, gErr := s.checkpoints.Get(cpID); gErr == nil && cpCur != nil {
-						artNorm := pathIdentity(artifacts[0])
+						artNorm := ""
+						if len(artifacts) > 0 {
+							artNorm = pathIdentity(artifacts[0])
+						}
+						refreshAllDirs := step.Step == "debloat" || step.Step == "run_command"
 						updatedParent := false
 						for idx := range cpCur.Steps {
 							prev := &cpCur.Steps[idx]
@@ -471,7 +476,7 @@ func (s *Service) executeSchemePipelineInline(ctx context.Context, rep taskqueue
 								continue
 							}
 							dirNorm := pathIdentity(prev.OutputPath)
-							if dirNorm != "" && strings.HasPrefix(artNorm, dirNorm+string(filepath.Separator)) {
+							if dirNorm != "" && (refreshAllDirs || strings.HasPrefix(artNorm, dirNorm+string(filepath.Separator))) {
 								if totalBytes, dirHash, dOk := dirInventoryDigest(prev.OutputPath); dOk {
 									prev.BytesWritten = totalBytes
 									prev.SHA256 = "dir:" + dirHash
@@ -777,12 +782,24 @@ func (s *Service) execSchemeUnpackImage(ctx context.Context, cfg settings.Global
 		return "", nil, err
 	}
 
-	slotDir := filepath.Join(runOutDir, "work", part)
+	workRoot := filepath.Join(runOutDir, "work")
+	slotDir := filepath.Join(workRoot, part)
 	workTree := filepath.Join(slotDir, "分区内容")
 	ctxDir := filepath.Join(slotDir, "分区内容.ctx")
 	stateDir := filepath.Join(slotDir, "state")
 	if err := os.MkdirAll(stateDir, 0755); err != nil {
 		return "", nil, err
+	}
+	// If unpack_image is re-executed after checkpoint demotion, clean any pre-existing workTree/ctxDir
+	// strictly inside runOutDir/work so imgengine.UnpackImage's exclusive os.Mkdir succeeds cleanly.
+	for _, staleDir := range []string{workTree, ctxDir} {
+		if isStrictSubPath(workRoot, staleDir) {
+			if _, stErr := os.Lstat(staleDir); stErr == nil {
+				if rmErr := os.RemoveAll(staleDir); rmErr != nil {
+					return "", nil, apperr.Wrap(apperr.CodeInvalidPath, "续做重解包前清理旧工作目录失败。", staleDir, rmErr)
+				}
+			}
+		}
 	}
 
 	res, err := s.images.UnpackImage(ctx, imgengine.UnpackRequest{

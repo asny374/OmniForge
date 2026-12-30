@@ -377,9 +377,6 @@ func (s *Service) smartUnpackFileList(
 
 				res.PenetratedSuper = true
 				extractedLogical := make([]string, 0, len(readable))
-				if uniqDir, _, uErr := sysinfo.ReserveUniqueDir(logicalDir); uErr == nil {
-					logicalDir = uniqDir
-				}
 				var doneLogical int64
 				if totalLogical <= 0 {
 					totalLogical = 1

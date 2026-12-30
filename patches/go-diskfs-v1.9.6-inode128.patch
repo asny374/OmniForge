@@ -87,7 +87,7 @@ diff --git a/vendor/github.com/diskfs/go-diskfs/filesystem/ext4/inode.go b/vendo
 +	var projectID uint32
 +	if hasExt4Extra {
 +		onDiskInodeSize = binary.LittleEndian.Uint16(b[0x80:0x82]) + minInodeSize
-+		projectID = binary.LittleEndian.Uint32(b[0x9c:0x100])
++		projectID = binary.LittleEndian.Uint32(b[0x9c:0xa0])
 +	}
  	i := inode{
  		number:                 number,

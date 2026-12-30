@@ -449,6 +449,18 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "更新卡片运行中状态失败，已中止执行。", boardID, pErr)
 			}
 
+			// Pre-resolve default AVB keyring entry BEFORE acquiring project lock to preserve
+			// global lock order (workspaceMu -> projectLockEntry) and prevent AB-BA deadlock.
+			var preResolvedAVBKeyPath, preResolvedAVBKeySHA string
+			if b.Cards[cIdx].Type == porting.CardOutputAVB &&
+				(strings.TrimSpace(cfgStr(b.Cards[cIdx].Config, "keyPath")) == "" ||
+					strings.TrimSpace(cfgStr(b.Cards[cIdx].Config, "keySha256")) == "") {
+				if keys := s.ListAVBKeys(); keys.OK && len(keys.Data) > 0 {
+					preResolvedAVBKeyPath = keys.Data[0].Path
+					preResolvedAVBKeySHA = keys.Data[0].SHA256
+				}
+			}
+
 			var cardUnlock func()
 			if lockTarget := derivePortingCardWriteLockTarget(&b, &b.Cards[cIdx], s.settingsMgr.Get().Paths.ProjectsDir); lockTarget != "" {
 				var lErr error
@@ -465,7 +477,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 					return nil, lErr
 				}
 			}
-			summary, snapID, runErr := s.executeSinglePortingCard(ctx, &b, &b.Cards[cIdx], rep)
+			summary, snapID, runErr := s.executeSinglePortingCard(ctx, &b, &b.Cards[cIdx], rep, preResolvedAVBKeyPath, preResolvedAVBKeySHA)
 			if cardUnlock != nil {
 				cardUnlock()
 			}
@@ -621,6 +633,8 @@ func (s *Service) executeSinglePortingCard(
 	board *porting.Board,
 	card *porting.Card,
 	rep taskqueue.Reporter,
+	fallbackAVBKeyPath string,
+	fallbackAVBKeySHA string,
 ) (porting.CardRunSummary, string, error) {
 	if card.Config == nil {
 		card.Config = map[string]any{}
@@ -1212,10 +1226,8 @@ func (s *Service) executeSinglePortingCard(
 		keyPath := strings.TrimSpace(cfgStr(card.Config, "keyPath"))
 		keySHA := strings.TrimSpace(cfgStr(card.Config, "keySha256"))
 		if keyPath == "" || keySHA == "" {
-			if keys := s.ListAVBKeys(); keys.OK && len(keys.Data) > 0 {
-				keyPath = keys.Data[0].Path
-				keySHA = keys.Data[0].SHA256
-			}
+			keyPath = fallbackAVBKeyPath
+			keySHA = fallbackAVBKeySHA
 		}
 		if keyPath == "" || keySHA == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "AVB 重签需要指定签名密钥（请先在「AVB 签名」页导入签名密钥，或在卡片详情中选择密钥）。", card.ID)
