@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.15] - 2026-12-30
+
+### Fixed
+- **Issue #13（应用层死锁、托盘回调泄漏、依赖补丁与 super 双目录）**：
+  - 修复 `CardOutputAVB` 在持有 `projectLocks` 期间调用 `ListAVBKeys()` 引发的 `projectLocks` / `avbKeyMu` AB-BA 死锁（改为加锁前预解析默认密钥）。
+  - 修复 `scheme_runner` 在 `debloat`/`run_command` 步骤无 `artifacts` 时未刷新 `"dir:"` 摘要及断点恢复降级未清理旧 `workTree` 的问题。
+  - 修复 `smart_unpack` 对已创建的 `super.img` 工作目录重复调用 `ReserveUniqueDir` 导致遗留未登记 `-2` 副本目录的问题。
+  - 修复 Windows 单实例唤醒 `FindWindowByTitle` 每次调用 `syscall.NewCallback` 耗尽回调表导致崩溃的问题（改为 `sync.Once` 单回调 + 令牌映射）。
+  - 修正 `patches/go-diskfs-v1.9.6-inode128.patch` 的 `b[0x9c:0xa0]` 切片边界及 `patches/go-erofs-v0.3.2-spool-cleanup.patch` 提早返回时的 `cleanupSpool()` 清理遗漏。
+- **Issue #14（核心安全边界、解压/稀疏炸弹、循环目录与外部 xz 管线死锁）**：
+  - `payload` 外部 `xz.exe` 解码改为错误时立刻取消上下文并设置 `WaitDelay`，防止输出写满/解压炸弹触发管道死锁。
+  - `samsung/odin` 回打包强制校验成员名与 `safepath.EnsureSafeTarget`，拒绝 Windows 保留设备名及尾部点/空格；`odin-manifest.json` 改走 `safepath.WriteFileInRoot`。
+  - `sdat` 增加 128 GiB 输出/累计写入上限与落盘前磁盘空间校验；`f2fs` 对齐底层镜像块数上限、拒绝尾部点/空格与 Windows 大小写碰撞。
+  - `imgengine` EROFS 安全宿主探测与解包增加 `ctx`、最大深度（64）与 inode 环路防护；`romdiff` ZIP 盘点增加单成员（64 MiB）与累计（16 GiB）流式解压上限；`porting/ops` 与 `forceadb` 全面接入 `safepath` 路径校验与符号链接跳过。
+- **Issue #15（后端健壮性、锁覆盖、快照、`safepath` TOCTOU 与插件/解包边界）**：
+  - `ArchiveWorkspaceWorkTrees` 同时扫描 `03-已解包分区` 与旧目录名并跳过符号链接；`RemoveAVBKey` 阻止在运行 AVB/方案/移植任务时删钥；`DeletePortingBoard` 阻止删除正在执行的看板。
+  - 为 `AutoFixCrossFSFstab`、`CleanWorkTreeDebugFlags`、`ApplyForceADB`、`RepackBootImage` 及 6 个后台工作器补齐/升级为可取消 `lockProjectContext`；`CardModifyFstab` 与 `CardModifyForceADB` 补齐写入前路径校验与完整快照记录。
+  - `safepath.OpenWriteFileInRoot` 在 `Truncate(0)` 前基于已打开句柄校验 `GetFinalPathNameByHandle` 仍位于真实根内，封堵 TOCTOU；`pluginhost` 终止后 `drainDone` 增加 2s 有界超时；`sparse` 增加 128 GiB 逻辑上限；`oppo/super_map` 改用临时文件原子重命名；`bootimg`、`huawei`、`oppo`、`semantic`、`updater` 与插件补齐边界与写错检查。
+- **Issue #16（前端状态同步、重复打开路径处理器、启动水合覆盖、退出刷盘与删除竞态）**：
+  - 统一收敛 `[data-open-path]` 处理器至 `main.ts`（设置页目录显式标记 `data-open-path-create="1"`，文件结果打开父目录），消除点击一次触发双弹窗问题。
+  - `hydrateSecondaryState` 改为通过 `portingSync.beginListFetch` / `applyListResponse` 合入看板列表，避免启动竞态覆盖本地脏改动。
+  - 新增 `flushBeforeExit()`，在关闭退出、设置页退出与更新应用前统一等待脏看板刷盘与方案草稿确认；修复 `portingSync` 在途保存结束时对已删看板重新标脏或报错的问题，并将整板回滚接入 `busyOps` 与同步状态重置。
+- **Issue #17（前端竞态、`busyOps` 防重入、IME 组合过滤、输入失焦吞点击与 PropEditor 草稿保护）**：
+  - 为工作台、分区工具、方案管线、移植看板与日志导出等高频提交操作补齐 `busyOps` 防重入与在途状态同步。
+  - 修复搜索/筛选输入框在中文 IME 组合输入期间触发重绘打断选词及编辑框 `blur` 重绘吞掉按钮点击的问题。
+  - `PropEditor` 切换行/切换文件/切工作树/重新加载时检测未保存草稿并弹窗确认，避免误丢编辑内容；新增 `v2015-issue16-regression.test.cjs` 与 `v2015-issue17-regression.test.cjs` 回归测试。
+
 ## [2.0.14] - 2026-12-29
 
 ### Fixed
