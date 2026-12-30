@@ -180,10 +180,13 @@ func buildTestF2FSImage(t *testing.T, inlineText string) []byte {
 	rBitmap := area[:bmSize]
 	rDentries := area[bmSize+resSize : bmSize+resSize+nrInline*sizeOfDirEntry]
 	rFilenames := area[bmSize+resSize+nrInline*sizeOfDirEntry : bmSize+resSize+nrInline*(sizeOfDirEntry+f2fsSlotLen)]
-	setBit(rBitmap, 0)
 	binary.LittleEndian.PutUint32(rDentries[0:4], 0x11223344)
 	binary.LittleEndian.PutUint32(rDentries[4:8], 4)
 	name := "readme.txt"
+	slots := (len(name) + f2fsSlotLen - 1) / f2fsSlotLen
+	for i := 0; i < slots; i++ {
+		setBit(rBitmap, uint32(i))
+	}
 	binary.LittleEndian.PutUint16(rDentries[8:10], uint16(len(name)))
 	rDentries[10] = 1
 	copy(rFilenames[0:], []byte(name))
