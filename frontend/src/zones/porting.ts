@@ -1144,32 +1144,28 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
       const snapId = btn.dataset.portingRollbackSnapFull;
       if (!active || !snapId) return;
       if (!window.confirm('确定回滚到该卡片执行前的快照吗？本步骤改动的文件将被恢复。')) return;
-      const res = await Backend.rollbackPortingSnapshot(active.id, snapId);
-      if (!res.ok || !res.data) {
-        if (res.error) app.showError(res.error);
-        return;
-      }
-      const idx = app.portingBoards.findIndex((b) => b.id === res.data.id);
-      if (idx >= 0) app.portingBoards[idx] = res.data;
-      app.showNotice('已回滚到该卡片执行前快照（外部用户文件未受影响）。');
+      await app.busyOps.run('porting:rollback', async () => {
+        app.render();
+        const res = await Backend.rollbackPortingSnapshot(active.id, snapId);
+        if (!res.ok || !res.data) {
+          if (res.error) app.showError(res.error);
+          return;
+        }
+        app.portingSync.clearBoard(res.data.id);
+        const idx = app.portingBoards.findIndex((b) => b.id === res.data.id);
+        if (idx >= 0) app.portingBoards[idx] = res.data;
+        app.portingSync.markSynced(res.data.id);
+        app.portingUndoStack = [];
+        app.portingRedoStack = [];
+        app.showNotice('已回滚到该卡片执行前快照（外部用户文件未受影响）。');
+      });
+      app.render();
     });
   });
 
   root.querySelectorAll<HTMLButtonElement>('[data-porting-jump-log]').forEach((btn) => {
     btn.addEventListener('click', () => {
       app.jumpToErrorLog(btn.dataset.portingJumpLog || '');
-    });
-  });
-
-  root.querySelectorAll<HTMLButtonElement>('[data-open-path]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const raw = (btn.dataset.openPath || '').trim();
-      if (!raw) return;
-      // Open parent folder when output path is an archive/image file (.zip / .img / .tgz / .json / .txt).
-      const isFile = /\.(zip|img|raw|tgz|tar\.gz|json|txt|apk|bin)$/i.test(raw);
-      const targetDir = isFile ? raw.replace(/[\\/][^\\/]+$/, '') : raw;
-      const res = await Backend.openExistingDirectory(targetDir || raw);
-      if (!res.ok && res.error) app.showError(res.error);
     });
   });
 

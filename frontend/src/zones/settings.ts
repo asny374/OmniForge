@@ -653,15 +653,6 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
     });
   });
 
-  root.querySelectorAll<HTMLButtonElement>('[data-open-path]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const p = btn.dataset.openPath;
-      if (!p) return;
-      const res = await Backend.openDirectory(p);
-      if (!res.ok && res.error) app.showError(res.error);
-    });
-  });
-
   root.querySelector<HTMLInputElement>('[data-role="name-template"]')?.addEventListener('input', (ev) => {
     app.nameTemplateDraft = (ev.currentTarget as HTMLInputElement).value;
   });
@@ -742,6 +733,7 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
   });
 
   root.querySelector('[data-action="quit-app"]')?.addEventListener('click', async () => {
+    if (!(await app.flushBeforeExit('完全退出程序'))) return;
     const res = await Backend.quitApp(false);
     if (!res.ok && res.error) app.showError(res.error);
   });

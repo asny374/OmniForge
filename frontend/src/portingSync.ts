@@ -357,6 +357,14 @@ export class PortingSaveCoordinator {
       this.inFlightBoardId = '';
     }
 
+    // If the board was deleted or resetAll() ran while saveToBackend was in flight,
+    // never re-dirty, re-queue, or emit stale errors for a removed board.
+    if (this.deletedBoardTombstones.has(boardId) || !this.host.getBoards().some((b) => b.id === boardId)) {
+      this.dirtyBoardIds.delete(boardId);
+      for (const w of pending.waiters) w.resolve(false);
+      return;
+    }
+
     if (!res.ok || !res.data) {
       // Preserve dirty flag on failure and report false to all waiters for this attempt.
       this.dirtyBoardIds.add(boardId);

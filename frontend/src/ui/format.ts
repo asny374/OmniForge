@@ -99,7 +99,7 @@ export function pathRowHtml(label: string, val: string, key: 'logDir' | 'project
       </div>
       <div style="display:flex; gap:8px; flex-shrink:0;">
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-browse-path="${key}">选择目录</button>
-        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-open-path="${esc(val)}">打开</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-open-path="${esc(val)}" data-open-path-create="1">打开</button>
       </div>
     </div>`;
 }

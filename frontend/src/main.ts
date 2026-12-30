@@ -918,6 +918,7 @@ export class OmniForgeApp {
   }
 
   private async hydrateSecondaryState(): Promise<void> {
+    const listStartedVer = this.portingSync.beginListFetch();
     const [
       storageSettled,
       pluginsSettled,
@@ -947,9 +948,9 @@ export class OmniForgeApp {
       portingBoardsSettled.value.ok &&
       portingBoardsSettled.value.data
     ) {
-      this.portingBoards = portingBoardsSettled.value.data;
-      if (!this.portingActiveBoardId && this.portingBoards[0]) {
-        this.portingActiveBoardId = this.portingBoards[0].id;
+      this.portingSync.applyListResponse(listStartedVer, portingBoardsSettled.value.data, false);
+      if (!this.portingActiveBoardId || !this.portingBoards.some((b) => b.id === this.portingActiveBoardId)) {
+        this.portingActiveBoardId = this.portingBoards[0]?.id || '';
       }
       changed = true;
     }
@@ -2099,6 +2100,23 @@ export class OmniForgeApp {
       void this.portingSync.saveBoard(targetId, false);
     }, 450);
     this.portingAutoSaveTimers.set(targetId, timer);
+  }
+
+  public async flushBeforeExit(actionLabel: string): Promise<boolean> {
+    if (this.portingSync.hasAnyDirty() || this.portingSync.isSaving) {
+      const ok = await this.portingSync.saveAllDirtyBoards(true);
+      if (!ok) {
+        const proceed = window.confirm(
+          `部分移植看板未保存内容落盘失败。确定仍要继续「${actionLabel}」并放弃未保存改动吗？`,
+        );
+        if (!proceed) return false;
+      }
+    }
+    if (this.isSchemeDraftDirty()) {
+      const proceed = window.confirm(`自动化方案编辑器仍有未保存的草稿改动，确定要继续「${actionLabel}」并放弃吗？`);
+      if (!proceed) return false;
+    }
+    return true;
   }
 
   public async saveActivePortingBoard(notify = false, waitUntilClean = false): Promise<boolean> {
@@ -6144,6 +6162,24 @@ export class OmniForgeApp {
     bindSchemesEvents(this, root);
     bindSettingsEvents(this, root);
 
+    // Centralized [data-open-path] handler (prevents duplicate openDirectory + openExistingDirectory triggers).
+    root.querySelectorAll<HTMLButtonElement>('[data-open-path]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const raw = (btn.dataset.openPath || '').trim();
+        if (!raw) return;
+        if (btn.dataset.openPathCreate === '1') {
+          const res = await Backend.openDirectory(raw);
+          if (!res.ok && res.error) this.showError(res.error);
+          return;
+        }
+        // Open parent folder when output path is an archive/image file (.zip / .img / .tgz / .json / .txt).
+        const isFile = /\.(zip|img|raw|tgz|tar\.gz|json|txt|apk|bin)$/i.test(raw);
+        const targetDir = isFile ? raw.replace(/[\\/][^\\/]+$/, '') : raw;
+        const res = await Backend.openExistingDirectory(targetDir || raw);
+        if (!res.ok && res.error) this.showError(res.error);
+      });
+    });
+
     // D1/D2/D3: Pre-Flash Health Audit, AVB Partition Size Guard, Batch vbmeta Chain Sign
     root.querySelector('[data-action="preflight-run-audit"]')?.addEventListener('click', async () => {
       const wt = this.getActiveEditWorkTree() || '';
@@ -6234,6 +6270,7 @@ export class OmniForgeApp {
 
     root.querySelector('[data-action="confirm-update-apply"]')?.addEventListener('click', async () => {
       if (this.updateApplying) return;
+      if (!(await this.flushBeforeExit('立即退出并更新'))) return;
       this.updateApplying = true;
       this.render();
       const res = await Backend.applyStagedUpdate();
@@ -6338,6 +6375,7 @@ export class OmniForgeApp {
     });
 
     root.querySelector('[data-action="close-prompt-exit"]')?.addEventListener('click', async () => {
+      if (!(await this.flushBeforeExit('完全退出程序'))) return;
       const remember = this.closePromptRemember && this.closePrompt?.reason === 'close_ask';
       this.closePrompt = null;
       this.closePromptRemember = false;
