@@ -121,7 +121,7 @@ func buildTestF2FSImage(t *testing.T, inlineText string) []byte {
 		return img[off : off+blkSize]
 	}
 	setBit := func(bm []byte, nr uint32) {
-		bm[nr>>3] |= byte(1 << (7 - (nr & 7)))
+		bm[nr>>3] |= byte(1 << (nr & 7))
 	}
 
 	sb := img[1024 : 1024+3072]
