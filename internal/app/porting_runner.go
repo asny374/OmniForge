@@ -368,7 +368,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 					if src.ID == updatedCardID {
 						for i := range latest.Cards {
 							if latest.Cards[i].ID == updatedCardID {
-								latest.Cards[i] = src
+								approved.mergeProgress(&latest, &latest.Cards[i], src, s.settingsMgr.Get().Paths.ProjectsDir)
 								break
 							}
 						}
@@ -457,6 +457,15 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 			b.RunState.FailedCardID = ""
 			if pErr := persistBoard(b.Cards[cIdx].ID); pErr != nil {
 				return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "更新卡片运行中状态失败，已中止执行。", boardID, pErr)
+			}
+
+			// Persisting progress can also pull in the latest card edits.
+			cIdx = findIdx(card.ID)
+			if cIdx < 0 {
+				continue
+			}
+			if err := approved.check(&b, &b.Cards[cIdx], s.settingsMgr.Get().Paths.ProjectsDir); err != nil {
+				return nil, err
 			}
 
 			// Pre-resolve default AVB keyring entry BEFORE acquiring project lock to preserve
@@ -1183,6 +1192,9 @@ func (s *Service) executeSinglePortingCard(
 	case porting.CardModifyScript:
 		projects := s.settingsMgr.Get().Paths.ProjectsDir
 		if err := approved.check(board, card, projects); err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		if err := approved.checkStored(s.portingStore, board.ID, card.ID, projects); err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
 		cmdStr, workDir, digest := scriptDetails(board, card, projects)

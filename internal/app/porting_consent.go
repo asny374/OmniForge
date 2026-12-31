@@ -50,6 +50,9 @@ func confirmPlan(b *porting.Board, plan []porting.Card, projects string, ask fun
 
 func (a scriptApprovals) check(b *porting.Board, c *porting.Card, projects string) error {
 	if c.Type != porting.CardModifyScript {
+		if _, approved := a[c.ID]; approved {
+			return apperr.New(apperr.CodeBlocked, "已确认的脚本卡片类型已变化，请重新运行。", c.ID)
+		}
 		return nil
 	}
 	_, _, actual := scriptDetails(b, c, projects)
@@ -69,4 +72,35 @@ func (s *Service) askScriptConsent(message string) (bool, error) {
 		DefaultButton: "No", CancelButton: "No", Buttons: []string{"Yes", "No"},
 	})
 	return answer == "Yes", err
+}
+
+// A queued job can spend time waiting for the work-tree lock. Re-read the
+// persisted script after acquiring it without taking the workspace mutex.
+func (a scriptApprovals) checkStored(store *porting.Store, boardID, cardID, projects string) error {
+	b, err := store.Get(boardID)
+	if err != nil {
+		return err
+	}
+	for i := range b.Cards {
+		if b.Cards[i].ID == cardID {
+			return a.check(&b, &b.Cards[i], projects)
+		}
+	}
+	return apperr.New(apperr.CodeBlocked, "已确认的脚本卡片已删除，请重新运行。", cardID)
+}
+
+// A run owns progress fields only. Never copy stale script configuration
+// back over an edit made while the runner was waiting or executing.
+func (a scriptApprovals) mergeProgress(b *porting.Board, dest *porting.Card, progress porting.Card, projects string) {
+	if dest.Type != porting.CardModifyScript && progress.Type != porting.CardModifyScript {
+		*dest = progress
+		return
+	}
+	if dest.Type != progress.Type || a.check(b, dest, projects) != nil {
+		return
+	}
+	dest.Status = progress.Status
+	dest.LastRun = progress.LastRun
+	dest.Subtitle = progress.Subtitle
+	dest.SnapshotID = progress.SnapshotID
 }
