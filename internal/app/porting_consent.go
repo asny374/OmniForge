@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"fmt"
+	"reflect"
 	"strings"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -17,7 +18,9 @@ type scriptApprovals map[string][sha256.Size]byte
 func scriptDetails(b *porting.Board, c *porting.Card, projects string) (string, string, [sha256.Size]byte) {
 	cmd := strings.TrimSpace(cfgStr(c.Config, "command"))
 	dir := firstNonEmptyStr(derivePortingCardWriteLockTarget(b, c, projects), projects)
-	return cmd, dir, sha256.Sum256([]byte(fmt.Sprintf("%q %q %q %q %q", b.ID, b.Author, c.ID, dir, cmd)))
+	// Explicit single-card runs can start disabled. Bind that choice to the
+	// approval so disabling a previously enabled script revokes consent.
+	return cmd, dir, sha256.Sum256([]byte(fmt.Sprintf("%q %q %q %t %q %q", b.ID, b.Author, c.ID, c.Enabled, dir, cmd)))
 }
 
 func confirmPlan(b *porting.Board, plan []porting.Card, projects string, ask func(string) (bool, error)) (scriptApprovals, error) {
@@ -57,7 +60,7 @@ func (a scriptApprovals) check(b *porting.Board, c *porting.Card, projects strin
 	}
 	_, _, actual := scriptDetails(b, c, projects)
 	if expected, ok := a[c.ID]; !ok || expected != actual {
-		return apperr.New(apperr.CodeBlocked, "脚本或运行目录已变化，请重新核对并确认。", c.ID)
+		return apperr.New(apperr.CodeBlocked, "脚本、作者、启用状态或运行目录已变化，请重新核对并确认。", c.ID)
 	}
 	return nil
 }
@@ -89,18 +92,39 @@ func (a scriptApprovals) checkStored(store *porting.Store, boardID, cardID, proj
 	return apperr.New(apperr.CodeBlocked, "已确认的脚本卡片已删除，请重新运行。", cardID)
 }
 
-// A run owns progress fields only. Never copy stale script configuration
-// back over an edit made while the runner was waiting or executing.
-func (a scriptApprovals) mergeProgress(b *porting.Board, dest *porting.Card, progress porting.Card, projects string) {
-	if dest.Type != porting.CardModifyScript && progress.Type != porting.CardModifyScript {
-		*dest = progress
-		return
-	}
+// The runner owns progress, not the user's title, notes, order or input.
+// before is nil when marking the card running, before any generated output.
+func (a scriptApprovals) mergeProgress(b *porting.Board, dest *porting.Card, progress porting.Card, before *porting.Card, projects string) {
 	if dest.Type != progress.Type || a.check(b, dest, projects) != nil {
+		// An edited/replaced card does not inherit the old run's results.
+		if dest.Status == porting.StatusRunning && progress.Status != porting.StatusRunning {
+			dest.Status = porting.StatusConfigured
+		}
 		return
 	}
 	dest.Status = progress.Status
+	if before == nil {
+		return
+	}
 	dest.LastRun = progress.LastRun
-	dest.Subtitle = progress.Subtitle
-	dest.SnapshotID = progress.SnapshotID
+	if dest.Subtitle == before.Subtitle {
+		dest.Subtitle = progress.Subtitle
+	}
+	if dest.SnapshotID == before.SnapshotID {
+		dest.SnapshotID = progress.SnapshotID
+	}
+	// Execution replaces individual config entries (inspection, generated
+	// text, inferred paths, etc.). Merge those only if still unedited on disk.
+	for key, value := range progress.Config {
+		old, existed := before.Config[key]
+		if existed && reflect.DeepEqual(old, value) {
+			continue
+		}
+		if current, ok := dest.Config[key]; ok == existed && reflect.DeepEqual(current, old) {
+			if dest.Config == nil {
+				dest.Config = make(map[string]any)
+			}
+			dest.Config[key] = value
+		}
+	}
 }

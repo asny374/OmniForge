@@ -3,12 +3,15 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"omniforge/internal/core/apperr"
@@ -204,17 +207,17 @@ func (s *Service) RollbackPortingSingleFile(boardID, snapshotID, targetPath stri
 
 // RunPortingCard executes ONE card asynchronously and emits live porting:updated events.
 func (s *Service) RunPortingCard(boardID, cardID string) Response[string] {
-	return s.submitPortingExecution(boardID, cardID, true)
+	return s.submitPortingExecution(boardID, cardID, true, s.askScriptConsent)
 }
 
 // RunPortingBoard executes enabled cards sequentially in ColumnOrder × intra-column order.
 // When startFromCardID is non-empty, execution resumes from that card (e.g. after fixing a failed step).
 // On failure, execution stops immediately at that card and marks it failed without running subsequent cards.
 func (s *Service) RunPortingBoard(boardID, startFromCardID string) Response[string] {
-	return s.submitPortingExecution(boardID, startFromCardID, false)
+	return s.submitPortingExecution(boardID, startFromCardID, false, s.askScriptConsent)
 }
 
-func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnly bool) Response[string] {
+func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnly bool, ask func(string) (bool, error)) Response[string] {
 	// Hold workspaceMu.RLock across queue submission so FactoryReset/DataCleanup cannot race with enqueue.
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
@@ -257,7 +260,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 		}
 	}
 
-	approved, err := confirmPlan(&board, prePlan, s.settingsMgr.Get().Paths.ProjectsDir, s.askScriptConsent)
+	approved, err := confirmPlan(&board, prePlan, s.settingsMgr.Get().Paths.ProjectsDir, ask)
 	if err != nil {
 		return errResp[string](s.logger, "porting", err)
 	}
@@ -291,21 +294,23 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 	delete(s.portingCancelPending, boardID)
 	s.portingRunMu.Unlock()
 
-	releaseBoard := func(tid string) {
-		s.portingRunMu.Lock()
-		if cur, ok := s.portingActiveBoards[boardID]; ok && (tid == "" || cur == tid || cur == "") {
-			delete(s.portingActiveBoards, boardID)
-		}
-		if tid != "" {
-			delete(s.portingTaskBoards, tid)
-		}
-		delete(s.portingCancelPending, boardID)
-		s.portingRunMu.Unlock()
-	}
-
 	var registeredTaskID string
+	// GetTasks can observe a terminal status before OnDone fires. Release
+	// at worker return, retaining OnDone for jobs cancelled before dispatch.
+	// A late callback must never release a subsequent run's reservation.
+	releaseBoard := sync.OnceFunc(func() {
+		s.portingRunMu.Lock()
+		if cur, ok := s.portingActiveBoards[boardID]; ok && cur == registeredTaskID {
+			delete(s.portingActiveBoards, boardID)
+			delete(s.portingCancelPending, boardID)
+		}
+		delete(s.portingTaskBoards, registeredTaskID)
+		s.portingRunMu.Unlock()
+	})
+
 	var cancelImmediately bool
 	taskID, err := s.queue.SubmitWithHooks("porting_run", title, func(ctx context.Context, rep taskqueue.Reporter) (any, error) {
+		defer releaseBoard()
 		b, gErr := s.portingStore.Get(boardID)
 		if gErr != nil {
 			return nil, gErr
@@ -354,7 +359,8 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 		}
 		// Merge-on-save under workspaceMu so concurrent user edits to other cards while running
 		// are never overwritten by the runner goroutine. Never overwrite on read failure!
-		persistBoard := func(updatedCardID string) error {
+		budgetBefore, usedBefore := b.SuperBudgetBytes, b.SuperUsedBytes
+		persistBoard := func(progress, before *porting.Card) error {
 			s.workspaceMu.Lock()
 			defer s.workspaceMu.Unlock()
 			latest, gErr := s.portingStore.Get(boardID)
@@ -363,21 +369,16 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				return gErr
 			}
 			latest.RunState = b.RunState
-			if b.SuperBudgetBytes > 0 {
+			if b.SuperBudgetBytes != budgetBefore && latest.SuperBudgetBytes == budgetBefore {
 				latest.SuperBudgetBytes = b.SuperBudgetBytes
 			}
-			if b.SuperUsedBytes > 0 {
+			if b.SuperUsedBytes != usedBefore && latest.SuperUsedBytes == usedBefore {
 				latest.SuperUsedBytes = b.SuperUsedBytes
 			}
-			if updatedCardID != "" {
-				for _, src := range b.Cards {
-					if src.ID == updatedCardID {
-						for i := range latest.Cards {
-							if latest.Cards[i].ID == updatedCardID {
-								approved.mergeProgress(&latest, &latest.Cards[i], src, s.settingsMgr.Get().Paths.ProjectsDir)
-								break
-							}
-						}
+			if progress != nil {
+				for i := range latest.Cards {
+					if latest.Cards[i].ID == progress.ID {
+						approved.mergeProgress(&latest, &latest.Cards[i], *progress, before, s.settingsMgr.Get().Paths.ProjectsDir)
 						break
 					}
 				}
@@ -388,10 +389,11 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				return sErr
 			}
 			b = saved
+			budgetBefore, usedBefore = saved.SuperBudgetBytes, saved.SuperUsedBytes
 			s.emitEvent("porting:updated", saved)
 			return nil
 		}
-		if pErr := persistBoard(""); pErr != nil {
+		if pErr := persistBoard(nil, nil); pErr != nil {
 			return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "无法持久化移植看板启动状态，已中止执行以免状态错乱。", boardID, pErr)
 		}
 		terminalPersisted := false
@@ -402,7 +404,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				if b.RunState.LastMessage == "" {
 					b.RunState.LastMessage = "任务异常中止"
 				}
-				if pErr := persistBoard(""); pErr != nil {
+				if pErr := persistBoard(nil, nil); pErr != nil {
 					s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "异常退出时重置看板运行状态失败。", boardID, pErr))
 				}
 			}
@@ -422,7 +424,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				b.RunState.Running = false
 				b.RunState.CurrentCardID = ""
 				b.RunState.LastMessage = "任务已取消"
-				if pErr := persistBoard(""); pErr != nil {
+				if pErr := persistBoard(nil, nil); pErr != nil {
 					return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "任务已取消，但持久化看板取消状态失败。", boardID, pErr)
 				}
 				terminalPersisted = true
@@ -447,7 +449,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				b.RunState.Running = false
 				b.RunState.CurrentCardID = b.Cards[cIdx].ID
 				b.RunState.LastMessage = fmt.Sprintf("已在断点「%s」暂停，核对后可点击「从此卡继续执行」", b.Cards[cIdx].Title)
-				if pErr := persistBoard(""); pErr != nil {
+				if pErr := persistBoard(nil, nil); pErr != nil {
 					return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "断点暂停时保存看板状态失败。", boardID, pErr)
 				}
 				terminalPersisted = true
@@ -461,7 +463,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 			b.Cards[cIdx].Status = porting.StatusRunning
 			b.RunState.CurrentCardID = b.Cards[cIdx].ID
 			b.RunState.FailedCardID = ""
-			if pErr := persistBoard(b.Cards[cIdx].ID); pErr != nil {
+			if pErr := persistBoard(&b.Cards[cIdx], nil); pErr != nil {
 				return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "更新卡片运行中状态失败，已中止执行。", boardID, pErr)
 			}
 
@@ -470,47 +472,17 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 			if cIdx < 0 {
 				continue
 			}
-			if err := approved.check(&b, &b.Cards[cIdx], s.settingsMgr.Get().Paths.ProjectsDir); err != nil {
-				return nil, err
-			}
-
-			// Pre-resolve default AVB keyring entry BEFORE acquiring project lock to preserve
-			// global lock order (workspaceMu -> projectLockEntry) and prevent AB-BA deadlock.
-			var preResolvedAVBKeyPath, preResolvedAVBKeySHA string
-			if b.Cards[cIdx].Type == porting.CardOutputAVB &&
-				(strings.TrimSpace(cfgStr(b.Cards[cIdx].Config, "keyPath")) == "" ||
-					strings.TrimSpace(cfgStr(b.Cards[cIdx].Config, "keySha256")) == "") {
-				if keys := s.ListAVBKeys(); keys.OK && len(keys.Data) > 0 {
-					preResolvedAVBKeyPath = keys.Data[0].Path
-					preResolvedAVBKeySHA = keys.Data[0].SHA256
-				}
-			}
-
-			var cardUnlock func()
-			if lockTarget := derivePortingCardWriteLockTarget(&b, &b.Cards[cIdx], s.settingsMgr.Get().Paths.ProjectsDir); lockTarget != "" {
-				var lErr error
-				cardUnlock, lErr = s.lockProjectContext(ctx, lockTarget)
-				if lErr != nil {
-					b.RunState.Running = false
-					b.RunState.CurrentCardID = ""
-					b.RunState.LastMessage = "任务在等待项目锁期间已取消"
-					if pErr := persistBoard(b.Cards[cIdx].ID); pErr != nil {
-						s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "取消等待锁时保存看板状态失败。", boardID, pErr))
-					} else {
-						terminalPersisted = true
-					}
-					return nil, lErr
-				}
-			}
-			summary, snapID, runErr := s.executeSinglePortingCard(ctx, &b, &b.Cards[cIdx], rep, preResolvedAVBKeyPath, preResolvedAVBKeySHA, approved)
-			if cardUnlock != nil {
-				cardUnlock()
-			}
+			before := b.Cards[cIdx]
+			before.Config = maps.Clone(before.Config)
+			summary, snapID, runErr := s.runPortingCardWithLock(ctx, &b, &b.Cards[cIdx], rep, approved)
 			elapsed := time.Since(startedAt).Milliseconds()
 			finishedStr := time.Now().Format("2006-01-02 15:04:05")
 
 			if runErr != nil {
 				ae := apperr.AsError(runErr)
+				if errors.Is(runErr, context.Canceled) {
+					ae = apperr.New(apperr.CodeTaskCancelled, "任务已取消。", card.ID)
+				}
 				b.Cards[cIdx].Status = porting.StatusFailed
 				b.Cards[cIdx].Subtitle = "失败：" + ae.UserMessage
 				b.Cards[cIdx].LastRun = &porting.CardRunSummary{
@@ -527,7 +499,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				b.RunState.CurrentCardID = ""
 				b.RunState.FailedCardID = b.Cards[cIdx].ID
 				b.RunState.LastMessage = fmt.Sprintf("在「%s」停止：%s", b.Cards[cIdx].Title, ae.UserMessage)
-				if pErr := persistBoard(b.Cards[cIdx].ID); pErr != nil {
+				if pErr := persistBoard(&b.Cards[cIdx], &before); pErr != nil {
 					return nil, apperr.Wrap(apperr.CodeStateSaveFailed,
 						fmt.Sprintf("卡片执行失败（%s），且保存看板状态失败：%s", ae.UserMessage, pErr.Error()),
 						boardID, runErr)
@@ -548,7 +520,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				b.Cards[cIdx].SnapshotID = snapID
 			}
 			b.RunState.CompletedCount = stepIdx + 1
-			if pErr := persistBoard(b.Cards[cIdx].ID); pErr != nil {
+			if pErr := persistBoard(&b.Cards[cIdx], &before); pErr != nil {
 				return nil, apperr.Wrap(apperr.CodeStateSaveFailed,
 					fmt.Sprintf("卡片「%s」执行后持久化看板状态失败，已中止后续步骤。", b.Cards[cIdx].Title),
 					boardID, pErr)
@@ -558,7 +530,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 		b.RunState.Running = false
 		b.RunState.CurrentCardID = ""
 		b.RunState.LastMessage = fmt.Sprintf("已完成 %d 张卡片", len(plan))
-		if pErr := persistBoard(""); pErr != nil {
+		if pErr := persistBoard(nil, nil); pErr != nil {
 			return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "看板卡片已执行完毕，但保存最终状态失败，请检查数据目录权限。", boardID, pErr)
 		}
 		terminalPersisted = true
@@ -576,12 +548,12 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 			}
 			s.portingRunMu.Unlock()
 		},
-		OnDone: func(tid string, _ taskqueue.Status) {
-			releaseBoard(tid)
+		OnDone: func(string, taskqueue.Status) {
+			releaseBoard()
 		},
 	})
 	if err != nil {
-		releaseBoard(registeredTaskID)
+		releaseBoard()
 		return errResp[string](s.logger, "porting", err)
 	}
 	if cancelImmediately {
@@ -651,6 +623,35 @@ func derivePortingCardWriteLockTarget(board *porting.Board, card *porting.Card, 
 			targetWorkTree,
 		)
 	}
+}
+
+// Refusal, lock contention and execution errors share one terminal state
+// transition. Always release the project lock before persisting progress.
+func (s *Service) runPortingCardWithLock(ctx context.Context, board *porting.Board, card *porting.Card, rep taskqueue.Reporter, approved scriptApprovals) (porting.CardRunSummary, string, error) {
+	projects := s.settingsMgr.Get().Paths.ProjectsDir
+	if err := approved.check(board, card, projects); err != nil {
+		return porting.CardRunSummary{}, "", err
+	}
+	// Resolve default AVB key before locking (workspaceMu -> projectLockEntry).
+	var keyPath, keySHA string
+	if card.Type == porting.CardOutputAVB &&
+		(strings.TrimSpace(cfgStr(card.Config, "keyPath")) == "" ||
+			strings.TrimSpace(cfgStr(card.Config, "keySha256")) == "") {
+		if keys := s.ListAVBKeys(); keys.OK && len(keys.Data) > 0 {
+			keyPath, keySHA = keys.Data[0].Path, keys.Data[0].SHA256
+		}
+	}
+	if target := derivePortingCardWriteLockTarget(board, card, projects); target != "" {
+		unlock, err := s.lockProjectContext(ctx, target)
+		if err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		defer unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		return porting.CardRunSummary{}, "", err
+	}
+	return s.executeSinglePortingCard(ctx, board, card, rep, keyPath, keySHA, approved)
 }
 
 func (s *Service) executeSinglePortingCard(
