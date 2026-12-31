@@ -108,7 +108,7 @@ func TestScriptEditWhileWaitingForProjectLock(t *testing.T) {
 	if err := a.checkStored(store, b.ID, card.ID, ""); err == nil {
 		t.Fatal("accepted a command edited after approval")
 	}
-	a.mergeProgress(&edited, &edited.Cards[0], card, "")
+	a.mergeProgress(&edited, &edited.Cards[0], card, &card, "")
 	if edited.Cards[0].Config["command"] != "Write-Output changed" {
 		t.Fatal("progress clobbered command")
 	}
