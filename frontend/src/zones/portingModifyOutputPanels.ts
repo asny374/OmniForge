@@ -346,7 +346,7 @@ function renderCustomScriptPanel(card: PortingCard): string {
     <div class="of-kanban-panel">
       <div class="of-kanban-panel-title">自定义脚本 / PowerShell 命令</div>
       <div class="of-alert-error" style="margin:6px 0; padding:8px 10px; font-size:11.5px;">
-        注意：自定义脚本将以当前用户权限按序执行并记录到运行日志，脚本行为与风险由使用方自担。
+        脚本可以当前用户权限修改文件、访问网络及读取环境变量。每次执行前须确认，日志不记录脚本正文或输出。
       </div>
       <div style="display:flex; gap:6px; align-items:center; margin-top:6px;">
         <input type="text" class="md3-input" style="flex:1; height:30px; font-size:12px;" data-porting-cfg-text="workDir"
