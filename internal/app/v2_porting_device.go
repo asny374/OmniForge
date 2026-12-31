@@ -311,6 +311,7 @@ func (s *Service) ClonePortingBoard(boardID, newName string) Response[porting.Bo
 	}
 	nowStr := time.Now().Format(time.RFC3339)
 	cloned.ID = ""
+	cloned.Revision = 0
 	if strings.TrimSpace(newName) != "" {
 		cloned.Name = strings.TrimSpace(newName)
 	} else {

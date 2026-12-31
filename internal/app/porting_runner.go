@@ -251,6 +251,10 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 		}
 	}
 
+	approved, err := confirmPlan(&board, prePlan, s.settingsMgr.Get().Paths.ProjectsDir, s.askScriptConsent)
+	if err != nil {
+		return errResp[string](s.logger, "porting", err)
+	}
 	title := fmt.Sprintf("执行移植看板 · %s", board.Name)
 	if singleOnly {
 		for _, c := range board.Cards {
@@ -331,6 +335,12 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 			}
 		}
 
+		// The board may have changed while the job was queued.
+		for i := range plan {
+			if err := approved.check(&b, &plan[i], s.settingsMgr.Get().Paths.ProjectsDir); err != nil {
+				return nil, err
+			}
+		}
 		b.RunState = &porting.BoardRunState{
 			Running:      true,
 			TotalEnabled: len(plan),
@@ -358,7 +368,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 					if src.ID == updatedCardID {
 						for i := range latest.Cards {
 							if latest.Cards[i].ID == updatedCardID {
-								latest.Cards[i] = src
+								approved.mergeProgress(&latest, &latest.Cards[i], src, s.settingsMgr.Get().Paths.ProjectsDir)
 								break
 							}
 						}
@@ -449,6 +459,15 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 				return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "更新卡片运行中状态失败，已中止执行。", boardID, pErr)
 			}
 
+			// Persisting progress can also pull in the latest card edits.
+			cIdx = findIdx(card.ID)
+			if cIdx < 0 {
+				continue
+			}
+			if err := approved.check(&b, &b.Cards[cIdx], s.settingsMgr.Get().Paths.ProjectsDir); err != nil {
+				return nil, err
+			}
+
 			// Pre-resolve default AVB keyring entry BEFORE acquiring project lock to preserve
 			// global lock order (workspaceMu -> projectLockEntry) and prevent AB-BA deadlock.
 			var preResolvedAVBKeyPath, preResolvedAVBKeySHA string
@@ -477,7 +496,7 @@ func (s *Service) submitPortingExecution(boardID, targetCardID string, singleOnl
 					return nil, lErr
 				}
 			}
-			summary, snapID, runErr := s.executeSinglePortingCard(ctx, &b, &b.Cards[cIdx], rep, preResolvedAVBKeyPath, preResolvedAVBKeySHA)
+			summary, snapID, runErr := s.executeSinglePortingCard(ctx, &b, &b.Cards[cIdx], rep, preResolvedAVBKeyPath, preResolvedAVBKeySHA, approved)
 			if cardUnlock != nil {
 				cardUnlock()
 			}
@@ -614,7 +633,7 @@ func derivePortingCardWriteLockTarget(board *porting.Board, card *porting.Card, 
 	case porting.CardModifyDebloat:
 		return firstNonEmptyStr(cfgStr(card.Config, "workTree"), targetWorkTree)
 	case porting.CardModifyScript:
-		return firstNonEmptyStr(cfgStr(card.Config, "workDir"), targetWorkTree)
+		return firstNonEmptyStr(cfgStr(card.Config, "workDir"), targetWorkTree, projDir)
 	default:
 		return firstNonEmptyStr(
 			cfgStr(card.Config, "targetRoot"),
@@ -635,6 +654,7 @@ func (s *Service) executeSinglePortingCard(
 	rep taskqueue.Reporter,
 	fallbackAVBKeyPath string,
 	fallbackAVBKeySHA string,
+	approved scriptApprovals,
 ) (porting.CardRunSummary, string, error) {
 	if card.Config == nil {
 		card.Config = map[string]any{}
@@ -730,9 +750,9 @@ func (s *Service) executeSinglePortingCard(
 		if snap != nil && len(changed) > 0 {
 			snap.Summary = fmt.Sprintf("已校验 %d 个外部文件并写入 %d 个目标文件", len(files), len(changed))
 			if cErr := s.portingSnaps.Commit(snap); cErr != nil {
-			s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
-			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
-		}
+				s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+			}
 			return porting.CardRunSummary{Summary: snap.Summary, ChangedFiles: changed}, snap.ID, nil
 		}
 		return porting.CardRunSummary{Summary: fmt.Sprintf("已校验 %d 个外部文件就绪", len(files))}, "", nil
@@ -1071,9 +1091,9 @@ func (s *Service) executeSinglePortingCard(
 		if snap != nil && len(res.ModifiedFiles) > 0 {
 			snap.Summary = res.Summary
 			if cErr := s.portingSnaps.Commit(snap); cErr != nil {
-			s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
-			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
-		}
+				s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+			}
 			snapID = snap.ID
 		}
 		var outputs []string
@@ -1111,9 +1131,9 @@ func (s *Service) executeSinglePortingCard(
 			}
 			snap.Summary = fmt.Sprintf("已直接移除 %d 个预装应用目录", rmRes.RemovedCount)
 			if cErr := s.portingSnaps.Commit(snap); cErr != nil {
-			s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
-			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
-		}
+				s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+			}
 			return porting.CardRunSummary{Summary: snap.Summary}, snap.ID, nil
 		}
 		scanRes, selectedApps, err := debloat.SelectApps(ctx, wt, partName, targets)
@@ -1170,20 +1190,28 @@ func (s *Service) executeSinglePortingCard(
 		}, "", nil
 
 	case porting.CardModifyScript:
-		cmdStr := strings.TrimSpace(cfgStr(card.Config, "command"))
-		if cmdStr == "" {
-			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "自定义命令不能为空。", card.ID)
+		projects := s.settingsMgr.Get().Paths.ProjectsDir
+		if err := approved.check(board, card, projects); err != nil {
+			return porting.CardRunSummary{}, "", err
 		}
-		workDir := firstNonEmptyStr(cfgStr(card.Config, "workDir"), targetWorkTree, s.settingsMgr.Get().Paths.ProjectsDir)
-		res, err := s.runner.Run(ctx, executil.Request{
+		if err := approved.checkStored(s.portingStore, board.ID, card.ID, projects); err != nil {
+			return porting.CardRunSummary{}, "", err
+		}
+		cmdStr, workDir, digest := scriptDetails(board, card, projects)
+		// Never copy user scripts, command-line arguments or their output into logs.
+		res, err := executil.NewRunner(nil).Run(ctx, executil.Request{
 			BinaryPath:  "powershell.exe",
 			Args:        []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmdStr},
 			WorkDir:     workDir,
 			Timeout:     10 * time.Minute,
 			OutputLimit: 65536,
 		})
+		s.logger.Info("porting", "已执行本次确认的脚本", fmt.Sprintf("board=%s card=%s digest=%x exit=%d success=%t", board.ID, card.ID, digest, res.ExitCode, err == nil))
 		if err != nil {
-			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeToolNonZeroExit, fmt.Sprintf("自定义脚本退出异常：%s", res.CombinedOutput()), cmdStr, err)
+			if ctx.Err() != nil {
+				return porting.CardRunSummary{}, "", ctx.Err()
+			}
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeToolNonZeroExit, "自定义脚本执行失败，请检查脚本及运行目录。", card.ID)
 		}
 		return porting.CardRunSummary{
 			Summary: fmt.Sprintf("自定义脚本执行完成（%d ms）", res.Elapsed.Milliseconds()),

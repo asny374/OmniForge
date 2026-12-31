@@ -51,6 +51,33 @@ func checkRootNotReparse(absRoot string) error {
 	return nil
 }
 
+// CheckNoLinks rejects an existing link or reparse point anywhere in a path.
+// Check ancestors first: Lstat on a descendant would otherwise follow them.
+// A missing suffix is valid for files that have not been created yet.
+func CheckNoLinks(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	var parts []string
+	for cur := abs; filepath.Dir(cur) != cur; cur = filepath.Dir(cur) {
+		parts = append(parts, cur)
+	}
+	for i := len(parts) - 1; i >= 0; i-- {
+		fi, err := os.Lstat(parts[i])
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if isReparseOrSymlink(fi) {
+			return apperr.New(apperr.CodeInvalidPath, "路径包含符号链接或联接点，已中止操作以保留原始数据。", parts[i])
+		}
+	}
+	return nil
+}
+
 // EnsureSafeTarget verifies that rootDir itself is not a symlink/junction, that targetPath lies
 // strictly inside rootDir, and that neither targetPath itself nor any existing parent component
 // between rootDir and targetPath is a symlink or Windows NTFS junction escaping rootDir.
