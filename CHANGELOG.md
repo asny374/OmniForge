@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.16] - 2026-12-31
+
+### Fixed
+
+- 修复测试夹具在 CI 中因工作目录不可写导致的失败（改用系统临时目录）。
+- GitHub Actions Release 工作流在 Release 已存在时改为上传并覆盖构建产物，确保云端构建的 ZIP 与 SHA256SUMS 附加到 Release。
+
 ## [2.0.15] - 2026-12-30
 
 ### Fixed
