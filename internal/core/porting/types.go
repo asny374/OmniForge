@@ -129,6 +129,8 @@ type BoardRunState struct {
 
 // Board represents one complete visual porting Kanban workspace.
 type Board struct {
+	// Generation distinguishes a new board from a deleted one with the same ID.
+	Generation string `json:"generation,omitempty"`
 	// Revision serializes file saves, independent of recipe Version and SchemaVersion.
 	Revision         uint64         `json:"revision,omitempty"`
 	SchemaVersion    int            `json:"schemaVersion"`

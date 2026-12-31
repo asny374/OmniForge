@@ -26,7 +26,7 @@ func TestBoardFormatAndRevisionGuards(t *testing.T) {
 	if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, legacy) {
 		t.Fatal("read migrated file in place")
 	}
-	if err := store.Delete(b.ID); err != nil {
+	if err := store.Delete(b.ID, b.Revision, b.Generation); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Save(b); err == nil {
@@ -108,7 +108,7 @@ func TestIndependentBoardWritersAndFailedSave(t *testing.T) {
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, raw) {
 		t.Fatal("original lost")
 	}
-	if err := first.Delete(b.ID); err != nil {
+	if err := first.Delete(b.ID, saved.Revision, saved.Generation); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := second.Save(stale); err == nil {

@@ -438,39 +438,24 @@ func (s *Service) RefreshSystemTheme() Response[sysinfo.SystemThemeInfo] {
 // projectLockKey normalizes relative, absolute, short-name, case-variant, and symlink/junction
 // paths (including non-existent leaves whose parent is a symlink) into one canonical lock key.
 func projectLockKey(workTree string) string {
-	trimmed := strings.TrimSpace(workTree)
-	if trimmed == "" {
-		return ""
-	}
-	abs, err := filepath.Abs(filepath.Clean(trimmed))
+	key, err := checkedProjectKey(workTree)
 	if err != nil {
-		abs = filepath.Clean(trimmed)
+		// Non-writing callers also use this key for display and deduplication.
+		return pathIdentity(strings.TrimSpace(workTree))
 	}
-	resolved := resolveSymlinksBestEffort(abs)
-	return pathIdentity(resolved)
+	return key
 }
 
-func resolveSymlinksBestEffort(absPath string) string {
-	if ev, err := filepath.EvalSymlinks(absPath); err == nil && ev != "" {
-		return ev
+func checkedProjectKey(workTree string) (string, error) {
+	path := strings.TrimSpace(workTree)
+	if path == "" {
+		return "", nil
 	}
-	// Walk upward to the deepest existing ancestor, resolve symlinks there, and re-attach the tail.
-	cur := absPath
-	var tail []string
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return absPath
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if ev, err := filepath.EvalSymlinks(cur); err == nil && ev != "" {
-			for i := len(tail) - 1; i >= 0; i-- {
-				ev = filepath.Join(ev, tail[i])
-			}
-			return ev
-		}
+	physical, err := safepath.ResolveForLock(path)
+	if err != nil {
+		return "", apperr.Wrap(apperr.CodeInvalidPath, "无法确认项目的实际路径，已停止写入。", path, err)
 	}
+	return pathIdentity(physical), nil
 }
 
 func (s *Service) releaseProjectLockRef(key string, entry *projectLockEntry) {
@@ -488,7 +473,14 @@ func (s *Service) lockProjectForWrite(workTree string) (func(), error) {
 }
 
 func (s *Service) lockProjectContext(ctx context.Context, workTree string) (func(), error) {
-	key := projectLockKey(workTree)
+	key, err := checkedProjectKey(workTree)
+	if err != nil {
+		return func() {}, err
+	}
+	return s.lockProjectKey(ctx, key)
+}
+
+func (s *Service) lockProjectKey(ctx context.Context, key string) (func(), error) {
 	s.projectMu.Lock()
 	if s.projectLocks == nil {
 		s.projectLocks = make(map[string]*projectLockEntry)
@@ -544,15 +536,18 @@ func (s *Service) lockProjectContext(ctx context.Context, workTree string) (func
 // lockProjectContexts acquires project locks for multiple worktree/output roots in canonical sorted
 // key order (deduplicating aliases) to prevent AB-BA deadlocks when an operation touches multiple roots.
 func (s *Service) lockProjectContexts(ctx context.Context, targets []string) (func(), error) {
-	seen := make(map[string]string, len(targets))
+	seen := make(map[string]bool, len(targets))
 	keys := make([]string, 0, len(targets))
 	for _, raw := range targets {
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
-		k := projectLockKey(raw)
-		if _, ok := seen[k]; !ok {
-			seen[k] = raw
+		k, err := checkedProjectKey(raw)
+		if err != nil {
+			return func() {}, err
+		}
+		if !seen[k] {
+			seen[k] = true
 			keys = append(keys, k)
 		}
 	}
@@ -567,7 +562,7 @@ func (s *Service) lockProjectContexts(ctx context.Context, targets []string) (fu
 		}
 	}
 	for _, k := range keys {
-		u, err := s.lockProjectContext(ctx, seen[k])
+		u, err := s.lockProjectKey(ctx, k)
 		if err != nil {
 			releaseAll()
 			return func() {}, err

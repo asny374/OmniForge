@@ -71,7 +71,7 @@ func (s *Service) SavePortingBoard(board porting.Board) Response[porting.Board] 
 }
 
 // DeletePortingBoard deletes a saved porting Kanban board by ID.
-func (s *Service) DeletePortingBoard(id string) Response[bool] {
+func (s *Service) DeletePortingBoard(id string, revision uint64, generation string) Response[bool] {
 	s.workspaceMu.Lock()
 	defer s.workspaceMu.Unlock()
 	if s.portingStore == nil {
@@ -83,7 +83,7 @@ func (s *Service) DeletePortingBoard(id string) Response[bool] {
 	if running {
 		return errResp[bool](s.logger, "porting", apperr.New(apperr.CodeBlocked, "该移植看板正在执行中，请先取消任务再删除。", id))
 	}
-	if err := s.portingStore.Delete(id); err != nil {
+	if err := s.portingStore.Delete(id, revision, generation); err != nil {
 		return errResp[bool](s.logger, "porting", err)
 	}
 	s.logger.Info("porting", "已删除移植看板", fmt.Sprintf("id=%s", id))

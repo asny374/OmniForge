@@ -55,7 +55,7 @@ func TestV2015_15_ArchiveWorkspaceWorkTreesScansWsDirPartitionsAndDeleteActiveBo
 	svc.portingActiveBoards[boardID] = "task-fake-running"
 	svc.portingRunMu.Unlock()
 
-	delResp := svc.DeletePortingBoard(boardID)
+	delResp := svc.DeletePortingBoard(boardID, created.Data.Revision, created.Data.Generation)
 	if delResp.OK {
 		t.Fatalf("DeletePortingBoard must reject deleting an actively running board")
 	}
@@ -68,7 +68,7 @@ func TestV2015_15_ArchiveWorkspaceWorkTreesScansWsDirPartitionsAndDeleteActiveBo
 	delete(svc.portingActiveBoards, boardID)
 	svc.portingRunMu.Unlock()
 
-	delResp2 := svc.DeletePortingBoard(boardID)
+	delResp2 := svc.DeletePortingBoard(boardID, created.Data.Revision, created.Data.Generation)
 	if !delResp2.OK {
 		t.Fatalf("DeletePortingBoard should succeed once board is idle: %+v", delResp2.Error)
 	}

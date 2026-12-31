@@ -54,7 +54,7 @@ func TestPortingBoardLifecyclePersistsAcrossServiceRestart(t *testing.T) {
 		t.Fatalf("reloaded board mismatch: %+v", got)
 	}
 
-	del := svc2.DeletePortingBoard(board.ID)
+	del := svc2.DeletePortingBoard(board.ID, got.Revision, got.Generation)
 	if !del.OK || !del.Data {
 		t.Fatalf("DeletePortingBoard failed: %+v", del.Error)
 	}

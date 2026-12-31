@@ -98,7 +98,7 @@ func TestRecipeExportStripsPathsAndRoundTripsAfterBoardDelete(t *testing.T) {
 	}
 
 	// Delete original board from store, then import from embedded share text.
-	if err := store.Delete(saved.ID); err != nil {
+	if err := store.Delete(saved.ID, saved.Revision, saved.Generation); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	postText := "酷安同款配方分享：\n" + shareText + "\n直接复制导入 OmniForge！"

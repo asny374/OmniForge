@@ -102,7 +102,8 @@ func TestScriptEditWhileWaitingForProjectLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	edited.Cards[0].Config["command"] = "Write-Output changed"
-	if _, err := store.Save(edited); err != nil {
+	edited, err = store.Save(edited)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := a.checkStored(store, b.ID, card.ID, ""); err == nil {
@@ -112,7 +113,7 @@ func TestScriptEditWhileWaitingForProjectLock(t *testing.T) {
 	if edited.Cards[0].Config["command"] != "Write-Output changed" {
 		t.Fatal("progress clobbered command")
 	}
-	if err := store.Delete(b.ID); err != nil {
+	if err := store.Delete(b.ID, edited.Revision, edited.Generation); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.checkStored(store, b.ID, card.ID, ""); err == nil {

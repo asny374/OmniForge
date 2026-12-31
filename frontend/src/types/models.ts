@@ -2360,6 +2360,7 @@ export interface PortingBoardRunState {
 }
 
 export interface PortingBoard {
+  generation?: string;
   revision?: number;
   schemaVersion: number;
   id: string;

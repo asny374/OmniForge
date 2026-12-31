@@ -163,7 +163,7 @@ interface WailsServiceBinding {
   GetPortingBoard(id: string): Promise<ApiResponse<PortingBoard>>;
   CreatePortingBoard(name: string, portType: string): Promise<ApiResponse<PortingBoard>>;
   SavePortingBoard(board: PortingBoard): Promise<ApiResponse<PortingBoard>>;
-  DeletePortingBoard(id: string): Promise<ApiResponse<boolean>>;
+  DeletePortingBoard(id: string, revision: number, generation: string): Promise<ApiResponse<boolean>>;
   PickPortingInputFile(kind: string): Promise<ApiResponse<string>>;
   InspectPortingInput(sourcePath: string, role: string): Promise<ApiResponse<PortingInputInspection>>;
   UnpackPortingInput(sourcePath: string, role: string): Promise<ApiResponse<string>>;
@@ -1157,7 +1157,8 @@ export const Backend = {
   getPortingBoard: (id: string) => getService().GetPortingBoard(id),
   createPortingBoard: (name: string, portType: string) => getService().CreatePortingBoard(name, portType),
   savePortingBoard: (board: PortingBoard) => getService().SavePortingBoard(board),
-  deletePortingBoard: (id: string) => getService().DeletePortingBoard(id),
+  deletePortingBoard: (id: string, revision: number, generation: string) =>
+    getService().DeletePortingBoard(id, revision, generation),
   pickPortingInputFile: (kind: string) => getService().PickPortingInputFile(kind),
   inspectPortingInput: (sourcePath: string, role: string) => getService().InspectPortingInput(sourcePath, role),
   unpackPortingInput: (sourcePath: string, role: string) => getService().UnpackPortingInput(sourcePath, role),

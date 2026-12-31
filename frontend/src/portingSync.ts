@@ -16,6 +16,52 @@ interface PendingSaveEntry {
   waiters: Array<{ targetSeq: number; waitUntilClean: boolean; resolve: (ok: boolean) => void }>;
 }
 
+// Merge independent edits against the last acknowledged version. Treat
+// ordinary arrays as indivisible, but match board cards by ID, not position.
+const conflict = Symbol('conflicting board edits');
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function mergeValue(base: unknown, draft: unknown, incoming: unknown): unknown {
+  const original = JSON.stringify(base);
+  const local = JSON.stringify(draft);
+  if (local === original) return incoming;
+  const remote = JSON.stringify(incoming);
+  if (remote === original || remote === local) return draft;
+  if (!isRecord(base) || !isRecord(draft) || !isRecord(incoming)) return conflict;
+  const fields = new Map<string, unknown>();
+  for (const key of new Set([...Object.keys(base), ...Object.keys(draft), ...Object.keys(incoming)])) {
+    const value = mergeValue(
+      Object.hasOwn(base, key) ? base[key] : undefined,
+      Object.hasOwn(draft, key) ? draft[key] : undefined,
+      Object.hasOwn(incoming, key) ? incoming[key] : undefined,
+    );
+    if (value === conflict) return conflict;
+    if (value !== undefined) fields.set(key, value);
+  }
+  return Object.fromEntries(fields);
+}
+
+function mergeBoard(base: PortingBoard, draft: PortingBoard, incoming: PortingBoard): PortingBoard | null {
+  if (
+    base.id !== draft.id ||
+    base.id !== incoming.id ||
+    (base.generation && (draft.generation !== base.generation || incoming.generation !== base.generation))
+  )
+    return null;
+  const split = ({ cards, ...fields }: PortingBoard) => ({
+    fields,
+    order: cards.map((card) => card.id),
+    byId: Object.fromEntries(cards.map((card) => [card.id, card])),
+  });
+  const result = mergeValue(split(base), split(draft), split(incoming));
+  if (result === conflict) return null;
+  const { fields, order, byId } = result as ReturnType<typeof split>;
+  return { ...fields, cards: order.map((id) => byId[id]) };
+}
+
 /**
  * Serialized, per-board dirty/version-aware save & sync coordinator for PortingBoard.
  * - Guarantees at most ONE backend save in flight at any time (4.1).
@@ -34,10 +80,24 @@ export class PortingSaveCoordinator {
   private readonly pendingByBoard = new Map<string, PendingSaveEntry>();
   private inFlightBoardId = '';
   private drainPromise: Promise<void> | null = null;
+  private readonly acknowledged = new Map<string, PortingBoard>();
   private host: PortingSaveCoordinatorHost;
 
   constructor(host: PortingSaveCoordinatorHost) {
     this.host = host;
+    for (const board of host.getBoards()) this.remember(board);
+  }
+
+  private remember(board: PortingBoard): void {
+    if (board.revision !== undefined) this.acknowledged.set(board.id, structuredClone(board));
+  }
+
+  // Replay just the original edit. A saved revision, a newly generated
+  // result or an unrelated edit made after the snapshot must survive.
+  public applyHistory(active: PortingBoard, from: PortingBoard, to: PortingBoard): PortingBoard | null {
+    const merged = mergeBoard(from, to, active);
+    if (!merged) this.reportConflict(active);
+    return merged ? structuredClone(merged) : null;
   }
 
   public get isSaving(): boolean {
@@ -85,6 +145,8 @@ export class PortingSaveCoordinator {
 
   public markSynced(boardId: string): void {
     if (!boardId) return;
+    const board = this.host.getBoards().find((item) => item.id === boardId);
+    if (board) this.remember(board);
     this.dirtyBoardIds.delete(boardId);
     this.globalSyncVersion++;
     this.lastSavedVersionByBoard.set(boardId, this.globalSyncVersion);
@@ -107,6 +169,7 @@ export class PortingSaveCoordinator {
     this.host.cancelAutoSaveTimer(boardId);
     this.dirtyBoardIds.delete(boardId);
     this.mutationSeqByBoard.delete(boardId);
+    this.acknowledged.delete(boardId);
     this.lastSavedVersionByBoard.delete(boardId);
     const pending = this.pendingByBoard.get(boardId);
     if (pending) {
@@ -119,6 +182,7 @@ export class PortingSaveCoordinator {
     this.host.cancelAutoSaveTimer();
     this.dirtyBoardIds.clear();
     this.mutationSeqByBoard.clear();
+    this.acknowledged.clear();
     this.lastSavedVersionByBoard.clear();
     this.deletedBoardTombstones.clear();
     this.globalSyncVersion = 0;
@@ -160,6 +224,7 @@ export class PortingSaveCoordinator {
       if (keepLocalIds.has(rb.id) && localById.has(rb.id)) {
         merged.push(localById.get(rb.id)!);
       } else {
+        this.remember(rb);
         merged.push(rb);
       }
     }
@@ -176,23 +241,53 @@ export class PortingSaveCoordinator {
     return merged;
   }
 
-  /**
-   * Handles a backend push (`porting:updated`). When the target board has local unsaved edits or
-   * a save in flight, merges ONLY runner progress fields, bumps board seq so an in-flight save
-   * cannot overwrite the merged status, and schedules a serialized follow-up save.
-   * Ignores delayed pushes for deleted boards (tombstone guard).
-   */
-  public applyPushUpdate(updatedBoard: PortingBoard): void {
-    if (!updatedBoard?.id || this.deletedBoardTombstones.has(updatedBoard.id)) {
-      return;
+  private reportConflict(local: PortingBoard): void {
+    this.host.cancelAutoSaveTimer(local.id);
+    this.host.onSaveError(
+      local,
+      { code: 'OF-STALE', userMessage: '看板有未同步或冲突的修改。已保留草稿，请核对并重新加载。' },
+      true,
+    );
+  }
+
+  private mergeRevision(local: PortingBoard, remote: PortingBoard): boolean {
+    if (remote.revision === undefined) return false;
+    if (remote.revision <= (local.revision ?? 0)) return false;
+    const base = this.acknowledged.get(local.id);
+    const merged =
+      base && base.revision === local.revision && remote.revision === (base.revision ?? 0) + 1
+        ? mergeBoard(base, local, remote)
+        : null;
+    if (!merged) {
+      this.reportConflict(local);
+      return false;
     }
+    this.remember(remote);
+    // Keep the editor's board reference, including for an import in flight.
+    for (const key of Object.keys(local) as (keyof PortingBoard)[]) {
+      if (!Object.hasOwn(merged, key)) delete local[key];
+    }
+    Object.assign(local, merged);
+    return true;
+  }
+
+  /** Reconcile runner pushes and RPC responses without discarding unsaved edits. */
+  public applyPushUpdate(updatedBoard: PortingBoard): void {
+    if (!updatedBoard?.id || this.deletedBoardTombstones.has(updatedBoard.id)) return;
     const boards = this.host.getBoards();
     const idx = boards.findIndex((b) => b.id === updatedBoard.id);
-    if (idx >= 0 && (updatedBoard.revision ?? 0) < (boards[idx].revision ?? 0)) return;
+    const local = boards[idx];
+    if (local && (updatedBoard.revision ?? 0) < (local.revision ?? 0)) return;
+    if (local?.generation && updatedBoard.generation !== local.generation) {
+      this.reportConflict(local);
+      return;
+    }
     if (this.isBoardBusyOrDirty(updatedBoard.id)) {
-      const local = idx >= 0 ? boards[idx] : null;
-      if (local) {
-        if (!this.acceptNextRevision(local, updatedBoard)) return;
+      if (!local) return;
+      if (updatedBoard.revision !== undefined) {
+        if (!this.mergeRevision(local, updatedBoard)) return;
+      } else {
+        // Unversioned events cannot safely advance the draft's base.
         local.runState = updatedBoard.runState;
         for (const remoteCard of updatedBoard.cards) {
           const lc = local.cards.find((c) => c.id === remoteCard.id);
@@ -202,36 +297,16 @@ export class PortingSaveCoordinator {
             if (remoteCard.snapshotId) lc.snapshotId = remoteCard.snapshotId;
           }
         }
-        this.markDirty(local.id);
-        this.host.scheduleAutoSave(local.id);
       }
+      this.markDirty(local.id);
+      this.host.scheduleAutoSave(local.id);
       return;
     }
-    if (idx >= 0) {
-      boards[idx] = updatedBoard;
-    } else {
-      boards.unshift(updatedBoard);
-    }
+    this.remember(updatedBoard);
+    if (idx >= 0) boards[idx] = updatedBoard;
+    else boards.unshift(updatedBoard);
     this.globalSyncVersion++;
     this.lastSavedVersionByBoard.set(updatedBoard.id, this.globalSyncVersion);
-  }
-
-  // A skipped revision may contain another window's edits. Merging only
-  // status fields would silently rebase a dirty draft onto unknown changes.
-  private acceptNextRevision(local: PortingBoard, remote: PortingBoard): boolean {
-    if (remote.revision === undefined) return true;
-    if (remote.revision < (local.revision ?? 0)) return false;
-    if (remote.revision > (local.revision ?? 0) + 1) {
-      this.host.cancelAutoSaveTimer(local.id);
-      this.host.onSaveError(
-        local,
-        { code: 'OF-STALE', userMessage: '看板有未同步的其他修改，请保留本地编辑并重新加载后再保存。' },
-        true,
-      );
-      return false;
-    }
-    local.revision = remote.revision;
-    return true;
   }
 
   /**
@@ -250,10 +325,11 @@ export class PortingSaveCoordinator {
       return serverBoard.cards.length;
     }
     const local = boards[idx];
-    if (!this.acceptNextRevision(local, serverBoard)) return 0;
     const existingIds = new Set(local.cards.map((c) => c.id));
     const added = serverBoard.cards.filter((c) => !existingIds.has(c.id));
-    if (added.length > 0) {
+    if (serverBoard.revision !== undefined) {
+      if (!this.mergeRevision(local, serverBoard)) return 0;
+    } else if (added.length > 0) {
       local.cards = [...local.cards, ...added];
     }
     const editedDuringImport = this.getBoardSeq(targetBoardId) !== seqBeforeImport || this.isBoardDirty(targetBoardId);
@@ -394,6 +470,8 @@ export class PortingSaveCoordinator {
       return;
     }
 
+    const previous = this.acknowledged.get(boardId);
+    if ((res.data.revision ?? 0) >= (previous?.revision ?? 0)) this.remember(res.data);
     const latestSeq = this.getBoardSeq(boardId);
     this.globalSyncVersion++;
     this.lastSavedVersionByBoard.set(boardId, this.globalSyncVersion);
@@ -411,7 +489,11 @@ export class PortingSaveCoordinator {
     // The next queued payload must build on the acknowledged revision, even
     // when the editor already contains changes newer than the response.
     const edited = this.host.getBoards().find((b) => b.id === boardId);
-    if (edited && (res.data.revision ?? 0) > (edited.revision ?? 0)) edited.revision = res.data.revision;
+    if (edited && (res.data.revision ?? 0) > (edited.revision ?? 0)) {
+      edited.revision = res.data.revision;
+      edited.generation = res.data.generation;
+      edited.updatedAt = res.data.updatedAt;
+    }
 
     // Board was edited while the save was in flight: keep dirty, resolve only non-waitUntilClean
     // waiters whose targetSeq <= seqAtStart, and re-queue remaining waiters (plus latest state) for immediate follow-up save!

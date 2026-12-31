@@ -681,9 +681,7 @@ export function bindPortingShareModalEvents(app: OmniForgeApp, root: HTMLElement
     app.portingLastExport = res.data;
     app.portingShareSummary = '';
     if (res.data.board) {
-      const idx = app.portingBoards.findIndex((b) => b.id === res.data.board!.id);
-      if (idx >= 0) app.portingBoards[idx] = res.data.board;
-      app.portingSync.markSynced(res.data.board.id);
+      app.portingSync.applyPushUpdate(res.data.board);
     }
     app.showNotice(`已生成配方分享码与分享图（v${res.data.recipe.version}）。`);
     app.render();

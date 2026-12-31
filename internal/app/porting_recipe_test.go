@@ -78,7 +78,7 @@ func TestServicePortingTemplatesRecipesAndReleaseNotes(t *testing.T) {
 	}
 
 	// Delete board, preview diff, then import back from ShareText
-	if delRes := svc.DeletePortingBoard(board.ID); !delRes.OK {
+	if delRes := svc.DeletePortingBoard(board.ID, expRes.Data.Board.Revision, expRes.Data.Board.Generation); !delRes.OK {
 		t.Fatalf("DeletePortingBoard failed: %+v", delRes.Error)
 	}
 	prevRes := svc.PreviewPortingRecipeImport("", expRes.Data.ShareText)
