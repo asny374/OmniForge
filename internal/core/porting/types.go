@@ -129,6 +129,8 @@ type BoardRunState struct {
 
 // Board represents one complete visual porting Kanban workspace.
 type Board struct {
+	// Revision serializes file saves, independent of recipe Version and SchemaVersion.
+	Revision         uint64         `json:"revision,omitempty"`
 	SchemaVersion    int            `json:"schemaVersion"`
 	ID               string         `json:"id"`
 	Name             string         `json:"name"`

@@ -188,9 +188,11 @@ export class PortingSaveCoordinator {
     }
     const boards = this.host.getBoards();
     const idx = boards.findIndex((b) => b.id === updatedBoard.id);
+    if (idx >= 0 && (updatedBoard.revision ?? 0) < (boards[idx].revision ?? 0)) return;
     if (this.isBoardBusyOrDirty(updatedBoard.id)) {
       const local = idx >= 0 ? boards[idx] : null;
       if (local) {
+        if (!this.acceptNextRevision(local, updatedBoard)) return;
         local.runState = updatedBoard.runState;
         for (const remoteCard of updatedBoard.cards) {
           const lc = local.cards.find((c) => c.id === remoteCard.id);
@@ -214,6 +216,24 @@ export class PortingSaveCoordinator {
     this.lastSavedVersionByBoard.set(updatedBoard.id, this.globalSyncVersion);
   }
 
+  // A skipped revision may contain another window's edits. Merging only
+  // status fields would silently rebase a dirty draft onto unknown changes.
+  private acceptNextRevision(local: PortingBoard, remote: PortingBoard): boolean {
+    if (remote.revision === undefined) return true;
+    if (remote.revision < (local.revision ?? 0)) return false;
+    if (remote.revision > (local.revision ?? 0) + 1) {
+      this.host.cancelAutoSaveTimer(local.id);
+      this.host.onSaveError(
+        local,
+        { code: 'OF-STALE', userMessage: '看板有未同步的其他修改，请保留本地编辑并重新加载后再保存。' },
+        true,
+      );
+      return false;
+    }
+    local.revision = remote.revision;
+    return true;
+  }
+
   /**
    * Merges newly imported single card(s) returned by backend into the local board without
    * overwriting local edits on other cards.
@@ -230,6 +250,7 @@ export class PortingSaveCoordinator {
       return serverBoard.cards.length;
     }
     const local = boards[idx];
+    if (!this.acceptNextRevision(local, serverBoard)) return 0;
     const existingIds = new Set(local.cards.map((c) => c.id));
     const added = serverBoard.cards.filter((c) => !existingIds.has(c.id));
     if (added.length > 0) {
@@ -386,6 +407,11 @@ export class PortingSaveCoordinator {
       for (const w of pending.waiters) w.resolve(true);
       return;
     }
+
+    // The next queued payload must build on the acknowledged revision, even
+    // when the editor already contains changes newer than the response.
+    const edited = this.host.getBoards().find((b) => b.id === boardId);
+    if (edited && (res.data.revision ?? 0) > (edited.revision ?? 0)) edited.revision = res.data.revision;
 
     // Board was edited while the save was in flight: keep dirty, resolve only non-waitUntilClean
     // waiters whose targetSeq <= seqAtStart, and re-queue remaining waiters (plus latest state) for immediate follow-up save!

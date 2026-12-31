@@ -112,7 +112,10 @@ func (s *Service) withPropFile(workTree, filePath string, action func(*propedit.
 	if err != nil {
 		return errResp[propedit.Snapshot](s.logger, "prop", err)
 	}
-	unlock := s.lockProject(project.WorkTree)
+	unlock, writeErr := s.lockProjectForWrite(project.WorkTree)
+	if writeErr != nil {
+		return errResp[propedit.Snapshot](s.logger, "project", writeErr)
+	}
 	defer unlock()
 	if !filepath.IsAbs(filePath) {
 		if !filepath.IsLocal(filePath) {

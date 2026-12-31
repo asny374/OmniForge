@@ -37,7 +37,10 @@ func (s *Service) ExportExt4Layout(workTree, filePath, expected, source string) 
 	if err != nil {
 		return errResp[string](s.logger, tag, err)
 	}
-	unlock := s.lockProject(project.WorkTree)
+	unlock, writeErr := s.lockProjectForWrite(project.WorkTree)
+	if writeErr != nil {
+		return errResp[string](s.logger, "project", writeErr)
+	}
 	defer unlock()
 	bundle, err := fsctx.Load(project.ContextDir)
 	if err != nil {

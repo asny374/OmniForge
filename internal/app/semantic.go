@@ -95,7 +95,10 @@ func (s *Service) ReplaceWorkTreeBootAnimation(workTree, targetRelPath, replacem
 	if err != nil {
 		return errResp[semantic.ReplaceResult](s.logger, "semantic", err)
 	}
-	unlock := s.lockProject(canonTree)
+	unlock, writeErr := s.lockProjectForWrite(canonTree)
+	if writeErr != nil {
+		return errResp[semantic.ReplaceResult](s.logger, "project", writeErr)
+	}
 	defer unlock()
 	res, err := semantic.ReplaceBootAnimation(canonTree, targetRelPath, replacementZipPath, enforceStore)
 	if err != nil {
@@ -117,7 +120,10 @@ func (s *Service) ReplaceWorkTreeFont(workTree, targetRelPath, replacementFontPa
 	if err != nil {
 		return errResp[semantic.ReplaceResult](s.logger, "semantic", err)
 	}
-	unlock := s.lockProject(canonTree)
+	unlock, writeErr := s.lockProjectForWrite(canonTree)
+	if writeErr != nil {
+		return errResp[semantic.ReplaceResult](s.logger, "project", writeErr)
+	}
 	defer unlock()
 	res, err := semantic.ReplaceFont(canonTree, targetRelPath, replacementFontPath)
 	if err != nil {
@@ -139,7 +145,10 @@ func (s *Service) ReplaceWorkTreeImage(workTree, targetRelPath, replacementImgPa
 	if err != nil {
 		return errResp[semantic.ReplaceResult](s.logger, "semantic", err)
 	}
-	unlock := s.lockProject(canonTree)
+	unlock, writeErr := s.lockProjectForWrite(canonTree)
+	if writeErr != nil {
+		return errResp[semantic.ReplaceResult](s.logger, "project", writeErr)
+	}
 	defer unlock()
 	res, err := semantic.ReplaceImage(canonTree, targetRelPath, replacementImgPath)
 	if err != nil {
@@ -258,7 +267,10 @@ func (s *Service) StripRedundantOdex(workTree string, relPaths []string) Respons
 	if err != nil {
 		return errResp[semantic.OdexStripResult](s.logger, "semantic", err)
 	}
-	unlock := s.lockProject(canonTree)
+	unlock, writeErr := s.lockProjectForWrite(canonTree)
+	if writeErr != nil {
+		return errResp[semantic.OdexStripResult](s.logger, "project", writeErr)
+	}
 	defer unlock()
 	res, err := semantic.StripRedundantOdex(canonTree, relPaths)
 	if err != nil {

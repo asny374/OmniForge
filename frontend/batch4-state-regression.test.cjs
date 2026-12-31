@@ -59,10 +59,11 @@ async function test4_1_SerializedSaveQueueAndFailureReceipt() {
       const idx = callIdx++;
       inFlight++;
       if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+      if (idx === 1) assert.equal(payload.revision, 1, 'second save must use the first acknowledged revision');
       savedPayloads.push(payload.cards[0].config.path);
       try {
         await gates[idx].promise;
-        return { ok: true, data: payload };
+        return { ok: true, data: { ...payload, revision: idx + 1 } };
       } finally {
         inFlight--;
       }
@@ -691,7 +692,32 @@ async function test4_6_AsyncContextGuardsAndSchemeDraftAndSerialDiag() {
   assert.equal(devApp.devForceADBDiag, null, 'switching serial must clear stale forceADB diagnosis');
 }
 
+function testRevisionGapAndImportedCard() {
+  const { PortingSaveCoordinator } = loadTs('src/portingSync.ts');
+  const local = { ...makeBoard('b1', 'draft'), revision: 1 };
+  const errors = [];
+  let scheduled = 0;
+  const sync = new PortingSaveCoordinator({
+    getBoards: () => [local],
+    onSaveError: (_board, error) => errors.push(error.code),
+    scheduleAutoSave: () => scheduled++,
+    cancelAutoSaveTimer: () => {},
+  });
+  const seq = sync.markDirty(local.id);
+  sync.applyPushUpdate({ ...makeBoard('b1', 'other window'), revision: 3 });
+  assert.equal(local.revision, 1);
+  assert.equal(local.name, 'draft');
+  assert.equal(sync.isBoardDirty('b1'), true);
+  assert.equal(scheduled, 0);
+  assert.deepEqual(errors, ['OF-STALE']);
+  const imported = { ...makeBoard('b1', 'draft', [{ id: 'extra', config: {} }]), revision: 2 };
+  assert.equal(sync.mergeImportedSingleCard('b1', imported, seq), 1);
+  assert.equal(local.revision, 2);
+  assert.equal(scheduled, 1);
+}
+
 (async () => {
+  testRevisionGapAndImportedCard();
   await test4_1_SerializedSaveQueueAndFailureReceipt();
   await test4_2_WaitUntilCleanAndEditDuringAwait();
   await test4_3_ListResponseVersionGuardAndInactiveDirtyBoard();

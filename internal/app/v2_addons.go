@@ -374,7 +374,10 @@ func (s *Service) AutoFixCrossFSFstab(fstabRootDir, partitionName, targetFS stri
 	if apply {
 		s.workspaceMu.RLock()
 		defer s.workspaceMu.RUnlock()
-		unlock := s.lockProject(fstabRootDir)
+		unlock, writeErr := s.lockProjectForWrite(fstabRootDir)
+		if writeErr != nil {
+			return errResp[CrossFSFstabFixResult](s.logger, "project", writeErr)
+		}
 		defer unlock()
 	}
 	targetFS = strings.ToLower(strings.TrimSpace(targetFS))
@@ -708,7 +711,10 @@ func (s *Service) ScanWorkTreeDebugFlags(workTree string) Response[forceadb.Debu
 func (s *Service) CleanWorkTreeDebugFlags(workTree string) Response[forceadb.DebugCleanReport] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
-	unlock := s.lockProject(workTree)
+	unlock, writeErr := s.lockProjectForWrite(workTree)
+	if writeErr != nil {
+		return errResp[forceadb.DebugCleanReport](s.logger, "project", writeErr)
+	}
 	defer unlock()
 	rep, err := forceadb.ScanOrCleanDebugFlags(workTree, true)
 	if err != nil {
