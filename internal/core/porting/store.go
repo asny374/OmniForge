@@ -56,7 +56,6 @@ func safeBoardFileName(id string) (string, error) {
 	return trimmed + ".json", nil
 }
 
-// List loads all valid boards from disk ordered by UpdatedAt descending (newest first).
 func checkBoardSchema(b Board) error {
 	// The original unversioned format (0) is migrated by NormalizeBoard.
 	if b.SchemaVersion < 0 || b.SchemaVersion > CurrentSchemaVersion {
@@ -85,6 +84,7 @@ func decodeBoard(raw []byte, file string) (Board, error) {
 	return b, nil
 }
 
+// List loads valid boards, newest first.
 func (s *Store) List() ([]Board, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -173,7 +173,7 @@ func (s *Store) Save(b Board) (Board, error) {
 		if decodeErr != nil {
 			return Board{}, decodeErr
 		}
-		if old.Revision != b.Revision {
+		if old.Generation != b.Generation || old.Revision != b.Revision {
 			return Board{}, apperr.New(apperr.CodeBlocked, "看板已被其他窗口修改，请重新加载后再保存。", b.ID)
 		}
 	} else if !os.IsNotExist(err) || b.Revision != 0 {
@@ -181,6 +181,11 @@ func (s *Store) Save(b Board) (Board, error) {
 	}
 	if b.Revision >= 1<<53-1 {
 		return Board{}, apperr.New(apperr.CodeBlocked, "看板修订号超出可用范围。", b.ID)
+	}
+	// Assign on creation (including clones) and on the first successful
+	// save of a legacy board. Never reuse a caller-provided identity.
+	if b.Revision == 0 || b.Generation == "" {
+		b.Generation = NewID("gen")
 	}
 	b.Revision++
 	b.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
@@ -236,8 +241,9 @@ func (s *Store) CreateBlank(name string, portType PortType) (Board, error) {
 	return s.Save(b)
 }
 
-// Delete removes a board JSON file from disk.
-func (s *Store) Delete(id string) error {
+// Delete only removes the board the editor actually saw. The read,
+// version check and deletion share the same process lock as Save.
+func (s *Store) Delete(id string, revision uint64, generation string) error {
 	fname, err := safeBoardFileName(id)
 	if err != nil {
 		return err
@@ -250,7 +256,18 @@ func (s *Store) Delete(id string) error {
 		return lockErr
 	}
 	defer unlock()
-	if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+	raw, err := os.ReadFile(full)
+	if err != nil {
+		return apperr.Wrap(apperr.CodeStateSaveFailed, "看板已删除或无法读取，请重新加载。", full, err)
+	}
+	current, err := decodeBoard(raw, full)
+	if err != nil {
+		return err
+	}
+	if current.Generation != generation || current.Revision != revision {
+		return apperr.New(apperr.CodeBlocked, "看板已被其他窗口修改，请重新加载后再删除。", id)
+	}
+	if err := os.Remove(full); err != nil {
 		return apperr.Wrap(apperr.CodeStateSaveFailed, "删除移植看板失败。", full, err)
 	}
 	return nil

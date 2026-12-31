@@ -394,8 +394,8 @@ export class OmniForgeApp {
   public portingELFReport: ELFDependencyReport | null = null;
   public droppedFileRecommendation: DropRecommendation | null = null;
   public recentFiles: RecentFileItem[] = [];
-  public portingUndoStack: string[] = [];
-  public portingRedoStack: string[] = [];
+  public portingUndoStack: Array<{ before: PortingBoard; after: PortingBoard }> = [];
+  public portingRedoStack: Array<{ before: PortingBoard; after: PortingBoard }> = [];
   public portingPropGroupFilter = '';
   public portingPropSearch = '';
   public portingPropConflictsOnly = false;
@@ -1986,12 +1986,13 @@ export class OmniForgeApp {
   public mutateActivePortingBoard(mutator: (board: PortingBoard) => void, recordUndo = true): void {
     const active = this.getActivePortingBoard();
     if (!active) return;
-    if (recordUndo) {
-      this.portingUndoStack.push(JSON.stringify(active));
+    const before = recordUndo ? structuredClone(active) : null;
+    mutator(active);
+    if (before) {
+      this.portingUndoStack.push({ before, after: structuredClone(active) });
       if (this.portingUndoStack.length > 40) this.portingUndoStack.shift();
       this.portingRedoStack = [];
     }
-    mutator(active);
     this.markPortingBoardDirty(active.id);
     this.portingConfirmDeleteId = '';
     this.render();
@@ -2072,9 +2073,11 @@ export class OmniForgeApp {
   public undoPortingBoard(): void {
     const active = this.getActivePortingBoard();
     if (!active || this.portingUndoStack.length === 0) return;
-    const prevRaw = this.portingUndoStack.pop()!;
-    this.portingRedoStack.push(JSON.stringify(active));
-    const prev = JSON.parse(prevRaw) as PortingBoard;
+    const step = this.portingUndoStack.at(-1)!;
+    const prev = this.portingSync.applyHistory(active, step.after, step.before);
+    if (!prev) return;
+    this.portingUndoStack.pop();
+    this.portingRedoStack.push(step);
     const idx = this.portingBoards.findIndex((b) => b.id === active.id);
     if (idx >= 0) this.portingBoards[idx] = prev;
     if (this.portingSelectedCardId && !prev.cards.some((c) => c.id === this.portingSelectedCardId)) {
@@ -2088,9 +2091,11 @@ export class OmniForgeApp {
   public redoPortingBoard(): void {
     const active = this.getActivePortingBoard();
     if (!active || this.portingRedoStack.length === 0) return;
-    const nextRaw = this.portingRedoStack.pop()!;
-    this.portingUndoStack.push(JSON.stringify(active));
-    const next = JSON.parse(nextRaw) as PortingBoard;
+    const step = this.portingRedoStack.at(-1)!;
+    const next = this.portingSync.applyHistory(active, step.before, step.after);
+    if (!next) return;
+    this.portingRedoStack.pop();
+    this.portingUndoStack.push(step);
     const idx = this.portingBoards.findIndex((b) => b.id === active.id);
     if (idx >= 0) this.portingBoards[idx] = next;
     this.markPortingBoardDirty(active.id);
@@ -2144,7 +2149,9 @@ export class OmniForgeApp {
         if (!(await this.ensureActivePortingBoardSaved('删除看板'))) {
           return;
         }
-        const res = await Backend.deletePortingBoard(active.id);
+        const current = this.getActivePortingBoard();
+        if (!current || current.id !== active.id || this.portingSync.isBoardBusyOrDirty(active.id)) return;
+        const res = await Backend.deletePortingBoard(current.id, current.revision ?? 0, current.generation ?? '');
         if (!res.ok) {
           if (res.error) this.showError(res.error);
           return;

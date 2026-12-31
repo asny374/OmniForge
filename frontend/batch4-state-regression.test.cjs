@@ -716,7 +716,58 @@ function testRevisionGapAndImportedCard() {
   assert.equal(scheduled, 1);
 }
 
+async function testVersionedEditsAndHistory() {
+  const { PortingSaveCoordinator } = loadTs('src/portingSync.ts');
+  const initial = {
+    ...makeBoard('b', 'original', [{ id: 'notes', status: 'configured', config: { model: 'test' } }]),
+    generation: 'gen-a',
+    revision: 1,
+  };
+  const boards = [structuredClone(initial)];
+  const errors = [];
+  const sync = new PortingSaveCoordinator({
+    getBoards: () => boards,
+    onSaveError: (_board, error) => errors.push(error.code),
+    cancelAutoSaveTimer: () => {},
+    scheduleAutoSave: () => {},
+    saveToBackend: async (payload) => ({ ok: true, data: { ...payload, revision: payload.revision + 1 } }),
+    onSaveSuccess: () => {},
+  });
+  boards[0].name = 'my draft';
+  const edited = structuredClone(boards[0]);
+  sync.markDirty('b');
+  const generated = structuredClone(initial);
+  generated.revision = 2;
+  generated.cards[0].config.generatedText = 'new output';
+  generated.cards[0].status = 'succeeded';
+  generated.cards[0].subtitle = 'finished';
+  sync.applyPushUpdate(generated);
+  assert.equal(await sync.saveBoard('b'), true);
+  assert.equal(boards[0].name, 'my draft');
+  assert.deepEqual(boards[0].cards, generated.cards);
+  assert.equal(boards[0].revision, 3);
+  const undone = sync.applyHistory(boards[0], edited, initial);
+  assert.equal(undone.name, 'original');
+  assert.equal(undone.revision, 3);
+  assert.deepEqual(undone.cards, generated.cards);
+  assert.deepEqual(sync.applyHistory(undone, initial, edited), boards[0]);
+  assert.deepEqual(errors, []);
+  boards[0].cards[0].config.generatedText = 'personal correction';
+  sync.markDirty('b');
+  const conflicting = structuredClone(generated);
+  conflicting.revision = 4;
+  conflicting.cards[0].config.generatedText = 'runner update';
+  sync.applyPushUpdate(conflicting);
+  assert.equal(boards[0].revision, 3);
+  assert.equal(boards[0].cards[0].config.generatedText, 'personal correction');
+  assert.deepEqual(errors, ['OF-STALE']);
+  sync.applyPushUpdate({ ...conflicting, generation: 'gen-b' });
+  assert.equal(boards[0].generation, 'gen-a');
+  assert.equal(sync.isBoardDirty('b'), true);
+}
+
 (async () => {
+  await testVersionedEditsAndHistory();
   testRevisionGapAndImportedCard();
   await test4_1_SerializedSaveQueueAndFailureReceipt();
   await test4_2_WaitUntilCleanAndEditDuringAwait();

@@ -33,6 +33,42 @@ func resolveRealPathWithAncestors(absPath string) (string, error) {
 	}
 }
 
+// ResolveForLock returns the physical path of the nearest existing
+// ancestor plus any not-yet-created suffix. Never use an unresolved
+// alias as a second identity for a writer lock.
+func ResolveForLock(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	cur := abs
+	for {
+		_, err = os.Lstat(cur)
+		if err == nil {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if !os.IsNotExist(err) || parent == cur {
+			return "", err
+		}
+		cur = parent
+	}
+	resolved, err := resolveRealPathPlatform(cur)
+	if err != nil {
+		return "", err
+	}
+	// On Windows EvalSymlinks may return the original junction if the
+	// final path could not be obtained from the handle.
+	if err := CheckNoLinks(resolved); err != nil {
+		return "", err
+	}
+	tail, err := filepath.Rel(cur, abs)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolved, tail), nil
+}
+
 // checkRootNotReparse verifies that rootDir itself (if it exists) is not a symlink or Windows NTFS junction.
 func checkRootNotReparse(absRoot string) error {
 	fi, lErr := os.Lstat(absRoot)

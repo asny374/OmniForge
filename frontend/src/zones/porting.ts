@@ -1160,17 +1160,18 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
       if (!window.confirm('确定回滚到该卡片执行前的快照吗？本步骤改动的文件将被恢复。')) return;
       await app.busyOps.run('porting:rollback', async () => {
         app.render();
+        if (!(await app.ensureActivePortingBoardSaved('回滚快照'))) return;
+        if (app.getActivePortingBoard()?.id !== active.id) return;
         const res = await Backend.rollbackPortingSnapshot(active.id, snapId);
         if (!res.ok || !res.data) {
           if (res.error) app.showError(res.error);
           return;
         }
-        app.portingSync.clearBoard(res.data.id);
-        const idx = app.portingBoards.findIndex((b) => b.id === res.data.id);
-        if (idx >= 0) app.portingBoards[idx] = res.data;
-        app.portingSync.markSynced(res.data.id);
-        app.portingUndoStack = [];
-        app.portingRedoStack = [];
+        app.portingSync.applyPushUpdate(res.data);
+        if (app.getActivePortingBoard()?.id === active.id && !app.portingSync.isBoardBusyOrDirty(active.id)) {
+          app.portingUndoStack = [];
+          app.portingRedoStack = [];
+        }
         app.showNotice('已回滚到该卡片执行前快照（外部用户文件未受影响）。');
       });
       app.render();
