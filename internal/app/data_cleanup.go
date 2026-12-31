@@ -161,7 +161,7 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 		if s.logger.IsActiveFile(c.path) || safepath.EnsureSafeTarget(logDir, c.path) != nil {
 			continue
 		}
-		if err := os.Remove(c.path); err == nil {
+		if err := applog.RemoveInactiveLog(c.path); err == nil {
 			removed++
 			freed += c.size
 		}
@@ -175,7 +175,12 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 	} {
 		for _, c := range s.collectRetentionCandidates(target.dir, cutoff, keepLatest, target.protectProjectBaselines) {
 			var err error
-			if c.isDir {
+			if !target.protectProjectBaselines {
+				if s.activeCapture(c.path) || !isCapturedLog(filepath.Base(c.path)) {
+					continue
+				}
+				err = applog.RemoveInactiveLog(c.path)
+			} else if c.isDir {
 				err = os.RemoveAll(c.path)
 			} else {
 				err = os.Remove(c.path)
@@ -221,6 +226,9 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 
 // Count active and retained logs, but never recurse into unrelated user data.
 func measureLogUsage(dir string, owned func(string) bool) (int64, int) {
+	if safepath.CheckNoLinks(dir) != nil {
+		return 0, 0
+	}
 	var size int64
 	var count int
 	entries, err := os.ReadDir(dir)
@@ -231,7 +239,7 @@ func measureLogUsage(dir string, owned func(string) bool) (int64, int) {
 		if !entry.Type().IsRegular() || !owned(entry.Name()) || safepath.EnsureSafeTarget(dir, filepath.Join(dir, entry.Name())) != nil {
 			continue
 		}
-		if info, err := entry.Info(); err == nil {
+		if info, err := applog.LogFileInfo(filepath.Join(dir, entry.Name())); err == nil {
 			size += info.Size()
 			count++
 		}
@@ -259,6 +267,9 @@ func (s *Service) inspectLogBucket(logDir string, cutoff time.Time, retentionDay
 }
 
 func (s *Service) collectLogCleanupCandidates(logDir string, cutoff time.Time) []cleanupCandidate {
+	if safepath.CheckNoLinks(logDir) != nil {
+		return nil
+	}
 	entries, err := os.ReadDir(logDir)
 	if err != nil {
 		return nil
@@ -296,7 +307,7 @@ func (s *Service) inspectSimpleDirBucket(id, label, dir string, cutoff time.Time
 	if protectProjectBaselines {
 		totalBytes, fileCount = measureCleanupDirUsage(dir)
 	} else {
-		totalBytes, fileCount = measureLogUsage(dir, capturedLogName.MatchString)
+		totalBytes, fileCount = measureLogUsage(dir, isCapturedLog)
 	}
 	cands := s.collectRetentionCandidates(dir, cutoff, keepLatest, protectProjectBaselines)
 	var cleanBytes int64
@@ -317,27 +328,40 @@ func (s *Service) inspectSimpleDirBucket(id, label, dir string, cutoff time.Time
 	}
 }
 
-var capturedLogName = regexp.MustCompile("^logcat-.+-[0-9]{8}-[0-9]{6}\\.[0-9]{3}-[0-9]+\\.log$")
+var capturedLogName = regexp.MustCompile("^logcat-.+-([0-9]{8}-[0-9]{6}\\.[0-9]{3})-[0-9]+\\.log$")
+
+func isCapturedLog(name string) bool {
+	parts := capturedLogName.FindStringSubmatch(name)
+	if parts == nil {
+		return false
+	}
+	_, err := time.Parse("20060102-150405.000", parts[1])
+	return err == nil
+}
+
+func (s *Service) activeCapture(path string) bool {
+	if s.devLog == nil {
+		return false
+	}
+	s.devLog.mu.Lock()
+	defer s.devLog.mu.Unlock()
+	return s.devLog.capturing && strings.EqualFold(path, s.devLog.sourceFile)
+}
 
 func (s *Service) collectRetentionCandidates(dir string, cutoff time.Time, keepLatest int, protectProjectBaselines bool) []cleanupCandidate {
+	if !protectProjectBaselines && safepath.CheckNoLinks(dir) != nil {
+		return nil
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
-	}
-	var active string
-	if !protectProjectBaselines && s.devLog != nil {
-		s.devLog.mu.Lock()
-		if s.devLog.capturing {
-			active = s.devLog.sourceFile
-		}
-		s.devLog.mu.Unlock()
 	}
 	items := make([]cleanupCandidate, 0, len(entries))
 	for _, de := range entries {
 		if !protectProjectBaselines {
 			// This bucket only owns raw files created by StartDeviceLogCapture.
 			path := filepath.Join(dir, de.Name())
-			if !de.Type().IsRegular() || !capturedLogName.MatchString(de.Name()) || strings.EqualFold(path, active) || safepath.EnsureSafeTarget(dir, path) != nil {
+			if !de.Type().IsRegular() || !isCapturedLog(de.Name()) || s.activeCapture(path) || safepath.EnsureSafeTarget(dir, path) != nil {
 				continue
 			}
 		}

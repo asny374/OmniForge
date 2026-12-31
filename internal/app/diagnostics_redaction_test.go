@@ -31,6 +31,27 @@ func TestDiagnosticBundlePreviewAndRedaction(t *testing.T) {
 		t.Fatalf("NewService failed: %v", err)
 	}
 	defer svc.Shutdown(context.Background())
+	const marker = "TEST_ONLY_CREDENTIAL_846"
+	svc.logger.LogWithMeta(applog.EntryMeta{Caller: "view.js?token=" + marker, TaskID: "api_key=" + marker, Source: "secret=" + marker}, applog.LevelInfo, "token="+marker, "", "redaction-control", `{"password":"escaped \"`+marker+`"}`)
+	svc.logger.LogToolCall("example", []string{"--password=contains spaces " + marker, "--client-secret", marker}, 0, 0, "")
+	svc.logger.Info("example", "Cookie: session="+marker+"; expires=tomorrow", "client_secret="+marker)
+	paths := svc.logger.RecentLogFiles()
+	if len(paths) == 0 {
+		t.Fatal("missing application log")
+	}
+	rawLog, err := os.ReadFile(paths[0])
+	if err != nil || !strings.Contains(string(rawLog), "redaction-control") || strings.Contains(string(rawLog), marker) {
+		t.Fatalf("unexpected disk redaction: %v", err)
+	}
+	usage := svc.InspectDataCleanup()
+	if !usage.OK || usage.Data.Buckets[0].SizeBytes != int64(len(rawLog)) {
+		t.Fatal("active log size is stale")
+	}
+	// A pre-upgrade file must receive the same filtering on export.
+	oldName := "omniforge-2025-01-10.011.log"
+	if err := os.WriteFile(filepath.Join(svc.logger.LogDir(), oldName), []byte("legacy --password "+marker+"\nCookie: session="+marker), 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	secretHomePath := filepath.Join(homeDir, "Documents", "private-rom.tgz")
 	secretProjectPath := filepath.Join(svc.settingsMgr.Get().Paths.ProjectsDir, "sample-project")
@@ -76,6 +97,9 @@ func TestDiagnosticBundlePreviewAndRedaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(raw)
+		if strings.Contains(text, marker) {
+			t.Fatalf("credential leaked into %s", f.Name)
+		}
 
 		// User home directory must never leak verbatim in any exported file.
 		if strings.Contains(strings.ToLower(text), strings.ToLower(filepath.Clean(homeDir))) {
@@ -108,6 +132,9 @@ func TestDiagnosticBundlePreviewAndRedaction(t *testing.T) {
 	}
 
 	slices.Sort(actualFiles)
+	if !slices.Contains(actualFiles, "logs/"+oldName) {
+		t.Fatal("missing legacy fixture")
+	}
 	expectedFiles := slices.Clone(prevResp.Data.Files)
 	slices.Sort(expectedFiles)
 	if !slices.Equal(actualFiles, expectedFiles) {

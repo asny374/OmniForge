@@ -72,6 +72,8 @@ func TestDataCleanupCleansExpiredOnlyAndPreservesProtectedData(t *testing.T) {
 		filepath.Join(dataRoot, "logs", "notes.txt"),
 		filepath.Join(dataRoot, "logs", "other.log"),
 		filepath.Join(dataRoot, "device-logs", "user.log"),
+		filepath.Join(dataRoot, "device-logs", "logcat-personal-20250230-010101.123-100.log"),
+		filepath.Join(dataRoot, "device-logs", "logcat-personal-20250228-256199.123-101.log"),
 		filepath.Join(dataRoot, "device-logs", "custom", "important.txt"),
 	}
 	for _, path := range userFiles {
