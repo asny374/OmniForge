@@ -165,6 +165,8 @@ func TestPortingEmptyBoardAndCardsRejectFalseSuccess(t *testing.T) {
 	emptyBoard.Cards = nil
 	if resp := svc.SavePortingBoard(emptyBoard); !resp.OK {
 		t.Fatalf("SavePortingBoard empty: %+v", resp.Error)
+	} else {
+		emptyBoard = resp.Data
 	}
 	valEmpty := svc.ValidatePortingBoard(emptyBoard.ID)
 	if !valEmpty.OK {

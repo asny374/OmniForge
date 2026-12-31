@@ -300,8 +300,10 @@ func (s *Service) GeneratePortingReleaseNotes(boardID, cardID string) Response[s
 	board.Cards[idx].Config["generatedText"] = md
 	board.Cards[idx].Status = porting.StatusConfigured
 	board.Cards[idx].Subtitle = "已生成发布说明文本，可直接复制到社区发帖"
-	if _, err := s.portingStore.Save(board); err != nil {
+	saved, err := s.portingStore.Save(board)
+	if err != nil {
 		return errResp[string](s.logger, "porting", err)
 	}
+	s.emitEvent("porting:updated", saved)
 	return okResp(md)
 }

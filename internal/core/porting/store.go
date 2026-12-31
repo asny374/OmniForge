@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/writelock"
 )
 
 // Store manages persistent Kanban board JSON files inside <dataRoot>/porting-boards/.
@@ -56,6 +57,29 @@ func safeBoardFileName(id string) (string, error) {
 }
 
 // List loads all valid boards from disk ordered by UpdatedAt descending (newest first).
+func checkBoardSchema(b Board) error {
+	// The original unversioned format (0) is migrated by NormalizeBoard.
+	if b.SchemaVersion < 0 || b.SchemaVersion > CurrentSchemaVersion {
+		return apperr.New(apperr.CodeConfigParseFailed, fmt.Sprintf("不支持看板格式版本 %d，已保留原文件。", b.SchemaVersion), b.ID)
+	}
+	return nil
+}
+
+func decodeBoard(raw []byte, file string) (Board, error) {
+	var b Board
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return Board{}, apperr.Wrap(apperr.CodeConfigParseFailed, "移植看板文件格式损坏。", file, err)
+	}
+	if err := checkBoardSchema(b); err != nil {
+		return Board{}, err
+	}
+	if strings.TrimSpace(b.ID) == "" || !strings.EqualFold(b.ID+".json", filepath.Base(file)) {
+		return Board{}, apperr.New(apperr.CodeConfigParseFailed, "看板 ID 与文件名不一致，已保留原文件。", file)
+	}
+	NormalizeBoard(&b)
+	return b, nil
+}
+
 func (s *Store) List() ([]Board, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -80,12 +104,11 @@ func (s *Store) List() ([]Board, error) {
 			corrupted = append(corrupted, ent.Name())
 			continue
 		}
-		var b Board
-		if jErr := json.Unmarshal(raw, &b); jErr != nil {
+		b, jErr := decodeBoard(raw, full)
+		if jErr != nil {
 			corrupted = append(corrupted, ent.Name())
 			continue
 		}
-		NormalizeBoard(&b)
 		boards = append(boards, b)
 	}
 	sort.Strings(corrupted)
@@ -117,48 +140,75 @@ func (s *Store) Get(id string) (Board, error) {
 		}
 		return Board{}, apperr.Wrap(apperr.CodeStateSaveFailed, "读取移植看板失败。", full, err)
 	}
-	var b Board
-	if err := json.Unmarshal(raw, &b); err != nil {
-		return Board{}, apperr.Wrap(apperr.CodeConfigParseFailed, "移植看板文件格式损坏。", full, err)
-	}
-	NormalizeBoard(&b)
-	return b, nil
+	return decodeBoard(raw, full)
 }
 
-// Save normalizes and atomically writes board to disk.
+// Save checks the on-disk format and revision under the same lock as the
+// replacement. A failed migration or rename must leave the old file intact.
 func (s *Store) Save(b Board) (Board, error) {
+	if err := checkBoardSchema(b); err != nil {
+		return Board{}, err
+	}
 	NormalizeBoard(&b)
-	b.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
 	fname, err := safeBoardFileName(b.ID)
 	if err != nil {
 		return Board{}, err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dst := filepath.Join(s.dir, fname)
+	unlock, err := writelock.Acquire(filepath.Join(s.dir, ".boards.lock"), s.dir)
+	if err != nil {
+		return Board{}, err
+	}
+	defer unlock()
+	current, err := os.ReadFile(dst)
+	if err == nil {
+		old, decodeErr := decodeBoard(current, dst)
+		if decodeErr != nil {
+			return Board{}, decodeErr
+		}
+		if old.Revision != b.Revision {
+			return Board{}, apperr.New(apperr.CodeBlocked, "看板已被其他窗口修改，请重新加载后再保存。", b.ID)
+		}
+	} else if !os.IsNotExist(err) || b.Revision != 0 {
+		return Board{}, apperr.Wrap(apperr.CodeStateSaveFailed, "看板已删除或无法读取，请重新加载。", dst, err)
+	}
+	if b.Revision >= 1<<53-1 {
+		return Board{}, apperr.New(apperr.CodeBlocked, "看板修订号超出可用范围。", b.ID)
+	}
+	b.Revision++
+	b.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
 	raw, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return Board{}, apperr.Wrap(apperr.CodeStateSaveFailed, "序列化移植看板失败。", b.ID, err)
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return Board{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建移植看板目录。", s.dir, err)
-	}
-	dst := filepath.Join(s.dir, fname)
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return Board{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入移植看板临时文件失败。", tmp, err)
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(dst)
-		if err2 := os.Rename(tmp, dst); err2 != nil {
-			_ = os.Remove(tmp)
-			return Board{}, apperr.Wrap(apperr.CodeStateSaveFailed, "保存移植看板失败。", dst, err2)
-		}
+	if err := writeBoard(dst, raw); err != nil {
+		return Board{}, apperr.Wrap(apperr.CodeStateSaveFailed, "保存移植看板失败，已保留原文件。", dst, err)
 	}
 	return b, nil
 }
 
-// CreateBlank creates and saves a fresh empty Kanban board with the given name and portType.
+func writeBoard(dst string, raw []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".board-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(raw)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
 func (s *Store) CreateBlank(name string, portType PortType) (Board, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -190,6 +240,11 @@ func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	full := filepath.Join(s.dir, fname)
+	unlock, lockErr := writelock.Acquire(filepath.Join(s.dir, ".boards.lock"), s.dir)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 	if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
 		return apperr.Wrap(apperr.CodeStateSaveFailed, "删除移植看板失败。", full, err)
 	}

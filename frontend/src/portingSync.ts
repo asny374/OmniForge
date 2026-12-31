@@ -188,9 +188,11 @@ export class PortingSaveCoordinator {
     }
     const boards = this.host.getBoards();
     const idx = boards.findIndex((b) => b.id === updatedBoard.id);
+    if (idx >= 0 && (updatedBoard.revision ?? 0) < (boards[idx].revision ?? 0)) return;
     if (this.isBoardBusyOrDirty(updatedBoard.id)) {
       const local = idx >= 0 ? boards[idx] : null;
       if (local) {
+        if (updatedBoard.revision !== undefined) local.revision = updatedBoard.revision;
         local.runState = updatedBoard.runState;
         for (const remoteCard of updatedBoard.cards) {
           const lc = local.cards.find((c) => c.id === remoteCard.id);
@@ -386,6 +388,11 @@ export class PortingSaveCoordinator {
       for (const w of pending.waiters) w.resolve(true);
       return;
     }
+
+    // The next queued payload must build on the acknowledged revision, even
+    // when the editor already contains changes newer than the response.
+    const edited = this.host.getBoards().find((b) => b.id === boardId);
+    if (edited && (res.data.revision ?? 0) > (edited.revision ?? 0)) edited.revision = res.data.revision;
 
     // Board was edited while the save was in flight: keep dirty, resolve only non-waitUntilClean
     // waiters whose targetSeq <= seqAtStart, and re-queue remaining waiters (plus latest state) for immediate follow-up save!

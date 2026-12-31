@@ -22,7 +22,10 @@ func (s *Service) ApplyForceADB(req forceadb.ApplyRequest) Response[forceadb.App
 	if !req.ExportAsModule && strings.TrimSpace(req.WorkTreeDir) != "" {
 		s.workspaceMu.RLock()
 		defer s.workspaceMu.RUnlock()
-		unlock := s.lockProject(req.WorkTreeDir)
+		unlock, writeErr := s.lockProjectForWrite(req.WorkTreeDir)
+		if writeErr != nil {
+			return errResp[forceadb.ApplyResult](s.logger, "project", writeErr)
+		}
 		defer unlock()
 	}
 	res, err := forceadb.Apply(req)

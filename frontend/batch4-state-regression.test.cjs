@@ -59,10 +59,11 @@ async function test4_1_SerializedSaveQueueAndFailureReceipt() {
       const idx = callIdx++;
       inFlight++;
       if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+      if (idx === 1) assert.equal(payload.revision, 1, 'second save must use the first acknowledged revision');
       savedPayloads.push(payload.cards[0].config.path);
       try {
         await gates[idx].promise;
-        return { ok: true, data: payload };
+        return { ok: true, data: { ...payload, revision: idx + 1 } };
       } finally {
         inFlight--;
       }

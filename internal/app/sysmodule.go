@@ -42,7 +42,10 @@ func (s *Service) DiffWorkTreeForModule(workTree string) Response[sysmodule.Work
 		stateDir = s.partitionStateDir(canon)
 	}
 
-	unlock := s.lockProject(canonWork)
+	unlock, writeErr := s.lockProjectForWrite(canonWork)
+	if writeErr != nil {
+		return errResp[sysmodule.WorkTreeDiffSummary](s.logger, "project", writeErr)
+	}
 	defer unlock()
 
 	summary, err := sysmodule.DiffWorkTree(canonWork, contextDir, stateDir)

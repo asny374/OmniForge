@@ -36,6 +36,7 @@ import (
 	"omniforge/internal/core/taskqueue"
 	"omniforge/internal/core/toolset"
 	"omniforge/internal/core/updater"
+	"omniforge/internal/core/writelock"
 )
 
 // AppVersion is the application version shown in the UI, logs, and diagnostic bundles.
@@ -257,15 +258,15 @@ func NewService(dataRoot string) (*Service, error) {
 	}
 
 	svc := &Service{
-		dataRoot:     absRoot,
-		settingsMgr:  mgr,
-		schemeStore:  schemeStore,
-		recipeStore:  recipeStore,
-		portingStore: portingStore,
-		portingSnaps: portingSnaps,
-		pluginHost:   pluginhost.NewHost(pluginDirs, logger),
-		logger:       logger,
-		runner:            executil.NewRunner(logger),
+		dataRoot:             absRoot,
+		settingsMgr:          mgr,
+		schemeStore:          schemeStore,
+		recipeStore:          recipeStore,
+		portingStore:         portingStore,
+		portingSnaps:         portingSnaps,
+		pluginHost:           pluginhost.NewHost(pluginDirs, logger),
+		logger:               logger,
+		runner:               executil.NewRunner(logger),
 		projectLocks:         make(map[string]*projectLockEntry),
 		portingActiveBoards:  make(map[string]string),
 		portingTaskBoards:    make(map[string]string),
@@ -273,8 +274,8 @@ func NewService(dataRoot string) (*Service, error) {
 		activeSchemeBatches:  make(map[string]string),
 		activeSlimWorkTrees:  make(map[string]string),
 		activeCheckpoints:    make(map[string]*activeCheckpointClaim),
-		taskCheckpoints:   make(map[string]string),
-		startupNotices:    startupNotices,
+		taskCheckpoints:      make(map[string]string),
+		startupNotices:       startupNotices,
 	}
 	if recoveryRep.LogNote != "" {
 		logger.Info("updater", recoveryRep.Notice, recoveryRep.LogNote)
@@ -477,9 +478,8 @@ func (s *Service) releaseProjectLockRef(key string, entry *projectLockEntry) {
 }
 
 // lockProject serializes mutating operations and repacks targeting the same unpacked partition worktree.
-func (s *Service) lockProject(workTree string) func() {
-	unlock, _ := s.lockProjectContext(context.Background(), workTree)
-	return unlock
+func (s *Service) lockProjectForWrite(workTree string) (func(), error) {
+	return s.lockProjectContext(context.Background(), workTree)
 }
 
 func (s *Service) lockProjectContext(ctx context.Context, workTree string) (func(), error) {
@@ -511,9 +511,25 @@ func (s *Service) lockProjectContext(ctx context.Context, workTree string) (func
 		}
 	}
 
+	// Keep the local queue (and context cancellation), then exclude other
+	// instances for this user, regardless of their configured data directory.
+	releaseFile := func() {}
+	if key != "" {
+		dir, err := os.UserCacheDir()
+		if err == nil {
+			name := fmt.Sprintf("%x.lock", sha256.Sum256([]byte(key)))
+			releaseFile, err = writelock.Acquire(filepath.Join(dir, "OmniForge", "project-locks", name), key)
+		}
+		if err != nil {
+			<-entry.sem
+			s.releaseProjectLockRef(key, entry)
+			return func() {}, err
+		}
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			releaseFile()
 			<-entry.sem
 			s.releaseProjectLockRef(key, entry)
 		})

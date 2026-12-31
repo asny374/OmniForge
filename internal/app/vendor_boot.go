@@ -342,7 +342,10 @@ func (s *Service) PatchFstabInDir(rootDir, relPath string, opts bootimg.FstabPat
 	} else if canon, err := canonicalDir(cleanRoot); err == nil {
 		lockTarget = canon
 	}
-	unlock := s.lockProject(lockTarget)
+	unlock, writeErr := s.lockProjectForWrite(lockTarget)
+	if writeErr != nil {
+		return errResp[bootimg.FstabPatchResult](s.logger, "project", writeErr)
+	}
 	defer unlock()
 
 	res, err := bootimg.PatchFstabFile(cleanRoot, relPath, opts)
