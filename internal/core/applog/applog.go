@@ -461,6 +461,7 @@ func (l *Logger) UpdateConfig(logDir string, minLevel Level, maxSizeBytes int64)
 		l.logDir = cleaned
 		l.currentDate = dateStr
 		l.currentSize = newSize
+		l.pruneLocked()
 	}
 
 	l.minLevel = ParseLevel(string(minLevel))

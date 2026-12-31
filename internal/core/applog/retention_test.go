@@ -1,6 +1,7 @@
 package applog
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,5 +54,26 @@ func TestLogRedaction(t *testing.T) {
 		if out := RedactCredentials(line); strings.Contains(out, "sample-value") || !strings.Contains(out, "<REDACTED>") {
 			t.Errorf("redaction failed: %q", out)
 		}
+	}
+}
+
+func TestChangingLogDirectoryPrunesExistingSegments(t *testing.T) {
+	next := t.TempDir()
+	for i := 1; i <= MaxLogSegments; i++ {
+		path := filepath.Join(next, fmt.Sprintf("omniforge-2025-01-01.%03d.log", i))
+		if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := New(Config{LogDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.UpdateConfig(next, LevelInfo, 256); err != nil {
+		t.Fatal(err)
+	}
+	if count := len(l.RecentLogFiles()); count != MaxLogSegments {
+		t.Fatalf("after switching directories: %d", count)
 	}
 }

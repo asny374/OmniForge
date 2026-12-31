@@ -219,8 +219,28 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 	return removed, freed
 }
 
+// Count active and retained logs, but never recurse into unrelated user data.
+func measureLogUsage(dir string, owned func(string) bool) (int64, int) {
+	var size int64
+	var count int
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, 0
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !owned(entry.Name()) || safepath.EnsureSafeTarget(dir, filepath.Join(dir, entry.Name())) != nil {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			size += info.Size()
+			count++
+		}
+	}
+	return size, count
+}
+
 func (s *Service) inspectLogBucket(logDir string, cutoff time.Time, retentionDays int) DataCleanupBucket {
-	totalBytes, fileCount := measureCleanupDirUsage(logDir)
+	totalBytes, fileCount := measureLogUsage(logDir, applog.IsLogSegment)
 	cands := s.collectLogCleanupCandidates(logDir, cutoff)
 	var cleanBytes int64
 	for _, c := range cands {
@@ -271,7 +291,13 @@ func (s *Service) collectLogCleanupCandidates(logDir string, cutoff time.Time) [
 }
 
 func (s *Service) inspectSimpleDirBucket(id, label, dir string, cutoff time.Time, keepLatest int, rule string, protectProjectBaselines bool) DataCleanupBucket {
-	totalBytes, fileCount := measureCleanupDirUsage(dir)
+	var totalBytes int64
+	var fileCount int
+	if protectProjectBaselines {
+		totalBytes, fileCount = measureCleanupDirUsage(dir)
+	} else {
+		totalBytes, fileCount = measureLogUsage(dir, capturedLogName.MatchString)
+	}
 	cands := s.collectRetentionCandidates(dir, cutoff, keepLatest, protectProjectBaselines)
 	var cleanBytes int64
 	cleanFiles := 0

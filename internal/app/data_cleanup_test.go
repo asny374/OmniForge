@@ -84,6 +84,10 @@ func TestDataCleanupCleansExpiredOnlyAndPreservesProtectedData(t *testing.T) {
 	svc.devLog.sourceFile = activeCapture
 	svc.devLog.mu.Unlock()
 
+	usage := svc.inspectSimpleDirBucket("device_logs", "test", filepath.Join(dataRoot, "device-logs"), time.Now().AddDate(0, 0, -7), 1, "", false)
+	if usage.FileCount != 3 || usage.SizeBytes != int64(len("old-dev-logfresh-dev-logactive")) || usage.CleanableFiles != 1 {
+		t.Fatalf("unexpected device log counts: %+v", usage)
+	}
 	// Run cleanup keeping 7 days and 1 latest item per simple bucket
 	res := svc.RunDataCleanup(7, 1)
 	if !res.OK {
