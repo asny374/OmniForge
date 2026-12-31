@@ -114,5 +114,4 @@ jobs:
           $sumsPath = Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt"
           $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
 
-          gh release create $tag $zipPath $sumsPath --title "OmniForge $tag" --notes-file $notesPath
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release create $tag $zipPath $sumsPath --title "OmniForge $tag" --notes-file $notesPath          ; if ($LASTEXITCODE -ne 0) { gh release upload $tag $zipPath $sumsPath --clobber; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
