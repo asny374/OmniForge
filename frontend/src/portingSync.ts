@@ -192,7 +192,7 @@ export class PortingSaveCoordinator {
     if (this.isBoardBusyOrDirty(updatedBoard.id)) {
       const local = idx >= 0 ? boards[idx] : null;
       if (local) {
-        if (updatedBoard.revision !== undefined) local.revision = updatedBoard.revision;
+        if (!this.acceptNextRevision(local, updatedBoard)) return;
         local.runState = updatedBoard.runState;
         for (const remoteCard of updatedBoard.cards) {
           const lc = local.cards.find((c) => c.id === remoteCard.id);
@@ -216,6 +216,24 @@ export class PortingSaveCoordinator {
     this.lastSavedVersionByBoard.set(updatedBoard.id, this.globalSyncVersion);
   }
 
+  // A skipped revision may contain another window's edits. Merging only
+  // status fields would silently rebase a dirty draft onto unknown changes.
+  private acceptNextRevision(local: PortingBoard, remote: PortingBoard): boolean {
+    if (remote.revision === undefined) return true;
+    if (remote.revision < (local.revision ?? 0)) return false;
+    if (remote.revision > (local.revision ?? 0) + 1) {
+      this.host.cancelAutoSaveTimer(local.id);
+      this.host.onSaveError(
+        local,
+        { code: 'OF-STALE', userMessage: '看板有未同步的其他修改，请保留本地编辑并重新加载后再保存。' },
+        true,
+      );
+      return false;
+    }
+    local.revision = remote.revision;
+    return true;
+  }
+
   /**
    * Merges newly imported single card(s) returned by backend into the local board without
    * overwriting local edits on other cards.
@@ -232,6 +250,7 @@ export class PortingSaveCoordinator {
       return serverBoard.cards.length;
     }
     const local = boards[idx];
+    if (!this.acceptNextRevision(local, serverBoard)) return 0;
     const existingIds = new Set(local.cards.map((c) => c.id));
     const added = serverBoard.cards.filter((c) => !existingIds.has(c.id));
     if (added.length > 0) {

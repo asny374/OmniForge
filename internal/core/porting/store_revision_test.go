@@ -26,8 +26,17 @@ func TestBoardFormatAndRevisionGuards(t *testing.T) {
 	if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, legacy) {
 		t.Fatal("read migrated file in place")
 	}
+	if err := store.Delete(b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(b); err == nil {
+		t.Fatal("recreated a deleted legacy board")
+	}
+	if err := os.WriteFile(path, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
 	saved, err := store.Save(b)
-	if err != nil || saved.Revision != 1 || saved.Version != 7 {
+	if err != nil || saved.Revision != 2 || saved.Version != 7 {
 		t.Fatalf("save: %+v %v", saved, err)
 	}
 	// Simulate another version writing the file after our last read.

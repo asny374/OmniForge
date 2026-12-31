@@ -76,6 +76,11 @@ func decodeBoard(raw []byte, file string) (Board, error) {
 	if strings.TrimSpace(b.ID) == "" || !strings.EqualFold(b.ID+".json", filepath.Base(file)) {
 		return Board{}, apperr.New(apperr.CodeConfigParseFailed, "看板 ID 与文件名不一致，已保留原文件。", file)
 	}
+	// Zero identifies a new, never-persisted board. A legacy file was
+	// already persisted, so a stale editor must not recreate it on deletion.
+	if b.Revision == 0 {
+		b.Revision = 1
+	}
 	NormalizeBoard(&b)
 	return b, nil
 }
