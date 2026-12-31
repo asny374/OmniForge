@@ -9,6 +9,29 @@ import (
 	"omniforge/internal/core/checkpoint"
 )
 
+func TestActiveCaptureRecognizesFileAliases(t *testing.T) {
+	dir := t.TempDir()
+	original := filepath.Join(dir, "logcat-active-20250101-010101.123-333.log")
+	alias := filepath.Join(dir, "capture-alias.log")
+	if err := os.WriteFile(original, []byte("active"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise a second spelling of the same file even without Windows 8.3 names.
+	if err := os.Link(original, alias); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{devLog: newDeviceLogManager()}
+	svc.devLog.capturing = true
+	svc.devLog.sourceFile = alias
+	if !svc.activeCapture(original) {
+		t.Fatal("cleanup did not recognize the active file through an alias")
+	}
+	svc.devLog.capturing = false
+	if svc.activeCapture(original) {
+		t.Fatal("stopped capture is still protected as active")
+	}
+}
+
 func TestDataCleanupCleansExpiredOnlyAndPreservesProtectedData(t *testing.T) {
 	dataRoot := filepath.Join(t.TempDir(), "OmniForge_Data")
 	svc, err := NewService(dataRoot)
@@ -45,8 +68,8 @@ func TestDataCleanupCleansExpiredOnlyAndPreservesProtectedData(t *testing.T) {
 	oldLog := filepath.Join(dataRoot, "logs", "omniforge-2025-01-01.log")
 	writeFileWithTime(oldLog, "old-log-payload", oldTime)
 
-	oldDevLog := filepath.Join(dataRoot, "device-logs", "old-dev.log")
-	freshDevLog := filepath.Join(dataRoot, "device-logs", "fresh-dev.log")
+	oldDevLog := filepath.Join(dataRoot, "device-logs", "logcat-device-20250101-021314.001-1222.log")
+	freshDevLog := filepath.Join(dataRoot, "device-logs", "logcat-device-20250102-031415.001-4422.log")
 	writeFileWithTime(oldDevLog, "old-dev-log", oldTime)
 	writeFileWithTime(freshDevLog, "fresh-dev-log", time.Now())
 
@@ -68,6 +91,28 @@ func TestDataCleanupCleansExpiredOnlyAndPreservesProtectedData(t *testing.T) {
 	writeFileWithTime(staleZip, "stale-update-zip-content", oldTime)
 	writeFileWithTime(applyLog, "apply-audit-log", oldTime)
 
+	userFiles := []string{
+		filepath.Join(dataRoot, "logs", "notes.txt"),
+		filepath.Join(dataRoot, "logs", "other.log"),
+		filepath.Join(dataRoot, "device-logs", "user.log"),
+		filepath.Join(dataRoot, "device-logs", "logcat-personal-20250230-010101.123-100.log"),
+		filepath.Join(dataRoot, "device-logs", "logcat-personal-20250228-256199.123-101.log"),
+		filepath.Join(dataRoot, "device-logs", "custom", "important.txt"),
+	}
+	for _, path := range userFiles {
+		writeFileWithTime(path, "keep", oldTime)
+	}
+	activeCapture := filepath.Join(dataRoot, "device-logs", "logcat-active-20250101-010101.123-333.log")
+	writeFileWithTime(activeCapture, "active", oldTime.Add(-time.Hour))
+	svc.devLog.mu.Lock()
+	svc.devLog.capturing = true
+	svc.devLog.sourceFile = activeCapture
+	svc.devLog.mu.Unlock()
+
+	usage := svc.inspectSimpleDirBucket("device_logs", "test", filepath.Join(dataRoot, "device-logs"), time.Now().AddDate(0, 0, -7), 1, "", false)
+	if usage.FileCount != 3 || usage.SizeBytes != int64(len("old-dev-logfresh-dev-logactive")) || usage.CleanableFiles != 1 {
+		t.Fatalf("unexpected device log counts: %+v", usage)
+	}
 	// Run cleanup keeping 7 days and 1 latest item per simple bucket
 	res := svc.RunDataCleanup(7, 1)
 	if !res.OK {
@@ -77,6 +122,11 @@ func TestDataCleanupCleansExpiredOnlyAndPreservesProtectedData(t *testing.T) {
 		t.Fatalf("expected expired files cleaned, got %+v", res.Data)
 	}
 
+	for _, path := range userFiles {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
+			t.Fatalf("modified unrelated data %s", path)
+		}
+	}
 	// Verify expired disposable items were removed
 	for _, gone := range []string{oldLog, oldDevLog, filepath.Join(dataRoot, checkpointsDir, "cp-old-done.json"), staleZip} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
@@ -92,6 +142,7 @@ func TestDataCleanupCleansExpiredOnlyAndPreservesProtectedData(t *testing.T) {
 		pluginFile,
 		filepath.Join(dataRoot, "config", "settings.yaml"),
 		freshDevLog,
+		activeCapture,
 		filepath.Join(dataRoot, checkpointsDir, "cp-old-resume.json"),
 		applyLog,
 	} {

@@ -5,12 +5,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/applog"
 	"omniforge/internal/core/checkpoint"
+	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/taskqueue"
 	"omniforge/internal/core/updater"
 )
@@ -155,7 +158,10 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 	}
 
 	for _, c := range s.collectLogCleanupCandidates(logDir, cutoff) {
-		if err := os.Remove(c.path); err == nil {
+		if s.logger.IsActiveFile(c.path) || safepath.EnsureSafeTarget(logDir, c.path) != nil {
+			continue
+		}
+		if err := applog.RemoveInactiveLog(c.path); err == nil {
 			removed++
 			freed += c.size
 		}
@@ -167,9 +173,14 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 		{dir: filepath.Join(s.dataRoot, "device-logs"), protectProjectBaselines: false},
 		{dir: filepath.Join(s.dataRoot, "fastboot-reports"), protectProjectBaselines: true},
 	} {
-		for _, c := range collectRetentionCandidates(target.dir, cutoff, keepLatest, target.protectProjectBaselines) {
+		for _, c := range s.collectRetentionCandidates(target.dir, cutoff, keepLatest, target.protectProjectBaselines) {
 			var err error
-			if c.isDir {
+			if !target.protectProjectBaselines {
+				if s.activeCapture(c.path) || !isCapturedLog(filepath.Base(c.path)) {
+					continue
+				}
+				err = applog.RemoveInactiveLog(c.path)
+			} else if c.isDir {
 				err = os.RemoveAll(c.path)
 			} else {
 				err = os.Remove(c.path)
@@ -213,8 +224,31 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 	return removed, freed
 }
 
+// Count active and retained logs, but never recurse into unrelated user data.
+func measureLogUsage(dir string, owned func(string) bool) (int64, int) {
+	if safepath.CheckNoLinks(dir) != nil {
+		return 0, 0
+	}
+	var size int64
+	var count int
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, 0
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !owned(entry.Name()) || safepath.EnsureSafeTarget(dir, filepath.Join(dir, entry.Name())) != nil {
+			continue
+		}
+		if info, err := applog.LogFileInfo(filepath.Join(dir, entry.Name())); err == nil {
+			size += info.Size()
+			count++
+		}
+	}
+	return size, count
+}
+
 func (s *Service) inspectLogBucket(logDir string, cutoff time.Time, retentionDays int) DataCleanupBucket {
-	totalBytes, fileCount := measureCleanupDirUsage(logDir)
+	totalBytes, fileCount := measureLogUsage(logDir, applog.IsLogSegment)
 	cands := s.collectLogCleanupCandidates(logDir, cutoff)
 	var cleanBytes int64
 	for _, c := range cands {
@@ -228,11 +262,14 @@ func (s *Service) inspectLogBucket(logDir string, cutoff time.Time, retentionDay
 		FileCount:      fileCount,
 		CleanableBytes: cleanBytes,
 		CleanableFiles: len(cands),
-		RetentionRule:  fmt.Sprintf("保留当前活动日志及最近 %d 天内的历史日志（日志轮转保持不变）", retentionDays),
+		RetentionRule:  fmt.Sprintf("保留当前活动日志及最近 %d 天内的历史日志（轮转最多保留 %d 段）", retentionDays, applog.MaxLogSegments),
 	}
 }
 
 func (s *Service) collectLogCleanupCandidates(logDir string, cutoff time.Time) []cleanupCandidate {
+	if safepath.CheckNoLinks(logDir) != nil {
+		return nil
+	}
 	entries, err := os.ReadDir(logDir)
 	if err != nil {
 		return nil
@@ -244,12 +281,8 @@ func (s *Service) collectLogCleanupCandidates(logDir string, cutoff time.Time) [
 			continue
 		}
 		name := de.Name()
-		lower := strings.ToLower(name)
-		if !strings.HasSuffix(lower, ".log") && !strings.HasSuffix(lower, ".txt") {
-			continue
-		}
-		// Never delete today's active log file
-		if strings.Contains(name, todayTag) || lower == "omniforge.log" {
+		full := filepath.Join(logDir, name)
+		if !de.Type().IsRegular() || !applog.IsLogSegment(name) || strings.Contains(name, todayTag) || s.logger.IsActiveFile(full) || safepath.EnsureSafeTarget(logDir, full) != nil {
 			continue
 		}
 		info, iErr := de.Info()
@@ -269,8 +302,14 @@ func (s *Service) collectLogCleanupCandidates(logDir string, cutoff time.Time) [
 }
 
 func (s *Service) inspectSimpleDirBucket(id, label, dir string, cutoff time.Time, keepLatest int, rule string, protectProjectBaselines bool) DataCleanupBucket {
-	totalBytes, fileCount := measureCleanupDirUsage(dir)
-	cands := collectRetentionCandidates(dir, cutoff, keepLatest, protectProjectBaselines)
+	var totalBytes int64
+	var fileCount int
+	if protectProjectBaselines {
+		totalBytes, fileCount = measureCleanupDirUsage(dir)
+	} else {
+		totalBytes, fileCount = measureLogUsage(dir, isCapturedLog)
+	}
+	cands := s.collectRetentionCandidates(dir, cutoff, keepLatest, protectProjectBaselines)
 	var cleanBytes int64
 	cleanFiles := 0
 	for _, c := range cands {
@@ -289,13 +328,45 @@ func (s *Service) inspectSimpleDirBucket(id, label, dir string, cutoff time.Time
 	}
 }
 
-func collectRetentionCandidates(dir string, cutoff time.Time, keepLatest int, protectProjectBaselines bool) []cleanupCandidate {
+var capturedLogName = regexp.MustCompile("^logcat-.+-([0-9]{8}-[0-9]{6}\\.[0-9]{3})-[0-9]+\\.log$")
+
+func isCapturedLog(name string) bool {
+	parts := capturedLogName.FindStringSubmatch(name)
+	if parts == nil {
+		return false
+	}
+	_, err := time.Parse("20060102-150405.000", parts[1])
+	return err == nil
+}
+
+func (s *Service) activeCapture(path string) bool {
+	if s.devLog == nil {
+		return false
+	}
+	s.devLog.mu.Lock()
+	defer s.devLog.mu.Unlock()
+	// NewService expands Windows 8.3 paths, but the capture can still
+	// refer to the same file through its original short name.
+	return s.devLog.capturing && isSameFilePath(path, s.devLog.sourceFile)
+}
+
+func (s *Service) collectRetentionCandidates(dir string, cutoff time.Time, keepLatest int, protectProjectBaselines bool) []cleanupCandidate {
+	if !protectProjectBaselines && safepath.CheckNoLinks(dir) != nil {
+		return nil
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	items := make([]cleanupCandidate, 0, len(entries))
 	for _, de := range entries {
+		if !protectProjectBaselines {
+			// This bucket only owns raw files created by StartDeviceLogCapture.
+			path := filepath.Join(dir, de.Name())
+			if !de.Type().IsRegular() || !isCapturedLog(de.Name()) || safepath.EnsureSafeTarget(dir, path) != nil || s.activeCapture(path) {
+				continue
+			}
+		}
 		// Never delete archived fastboot project baselines (fastboot-reports/project-<id>/).
 		if protectProjectBaselines && de.IsDir() && strings.HasPrefix(strings.ToLower(de.Name()), "project-") {
 			continue

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/safepath"
 )
 
 // Level represents log severity.
@@ -255,8 +256,8 @@ type Logger struct {
 	currentSize int64
 	closed      bool
 
-	nextID uint64
-	ring   []Entry
+	nextID  uint64
+	ring    []Entry
 	ringCap int
 
 	subMu       sync.Mutex
@@ -326,13 +327,13 @@ func (l *Logger) LogDir() string {
 	return l.logDir
 }
 
-// RecentLogFiles returns existing .log file paths in LogDir() ordered newest first.
+// RecentLogFiles returns managed log segment paths in LogDir() ordered newest first.
 func (l *Logger) RecentLogFiles() []string {
 	if l == nil {
 		return nil
 	}
 	dir := l.LogDir()
-	if strings.TrimSpace(dir) == "" {
+	if strings.TrimSpace(dir) == "" || safepath.CheckNoLinks(dir) != nil {
 		return nil
 	}
 	entries, err := os.ReadDir(dir)
@@ -346,11 +347,11 @@ func (l *Logger) RecentLogFiles() []string {
 	}
 	items := make([]logFileItem, 0, len(entries))
 	for _, ent := range entries {
-		if ent.IsDir() || !strings.EqualFold(filepath.Ext(ent.Name()), ".log") {
+		if !managedEntry(dir, ent) {
 			continue
 		}
 		var mod time.Time
-		if info, iErr := ent.Info(); iErr == nil {
+		if info, iErr := LogFileInfo(filepath.Join(dir, ent.Name())); iErr == nil {
 			mod = info.ModTime()
 		}
 		items = append(items, logFileItem{
@@ -386,7 +387,7 @@ func (l *Logger) ClearRing() {
 	l.mu.Unlock()
 }
 
-// ResetLogFiles closes the active log handle, deletes all .log files in LogDir,
+// ResetLogFiles closes the active log handle, deletes managed segments in LogDir,
 // clears the in-memory ring buffer, and reopens a clean log file if the logger is still open.
 func (l *Logger) ResetLogFiles() error {
 	if l == nil {
@@ -395,6 +396,9 @@ func (l *Logger) ResetLogFiles() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if err := safepath.CheckNoLinks(l.logDir); err != nil {
+		return err
+	}
 	if l.file != nil {
 		_ = l.file.Close()
 		l.file = nil
@@ -412,10 +416,10 @@ func (l *Logger) ResetLogFiles() error {
 			}
 		} else {
 			for _, ent := range entries {
-				if ent.IsDir() || !strings.EqualFold(filepath.Ext(ent.Name()), ".log") {
+				if !managedEntry(l.logDir, ent) {
 					continue
 				}
-				if rmErr := os.Remove(filepath.Join(l.logDir, ent.Name())); rmErr != nil && !os.IsNotExist(rmErr) && firstErr == nil {
+				if rmErr := RemoveInactiveLog(filepath.Join(l.logDir, ent.Name())); rmErr != nil && !os.IsNotExist(rmErr) && firstErr == nil {
 					firstErr = rmErr
 				}
 			}
@@ -441,14 +445,10 @@ func (l *Logger) UpdateConfig(logDir string, minLevel Level, maxSizeBytes int64)
 
 	cleaned := filepath.Clean(strings.TrimSpace(logDir))
 	if cleaned != "" && cleaned != "." && cleaned != l.logDir {
-		if err := os.MkdirAll(cleaned, 0o755); err != nil {
-			return apperr.Wrap(apperr.CodeLogPersistFailed, "无法创建新的程序日志保存目录，请检查目录权限。", fmt.Sprintf("dir=%s", cleaned), err)
-		}
 		dateStr := l.nowFunc().Format("2006-01-02")
-		newPath := filepath.Join(cleaned, fmt.Sprintf("omniforge-%s.log", dateStr))
-		newFile, err := os.OpenFile(newPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		newFile, err := openDailyLog(cleaned, dateStr)
 		if err != nil {
-			return apperr.Wrap(apperr.CodeLogPersistFailed, "无法在新日志目录打开日志文件，已保留原日志配置。", fmt.Sprintf("path=%s", newPath), err)
+			return apperr.Wrap(apperr.CodeLogPersistFailed, "无法在新日志目录打开日志文件，已保留原日志配置。", fmt.Sprintf("dir=%s", cleaned), err)
 		}
 		var newSize int64
 		if info, statErr := newFile.Stat(); statErr == nil {
@@ -461,6 +461,7 @@ func (l *Logger) UpdateConfig(logDir string, minLevel Level, maxSizeBytes int64)
 		l.logDir = cleaned
 		l.currentDate = dateStr
 		l.currentSize = newSize
+		l.pruneLocked()
 	}
 
 	l.minLevel = ParseLevel(string(minLevel))
@@ -545,7 +546,7 @@ func (l *Logger) LogToolCall(toolName string, args []string, exitCode int, elaps
 	if exitCode != 0 {
 		exitDesc = fmt.Sprintf("%d (0x%08X)", exitCode, uint32(exitCode))
 	}
-	detail := fmt.Sprintf("cmd=%q args=%q exit_code=%s elapsed_ms=%d", toolName, args, exitDesc, ms)
+	detail := fmt.Sprintf("cmd=%q args=%q exit_code=%s elapsed_ms=%d", toolName, safeArgs(args), exitDesc, ms)
 	cleanedSummary := sanitizeSubprocessOutput(outputSummary)
 	if cleanedSummary != "" {
 		detail = fmt.Sprintf("%s\noutput=%s", detail, truncateRunes(cleanedSummary, 4096))
@@ -576,7 +577,7 @@ func (l *Logger) LogSubprocess(toolName, fullBin, workDir string, args []string,
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "pid=%d attempts=%d exit_code=%s elapsed_ms=%d bin=%q cwd=%q argv=%q",
-		pid, attempts, exitDesc, ms, fullBin, workDir, args)
+		pid, attempts, exitDesc, ms, fullBin, workDir, safeArgs(args))
 	cleanedStdout := sanitizeSubprocessOutput(stdout)
 	if cleanedStdout != "" {
 		fmt.Fprintf(&b, "\nstdout=%s", truncateRunes(cleanedStdout, 4096))
@@ -670,6 +671,7 @@ func (l *Logger) LogWithMeta(meta EntryMeta, level Level, tag, errorCode, messag
 		return
 	}
 
+	message, detail = RedactCredentials(message), RedactCredentials(detail)
 	gid := CurrentGoroutineID()
 	caller := strings.TrimSpace(meta.Caller)
 	if caller == "" {
@@ -702,14 +704,14 @@ func (l *Logger) LogWithMeta(meta EntryMeta, level Level, tag, errorCode, messag
 		ID:          l.nextID,
 		Timestamp:   now.Format("2006-01-02T15:04:05.000-07:00"),
 		Level:       level,
-		Tag:         tag,
-		ErrorCode:   strings.TrimSpace(errorCode),
+		Tag:         RedactCredentials(tag),
+		ErrorCode:   RedactCredentials(strings.TrimSpace(errorCode)),
 		Message:     message,
 		Detail:      detail,
-		Source:      source,
-		Caller:      caller,
+		Source:      RedactCredentials(source),
+		Caller:      RedactCredentials(caller),
 		GoroutineID: gid,
-		TaskID:      taskID,
+		TaskID:      RedactCredentials(taskID),
 		DurationMs:  meta.DurationMs,
 	}
 
@@ -876,10 +878,6 @@ func (l *Logger) ExportToFile(destPath string, f Filter) (int, error) {
 	return len(entries), nil
 }
 
-func (l *Logger) activeFilePathLocked(dateStr string) string {
-	return filepath.Join(l.logDir, fmt.Sprintf("omniforge-%s.log", dateStr))
-}
-
 func (l *Logger) ensureOpenLocked(now time.Time) error {
 	if l.closed {
 		return apperr.New(apperr.CodeLogPersistFailed, "程序日志记录器已关闭。", "logger closed")
@@ -892,13 +890,9 @@ func (l *Logger) ensureOpenLocked(now time.Time) error {
 		_ = l.file.Close()
 		l.file = nil
 	}
-	if err := os.MkdirAll(l.logDir, 0o755); err != nil {
-		return apperr.Wrap(apperr.CodeLogPersistFailed, "无法创建程序日志目录。", fmt.Sprintf("dir=%s", l.logDir), err)
-	}
-	activePath := l.activeFilePathLocked(dateStr)
-	f, err := os.OpenFile(activePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := openDailyLog(l.logDir, dateStr)
 	if err != nil {
-		return apperr.Wrap(apperr.CodeLogPersistFailed, "无法打开程序日志文件。", fmt.Sprintf("path=%s", activePath), err)
+		return apperr.Wrap(apperr.CodeLogPersistFailed, "无法打开程序日志文件。", fmt.Sprintf("dir=%s", l.logDir), err)
 	}
 	info, statErr := f.Stat()
 	if statErr == nil {
@@ -908,6 +902,7 @@ func (l *Logger) ensureOpenLocked(now time.Time) error {
 	}
 	l.file = f
 	l.currentDate = dateStr
+	l.pruneLocked()
 	return nil
 }
 
@@ -916,7 +911,7 @@ func (l *Logger) writeWithRotationLocked(now time.Time, data []byte) error {
 		return err
 	}
 	if l.currentSize > 0 && l.currentSize+int64(len(data)) > l.maxSizeBytes {
-		if err := l.rotateBySizeLocked(); err != nil {
+		if err := l.rotateBySizeLocked(int64(len(data))); err != nil {
 			return err
 		}
 	}
@@ -925,41 +920,49 @@ func (l *Logger) writeWithRotationLocked(now time.Time, data []byte) error {
 	return err
 }
 
-func (l *Logger) rotateBySizeLocked() error {
+func (l *Logger) rotateBySizeLocked(incoming int64) error {
 	if l.closed {
 		return apperr.New(apperr.CodeLogPersistFailed, "程序日志记录器已关闭。", "logger closed")
 	}
-	if l.file != nil {
-		_ = l.file.Close()
+	if err := safepath.CheckNoLinks(l.file.Name()); err != nil {
+		return err
+	}
+	// Only the daily writer archives the unnumbered file. Other instances
+	// already own a numbered segment and can simply start the next one.
+	daily := filepath.Base(l.file.Name()) == dailyName(l.currentDate)
+	var f *os.File
+	var err error
+	var archived bool
+	var size int64
+	if daily {
+		archived = archiveDaily(l.file, l.currentDate)
 		l.file = nil
 	}
-	activePath := l.activeFilePathLocked(l.currentDate)
-	var archivedPath string
-	for seq := 1; seq < 10000; seq++ {
-		candidate := filepath.Join(l.logDir, fmt.Sprintf("omniforge-%s.%03d.log", l.currentDate, seq))
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
-			archivedPath = candidate
-			break
-		}
-	}
-	archived := false
-	if archivedPath != "" {
-		if err := os.Rename(activePath, archivedPath); err == nil {
-			archived = true
-		}
-	}
-	flags := os.O_CREATE | os.O_APPEND | os.O_WRONLY
 	if archived {
-		flags = os.O_CREATE | os.O_TRUNC | os.O_WRONLY
+		f, err = openDailyLog(l.logDir, l.currentDate)
+		// A peer can recreate and finish writing the daily file during
+		// the rename/reopen gap. Never assume it is an empty new segment.
+		if err == nil {
+			info, statErr := f.Stat()
+			if statErr != nil || (info.Size() > 0 && info.Size()+incoming > l.maxSizeBytes) {
+				_ = f.Close()
+				f, err = newNumberedLog(l.logDir, l.currentDate)
+			} else {
+				size = info.Size()
+			}
+		}
+	} else {
+		f, err = newNumberedLog(l.logDir, l.currentDate)
 	}
-	f, err := os.OpenFile(activePath, flags, 0o644)
 	if err != nil {
-		return apperr.Wrap(apperr.CodeLogPersistFailed, "切分程序日志文件失败。", fmt.Sprintf("path=%s", activePath), err)
+		return apperr.Wrap(apperr.CodeLogPersistFailed, "切分程序日志文件失败。", l.logDir, err)
+	}
+	if l.file != nil {
+		_ = l.file.Close()
 	}
 	l.file = f
-	// Reset rotation counter so a failed rename (e.g. external Windows file lock) continues
-	// appending safely without truncating logs or retrying rename on every single write.
-	l.currentSize = 0
+	l.currentSize = size
+	l.pruneLocked()
 	return nil
 }
 

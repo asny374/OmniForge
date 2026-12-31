@@ -20,6 +20,7 @@ import (
 
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/applog"
+	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
 )
@@ -153,17 +154,15 @@ func (r *diagnosticRedactor) relativeDirDisplay(target, externalTag string) stri
 		}
 		if rel, err := filepath.Rel(sysinfo.ExpandLongPath(r.dataRoot), sysinfo.ExpandLongPath(cleanTarget)); err == nil &&
 			rel != "" && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return filepath.ToSlash(filepath.Join("<OmniForge_Data>", rel))
+			return applog.RedactCredentials(filepath.ToSlash(filepath.Join("<OmniForge_Data>", rel)))
 		}
 	}
 	base := filepath.Base(cleanTarget)
 	if base == "" || base == "." || base == string(filepath.Separator) {
 		return externalTag
 	}
-	return externalTag + "/" + base
+	return externalTag + "/" + applog.RedactCredentials(base)
 }
-
-var diagnosticSecretArgRe = regexp.MustCompile(`((?:"-S"|-S|--superkey|--password|--token|--secret)(?:\s+|=)")([^"]+)(")|((?:-S|--superkey|--password|--token|--secret)(?:\s+|=))([^\s"'\]]+)`)
 
 func (r *diagnosticRedactor) redactText(input string) string {
 	if r == nil || input == "" {
@@ -177,17 +176,7 @@ func (r *diagnosticRedactor) redactText(input string) string {
 			out = strings.ReplaceAll(out, rule.from, rule.to)
 		}
 	}
-	out = diagnosticSecretArgRe.ReplaceAllStringFunc(out, func(m string) string {
-		sub := diagnosticSecretArgRe.FindStringSubmatch(m)
-		if len(sub) >= 4 && sub[1] != "" {
-			return sub[1] + "<REDACTED>" + sub[3]
-		}
-		if len(sub) >= 6 && sub[4] != "" {
-			return sub[4] + "<REDACTED>"
-		}
-		return m
-	})
-	return out
+	return applog.RedactCredentials(out)
 }
 
 func replaceAllFold(s, old, replacement string) string {
@@ -380,6 +369,11 @@ func (s *Service) BuildDiagnosticBundleZip(destPath string, filter applog.Filter
 
 	redactedEntries := make([]applog.Entry, len(entries))
 	for i, e := range entries {
+		e.Tag = redactor.redactText(e.Tag)
+		e.ErrorCode = redactor.redactText(e.ErrorCode)
+		e.Source = redactor.redactText(e.Source)
+		e.TaskID = redactor.redactText(e.TaskID)
+		e.Translation = redactor.redactText(e.Translation)
 		e.Caller = redactor.redactText(e.Caller)
 		e.Message = redactor.redactText(e.Message)
 		e.Detail = redactor.redactText(e.Detail)
@@ -395,10 +389,14 @@ func (s *Service) BuildDiagnosticBundleZip(destPath string, filter applog.Filter
 	}
 	redactedTasks := make([]taskqueue.TaskSnapshot, len(tasks))
 	for i, t := range tasks {
+		t.ID = redactor.redactText(t.ID)
+		t.Kind = redactor.redactText(t.Kind)
 		t.Title = redactor.redactText(t.Title)
 		t.StageText = redactor.redactText(t.StageText)
 		if t.PublicError != nil {
 			pe := *t.PublicError
+			pe.Code = redactor.redactText(pe.Code)
+			pe.RuleID = redactor.redactText(pe.RuleID)
 			pe.UserMessage = redactor.redactText(pe.UserMessage)
 			t.PublicError = &pe
 		}
@@ -536,6 +534,9 @@ func writeJSONZipEntry(zw *zip.Writer, name string, payload any) error {
 }
 
 func copyLogFileToZip(zw *zip.Writer, zipName, srcPath string, maxBytes int64, redactor *diagnosticRedactor) error {
+	if err := safepath.CheckNoLinks(srcPath); err != nil {
+		return err
+	}
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return err

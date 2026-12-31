@@ -19,6 +19,7 @@ import (
 	"omniforge/internal/core/applog"
 	"omniforge/internal/core/debloat"
 	"omniforge/internal/core/devicelog"
+	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/sysmodule"
 )
 
@@ -466,6 +467,9 @@ func (s *Service) StartDeviceLogCapture(backend, adbPath, serverAddr, serial, fi
 	s.devLog.stopLocked()
 
 	logDir := filepath.Join(s.dataRoot, deviceLogsDir)
+	if err := safepath.CheckNoLinks(logDir); err != nil {
+		return errResp[DeviceLogStatus](s.logger, "devicelog", err)
+	}
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		return errResp[DeviceLogStatus](s.logger, "devicelog", apperr.Wrap(apperr.CodeLogPersistFailed, "无法创建设备日志保存目录。", logDir, err))
 	}
@@ -479,6 +483,11 @@ func (s *Service) StartDeviceLogCapture(backend, adbPath, serverAddr, serial, fi
 		return errResp[DeviceLogStatus](s.logger, "devicelog", apperr.Wrap(apperr.CodeLogPersistFailed, "无法创建原始设备日志文件。", logDir, err))
 	}
 	rawPath := outFile.Name()
+	if err := applog.ClaimLog(outFile); err != nil {
+		_ = outFile.Close()
+		_ = os.Remove(rawPath)
+		return errResp[DeviceLogStatus](s.logger, "devicelog", apperr.Wrap(apperr.CodeLogPersistFailed, "无法保护正在写入的设备日志。", rawPath, err))
+	}
 
 	capCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
