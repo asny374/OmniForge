@@ -255,8 +255,8 @@ type Logger struct {
 	currentSize int64
 	closed      bool
 
-	nextID uint64
-	ring   []Entry
+	nextID  uint64
+	ring    []Entry
 	ringCap int
 
 	subMu       sync.Mutex
@@ -326,7 +326,7 @@ func (l *Logger) LogDir() string {
 	return l.logDir
 }
 
-// RecentLogFiles returns existing .log file paths in LogDir() ordered newest first.
+// RecentLogFiles returns managed log segment paths in LogDir() ordered newest first.
 func (l *Logger) RecentLogFiles() []string {
 	if l == nil {
 		return nil
@@ -346,7 +346,7 @@ func (l *Logger) RecentLogFiles() []string {
 	}
 	items := make([]logFileItem, 0, len(entries))
 	for _, ent := range entries {
-		if ent.IsDir() || !strings.EqualFold(filepath.Ext(ent.Name()), ".log") {
+		if !managedEntry(dir, ent) {
 			continue
 		}
 		var mod time.Time
@@ -386,7 +386,7 @@ func (l *Logger) ClearRing() {
 	l.mu.Unlock()
 }
 
-// ResetLogFiles closes the active log handle, deletes all .log files in LogDir,
+// ResetLogFiles closes the active log handle, deletes managed segments in LogDir,
 // clears the in-memory ring buffer, and reopens a clean log file if the logger is still open.
 func (l *Logger) ResetLogFiles() error {
 	if l == nil {
@@ -412,7 +412,7 @@ func (l *Logger) ResetLogFiles() error {
 			}
 		} else {
 			for _, ent := range entries {
-				if ent.IsDir() || !strings.EqualFold(filepath.Ext(ent.Name()), ".log") {
+				if !managedEntry(l.logDir, ent) {
 					continue
 				}
 				if rmErr := os.Remove(filepath.Join(l.logDir, ent.Name())); rmErr != nil && !os.IsNotExist(rmErr) && firstErr == nil {
@@ -670,6 +670,7 @@ func (l *Logger) LogWithMeta(meta EntryMeta, level Level, tag, errorCode, messag
 		return
 	}
 
+	message, detail = RedactCredentials(message), RedactCredentials(detail)
 	gid := CurrentGoroutineID()
 	caller := strings.TrimSpace(meta.Caller)
 	if caller == "" {
@@ -908,6 +909,7 @@ func (l *Logger) ensureOpenLocked(now time.Time) error {
 	}
 	l.file = f
 	l.currentDate = dateStr
+	l.pruneLocked()
 	return nil
 }
 
@@ -957,6 +959,9 @@ func (l *Logger) rotateBySizeLocked() error {
 		return apperr.Wrap(apperr.CodeLogPersistFailed, "切分程序日志文件失败。", fmt.Sprintf("path=%s", activePath), err)
 	}
 	l.file = f
+	if archived {
+		l.pruneLocked()
+	}
 	// Reset rotation counter so a failed rename (e.g. external Windows file lock) continues
 	// appending safely without truncating logs or retrying rename on every single write.
 	l.currentSize = 0

@@ -177,6 +177,7 @@ func (r *diagnosticRedactor) redactText(input string) string {
 			out = strings.ReplaceAll(out, rule.from, rule.to)
 		}
 	}
+	out = applog.RedactCredentials(out)
 	out = diagnosticSecretArgRe.ReplaceAllStringFunc(out, func(m string) string {
 		sub := diagnosticSecretArgRe.FindStringSubmatch(m)
 		if len(sub) >= 4 && sub[1] != "" {
