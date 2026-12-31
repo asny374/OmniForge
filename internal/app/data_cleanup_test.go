@@ -9,6 +9,29 @@ import (
 	"omniforge/internal/core/checkpoint"
 )
 
+func TestActiveCaptureRecognizesFileAliases(t *testing.T) {
+	dir := t.TempDir()
+	original := filepath.Join(dir, "logcat-active-20250101-010101.123-333.log")
+	alias := filepath.Join(dir, "capture-alias.log")
+	if err := os.WriteFile(original, []byte("active"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise a second spelling of the same file even without Windows 8.3 names.
+	if err := os.Link(original, alias); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{devLog: newDeviceLogManager()}
+	svc.devLog.capturing = true
+	svc.devLog.sourceFile = alias
+	if !svc.activeCapture(original) {
+		t.Fatal("cleanup did not recognize the active file through an alias")
+	}
+	svc.devLog.capturing = false
+	if svc.activeCapture(original) {
+		t.Fatal("stopped capture is still protected as active")
+	}
+}
+
 func TestDataCleanupCleansExpiredOnlyAndPreservesProtectedData(t *testing.T) {
 	dataRoot := filepath.Join(t.TempDir(), "OmniForge_Data")
 	svc, err := NewService(dataRoot)

@@ -345,7 +345,9 @@ func (s *Service) activeCapture(path string) bool {
 	}
 	s.devLog.mu.Lock()
 	defer s.devLog.mu.Unlock()
-	return s.devLog.capturing && strings.EqualFold(path, s.devLog.sourceFile)
+	// NewService expands Windows 8.3 paths, but the capture can still
+	// refer to the same file through its original short name.
+	return s.devLog.capturing && isSameFilePath(path, s.devLog.sourceFile)
 }
 
 func (s *Service) collectRetentionCandidates(dir string, cutoff time.Time, keepLatest int, protectProjectBaselines bool) []cleanupCandidate {
@@ -361,7 +363,7 @@ func (s *Service) collectRetentionCandidates(dir string, cutoff time.Time, keepL
 		if !protectProjectBaselines {
 			// This bucket only owns raw files created by StartDeviceLogCapture.
 			path := filepath.Join(dir, de.Name())
-			if !de.Type().IsRegular() || !isCapturedLog(de.Name()) || s.activeCapture(path) || safepath.EnsureSafeTarget(dir, path) != nil {
+			if !de.Type().IsRegular() || !isCapturedLog(de.Name()) || safepath.EnsureSafeTarget(dir, path) != nil || s.activeCapture(path) {
 				continue
 			}
 		}

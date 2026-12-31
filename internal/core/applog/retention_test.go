@@ -182,6 +182,22 @@ func TestLogWriterStartupDuringRotation(t *testing.T) {
 			}
 		}
 	}
+	if runtime.GOOS == "windows" {
+		// Windows can still report delete-pending entries after all
+		// RemoveInactiveLog calls succeeded. Wait only for the empty
+		// directory to go away, never retry a lease or record check.
+		deadline := time.Now().Add(time.Second)
+		for {
+			err := os.Remove(dir)
+			if err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 }
 
 func TestChangingLogDirectoryPrunesExistingSegments(t *testing.T) {
