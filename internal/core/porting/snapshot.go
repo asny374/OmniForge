@@ -229,6 +229,18 @@ func (s *SnapshotStore) RecordBeforeWrite(m *SnapshotManifest, targetPath string
 			return s.recordFile(m, p)
 		})
 		if err != nil {
+			// Roll back only the copies made during this walk. Previous
+			// records may still be needed to undo earlier card operations.
+			if dir, checkErr := s.snapDirChecked(m.BoardID, m.ID); checkErr == nil {
+				for _, entry := range m.Entries[start:] {
+					backup := filepath.Join(dir, filepath.FromSlash(entry.BackupRelPath))
+					if safepath.EnsureSafeTarget(dir, backup) == nil {
+						if rmErr := os.Remove(backup); rmErr != nil && !os.IsNotExist(rmErr) {
+							err = fmt.Errorf("%w (清理未完成的快照失败: %v)", err, rmErr)
+						}
+					}
+				}
+			}
 			m.Entries = m.Entries[:start]
 		}
 		return err
@@ -240,7 +252,6 @@ func (s *SnapshotStore) RecordBeforeWrite(m *SnapshotManifest, targetPath string
 }
 
 func (s *SnapshotStore) recordFile(m *SnapshotManifest, absTarget string) error {
-
 	dir, err := s.snapDirChecked(m.BoardID, m.ID)
 	if err != nil {
 		return err

@@ -40,8 +40,15 @@ func TestSnapshotRejectsLinksWithoutFollowingOrPartialManifest(t *testing.T) {
 	makeSnapshotDirLink(t, work, filepath.Join(work, "cycle"))
 	for _, p := range []string{work, link, filepath.Join(link, "a.txt"), filepath.Join(link, "new.txt"), tmp} {
 		m := store.Begin("board", "card", "")
-		if err := store.RecordBeforeWrite(m, p); err == nil || len(m.Entries) != 0 {
+		if err := store.RecordBeforeWrite(m, filepath.Join(outside, "a.txt")); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RecordBeforeWrite(m, p); err == nil || len(m.Entries) != 1 {
 			t.Fatalf("unexpected snapshot for %s: %v, %v", p, m.Entries, err)
+		}
+		files, err := os.ReadDir(filepath.Join(store.snapDir(m.BoardID, m.ID), "files"))
+		if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(m.Entries[0].BackupRelPath) {
+			t.Fatalf("failed walk leaked a copy or removed earlier data: %v %v", files, err)
 		}
 	}
 	if err := os.RemoveAll(work); err != nil {
