@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.18] - 2026-12-31
+
+### Fixed
+
+- 移植卡片中止时，恢复同一运行中较早卡片已修改的文件，避免留下部分应用的更改。
+- 等待锁后重新检查脚本同意状态，并在运行更新卡片时保留并发编辑。
+- 统一 junction 写入器锁，并保护主板保存、删除与撤销操作免受并发更改影响。
+
 ## [2.0.17] - 2026-12-31
 
 ### Fixed
