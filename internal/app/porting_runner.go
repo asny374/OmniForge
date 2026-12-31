@@ -65,7 +65,13 @@ func (s *Service) ListPortingSnapshots(boardID string) Response[[]porting.Snapsh
 	}
 	list, err := s.portingSnaps.List(boardID)
 	if err != nil {
-		return errResp[[]porting.SnapshotManifest](s.logger, "porting", err)
+		if list == nil {
+			return errResp[[]porting.SnapshotManifest](s.logger, "porting", err)
+		}
+		// A damaged or redirected sibling should not hide the remaining usable snapshots.
+		if s.logger != nil {
+			s.logger.LogError("porting", err)
+		}
 	}
 	return okResp(list)
 }
@@ -655,7 +661,24 @@ func (s *Service) executeSinglePortingCard(
 	fallbackAVBKeyPath string,
 	fallbackAVBKeySHA string,
 	approved scriptApprovals,
-) (porting.CardRunSummary, string, error) {
+) (result porting.CardRunSummary, snapshotID string, runErr error) {
+	var snap *porting.SnapshotManifest
+	// A later target can be rejected after earlier writes. Undo them using the
+	// in-memory entries even if the final manifest itself could not be saved.
+	defer func() {
+		if runErr == nil || snap == nil || len(snap.Entries) == 0 {
+			return
+		}
+		if undoErr := s.portingSnaps.RevertPending(snap, collectBoardAllowedWorkRoots(board)); undoErr != nil {
+			snap.Summary = "卡片执行中断，自动回滚未完成"
+			if saveErr := s.portingSnaps.Commit(snap); saveErr != nil {
+				runErr = apperr.Wrap(apperr.CodeStateSaveFailed, "卡片执行失败，自动回滚和快照清单保存均失败。请保留快照目录并检查日志。", snap.ID, fmt.Errorf("%w; rollback: %v; manifest: %v", runErr, undoErr, saveErr))
+				return
+			}
+			snapshotID = snap.ID
+			runErr = apperr.Wrap(apperr.CodeStateSaveFailed, "卡片执行失败，未能自动回滚。已保留快照，请检查工作树后手动恢复。", snap.ID, fmt.Errorf("%w; rollback: %v", runErr, undoErr))
+		}
+	}()
 	if card.Config == nil {
 		card.Config = map[string]any{}
 	}
@@ -704,7 +727,6 @@ func (s *Service) executeSinglePortingCard(
 		if len(files) == 0 {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "外部文件卡片尚未添加任何文件，请先添加外部文件或关闭此卡开关。", card.ID)
 		}
-		var snap *porting.SnapshotManifest
 		var changed []string
 		for _, item := range files {
 			m, ok := item.(map[string]any)
@@ -808,7 +830,7 @@ func (s *Service) executeSinglePortingCard(
 		if len(items) == 0 {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound, "在指定工程目录中未扫描到任何 .prop 差异项，请确认已选择正确的已解包分区目录。", card.ID)
 		}
-		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		changed, err := porting.ApplyPropDecisions(propTarget, items, s.portingSnaps, snap)
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
@@ -846,7 +868,7 @@ func (s *Service) executeSinglePortingCard(
 		if featTarget == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "特性开关缺少目标已解包工作树目录，无法写回 XML 改动。", card.ID)
 		}
-		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		changed, err := porting.ApplyFeatureDecisions(featDonor, featTarget, items, s.portingSnaps, snap)
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
@@ -867,7 +889,7 @@ func (s *Service) executeSinglePortingCard(
 		if len(rules) == 0 {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "文件补丁卡片尚未配置任何补丁规则，请先添加规则或关闭此卡开关。", card.ID)
 		}
-		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		changed, err := porting.ApplyFilePatches(donorRoot, targetWorkTree, rules, s.portingSnaps, snap)
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
@@ -914,7 +936,7 @@ func (s *Service) executeSinglePortingCard(
 		if cleanRel == "" || cleanRel == "." || strings.Contains(cleanRel, ":") || !filepath.IsLocal(cleanRel) {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "fstab 目标相对路径非法或包含目录穿越，已拒绝执行。", relPath)
 		}
-		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		fullTarget := filepath.Join(rootDir, cleanRel)
 		if rErr := s.portingSnaps.RecordBeforeWrite(snap, fullTarget); rErr != nil {
 			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 fstab 修改前快照失败，已停止以免无法回滚。", fullTarget, rErr)
@@ -947,7 +969,7 @@ func (s *Service) executeSinglePortingCard(
 		if mergeHals && !relaxMatrix && donorRoot == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "合并供体 HAL 需要先在输入列提供供体已解包目录。", card.ID)
 		}
-		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		changed, err := porting.ApplyVintfMerge(donorRoot, targetWorkTree, mergeHals, relaxMatrix, s.portingSnaps, snap)
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
@@ -972,7 +994,7 @@ func (s *Service) executeSinglePortingCard(
 		if !permissive && policyFile == "" && inlineRules == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 卡片未开启 Permissive 且未导入策略补丁或内联 .te 规则，请先配置或关闭此卡开关。", card.ID)
 		}
-		snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		var changed []string
 		if permissive {
 			cfgDst := filepath.Join(targetWorkTree, "etc", "selinux", "omniforge_selinux_mode.conf")
@@ -1035,7 +1057,6 @@ func (s *Service) executeSinglePortingCard(
 		codename := strings.TrimSpace(cfgStr(card.Config, "deviceCodename"))
 		patchInitRC := cfgBool(card.Config, "patchInitRc", false)
 
-		var snap *porting.SnapshotManifest
 		if !exportMod && strings.TrimSpace(wt) != "" {
 			snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 			// Snapshot every build.prop / default.prop / prop.default discovered under wt (matching forceadb.Apply),
@@ -1119,7 +1140,7 @@ func (s *Service) executeSinglePortingCard(
 		mode := firstNonEmptyStr(cfgStr(card.Config, "mode"), "module")
 		partName := filepath.Base(wt)
 		if mode == "remove" {
-			snap := s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+			snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 			for _, rel := range targets {
 				if rErr := s.portingSnaps.RecordBeforeWrite(snap, filepath.Join(wt, filepath.FromSlash(rel))); rErr != nil {
 					return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录精简删除前快照失败，已中止删除以免无法回滚。", rel, rErr)

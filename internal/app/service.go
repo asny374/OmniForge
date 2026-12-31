@@ -30,6 +30,7 @@ import (
 	"omniforge/internal/core/pluginhost"
 	"omniforge/internal/core/porting"
 	"omniforge/internal/core/recipe"
+	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/scheme"
 	"omniforge/internal/core/settings"
 	"omniforge/internal/core/sysinfo"
@@ -179,6 +180,10 @@ func NewService(dataRoot string) (*Service, error) {
 	absRoot, err := filepath.Abs(filepath.Clean(dataRoot))
 	if err != nil {
 		return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法解析程序数据目录路径。", dataRoot, err)
+	}
+	// Check the complete storage path before updater recovery, logging or config initialization.
+	if err := safepath.CheckNoLinks(filepath.Join(absRoot, internalDataDir, "porting-snapshots")); err != nil {
+		return nil, apperr.Wrap(apperr.CodeInvalidPath, "数据目录或快照目录包含链接或无法访问，请将 OMNIFORGE_DATA_DIR 设置为可写的真实目录。", absRoot, err)
 	}
 	if err := os.MkdirAll(absRoot, 0o755); err != nil {
 		return nil, apperr.Wrap(apperr.CodeInvalidPath, "无法初始化程序数据目录。", absRoot, err)
