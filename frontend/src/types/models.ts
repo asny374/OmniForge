@@ -38,6 +38,10 @@ export interface PathsConfig {
   projectsDir: string;
   toolsWorkDir: string;
   outputNameTemplate: string;
+  magiskbootPath?: string;
+  aapt2Path?: string;
+  apksignerPath?: string;
+  zipalignPath?: string;
 }
 
 export interface UpdatesConfig {
@@ -439,6 +443,7 @@ export interface ErofsRepackOptions {
 
 export interface UnpackedBootMeta {
   schemaVersion: number;
+  engine?: string;
   sourcePath: string;
   sourceSha256: string;
   originalFileSize: number;
@@ -474,6 +479,7 @@ export interface BootWorkDirSummary {
 export interface BootRepackDirRequest {
   workDir: string;
   outputPath?: string;
+  engine?: string;
   cmdlineOverride: string;
   clearCmdline: boolean;
   ramdiskFormat: string;
@@ -2068,6 +2074,7 @@ export interface VendorBootMeta {
 export interface VendorBootWorkDirSummary {
   workDir: string;
   projectName: string;
+  engine?: string;
   headerVersion: number;
   pageSize: number;
   ramdiskCount: number;
@@ -2090,6 +2097,7 @@ export interface VendorBootUnpackResult {
 
 export interface VendorBootRepackOptions {
   outputName?: string;
+  engine?: string;
   cmdlineOverride?: string;
   clearCmdline?: boolean;
   bootconfigOverride?: string;
@@ -2840,4 +2848,52 @@ export interface RecentFileItem {
   path: string;
   name: string;
   lastUsed: string;
+}
+
+export interface ExternalToolStatus {
+  name: 'magiskboot' | 'aapt2' | 'apksigner' | 'zipalign';
+  displayName: string;
+  role: string;
+  found: boolean;
+  path?: string;
+  configuredPath?: string;
+  source: 'configured' | 'external_dir' | 'android_sdk' | 'path' | 'missing';
+  recommendedDir: string;
+  hint: string;
+}
+
+export interface APKProcessRequest {
+  mode: 'sign_only' | 'compile_and_sign';
+  baseApk?: string;
+  resDir?: string;
+  manifestPath?: string;
+  frameworkApk?: string;
+  outputApk?: string;
+  outputDir?: string;
+  align: boolean;
+  keystorePath: string;
+  keystorePass: string;
+  keyAlias?: string;
+  keyPass?: string;
+}
+
+export interface APKProcessResult {
+  outputApk: string;
+  outputBytes: number;
+  outputSha256: string;
+  aapt2Used: boolean;
+  aligned: boolean;
+  verified: boolean;
+  verifySummary: string;
+  certSummary?: string;
+  warnings?: string[];
+  toolPaths?: Record<string, string>;
+}
+
+export interface APKVerifyResult {
+  apkPath: string;
+  verified: boolean;
+  verifySummary: string;
+  certSummary?: string;
+  apksignerPath: string;
 }

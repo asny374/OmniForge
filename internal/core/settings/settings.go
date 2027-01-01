@@ -84,11 +84,15 @@ type LoggingConfig struct {
 	MaxSizeMB int    `yaml:"max_size_mb" json:"maxSizeMB"`
 }
 
-// PathsConfig stores default workspace directories and naming template.
+// PathsConfig stores default workspace directories, naming template, and optional external tool binary paths.
 type PathsConfig struct {
 	ProjectsDir        string `yaml:"projects_dir" json:"projectsDir"`
 	ToolsWorkDir       string `yaml:"tools_work_dir" json:"toolsWorkDir"`
 	OutputNameTemplate string `yaml:"output_name_template" json:"outputNameTemplate"`
+	MagiskbootPath     string `yaml:"magiskboot_path,omitempty" json:"magiskbootPath,omitempty"`
+	Aapt2Path          string `yaml:"aapt2_path,omitempty" json:"aapt2Path,omitempty"`
+	ApksignerPath      string `yaml:"apksigner_path,omitempty" json:"apksignerPath,omitempty"`
+	ZipalignPath       string `yaml:"zipalign_path,omitempty" json:"zipalignPath,omitempty"`
 }
 
 // UpdatesConfig stores application update checking preferences.
@@ -243,6 +247,26 @@ func ValidateAndNormalize(s *GlobalSettings, baseDataDir string) error {
 	}
 	if strings.TrimSpace(s.Paths.OutputNameTemplate) == "" {
 		s.Paths.OutputNameTemplate = defaults.Paths.OutputNameTemplate
+	}
+	if strings.TrimSpace(s.Paths.MagiskbootPath) != "" {
+		s.Paths.MagiskbootPath = sysinfo.ExpandLongPath(strings.TrimSpace(s.Paths.MagiskbootPath))
+	} else {
+		s.Paths.MagiskbootPath = ""
+	}
+	if strings.TrimSpace(s.Paths.Aapt2Path) != "" {
+		s.Paths.Aapt2Path = sysinfo.ExpandLongPath(strings.TrimSpace(s.Paths.Aapt2Path))
+	} else {
+		s.Paths.Aapt2Path = ""
+	}
+	if strings.TrimSpace(s.Paths.ApksignerPath) != "" {
+		s.Paths.ApksignerPath = sysinfo.ExpandLongPath(strings.TrimSpace(s.Paths.ApksignerPath))
+	} else {
+		s.Paths.ApksignerPath = ""
+	}
+	if strings.TrimSpace(s.Paths.ZipalignPath) != "" {
+		s.Paths.ZipalignPath = sysinfo.ExpandLongPath(strings.TrimSpace(s.Paths.ZipalignPath))
+	} else {
+		s.Paths.ZipalignPath = ""
 	}
 
 	switch s.Behavior.CloseAction {

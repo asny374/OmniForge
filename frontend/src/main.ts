@@ -67,6 +67,8 @@ import type {
   FastbootProjectSummary,
   FastbootRepackResult,
   FileContentDiff,
+  APKVerifyResult,
+  ExternalToolStatus,
   ForceADBApplyResult,
   ForceADBLayerDiagnosis,
   ForceADBPresetSpec,
@@ -161,8 +163,10 @@ import { bindPortingEvents, renderPortingZone } from './zones/porting';
 import { bindSchemesEvents, renderSchemesZone } from './zones/schemes';
 import { bindSettingsEvents, renderSettingsZone } from './zones/settings';
 import {
+  bindAPKToolsEvents,
   bindForceADBEvents,
   bindProjectsEditEvents,
+  renderAPKToolsCard,
   renderDebloatCard,
   renderForceADBCard,
   renderRecipeCard,
@@ -513,6 +517,19 @@ export class OmniForgeApp {
   public compareInspectPath = '';
   public compareInspectLoading = false;
   public compareInspectDiff: FileContentDiff | null = null;
+  public externalTools: ExternalToolStatus[] = [];
+  public bootEngine: 'builtin' | 'magiskboot' = 'builtin';
+  public apkToolMode: 'sign_only' | 'compile_and_sign' = 'sign_only';
+  public apkBasePath = '';
+  public apkResDir = '';
+  public apkManifestPath = '';
+  public apkFrameworkPath = '';
+  public apkKeystorePath = '';
+  public apkKeystorePass = '';
+  public apkKeyAlias = '';
+  public apkKeyPass = '';
+  public apkAlign = true;
+  public apkVerifyResult: APKVerifyResult | null = null;
   public forceADBPresets: ForceADBPresetSpec[] = [];
   public forceADBPresetId = 'coloros_15_16';
   public forceADBWorkTree = '';
@@ -946,6 +963,7 @@ export class OmniForgeApp {
       Backend.listForceADBPresets(),
     ]);
     await this.reloadDebloatPresets(false);
+    await this.reloadExternalTools(false);
 
     let changed = false;
     if (
@@ -2965,6 +2983,8 @@ export class OmniForgeApp {
         return `${liveBanner}${this.wrapMod('mod-force-adb', renderForceADBCard(this, activeEditTree, outRoot))}`;
       if (tool === 'mod-semantic')
         return `${liveBanner}${this.wrapMod('mod-semantic', renderSemanticSuiteCard(this, st.tasks, outRoot))}`;
+      if (tool === 'mod-apk-tools')
+        return `${liveBanner}${this.wrapMod('mod-apk-tools', renderAPKToolsCard(this, st.tasks, outRoot))}`;
       if (tool === 'mod-recipe')
         return `${liveBanner}${this.wrapMod('mod-recipe', renderRecipeCard(this, st.tasks, activeEditTree, outRoot))}`;
       return `${liveBanner}${this.wrapMod('mod-prop', '<div class="md3-card" data-role="prop-editor"></div>')}`;
@@ -3575,6 +3595,16 @@ export class OmniForgeApp {
     this.vendorBootConfig = found?.bootconfig ?? '';
     this.vendorBootUseConfig = false;
     this.vendorBootRamdiskFmt = 'keep';
+  }
+
+  public async reloadExternalTools(reRender = true): Promise<void> {
+    const res = await Backend.inspectExternalTools();
+    if (res.ok && res.data) {
+      this.externalTools = res.data;
+    } else if (res.error && reRender) {
+      this.showError(res.error);
+    }
+    if (reRender) this.render();
   }
 
   public async reloadBootWorkDirs(reRender = true, preserveSelected = false, syncDraft = false): Promise<void> {
@@ -6207,6 +6237,7 @@ export class OmniForgeApp {
     bindPartitionsStudioEvents(this, root);
     bindProjectsEditEvents(this, root);
     bindForceADBEvents(this, root);
+    bindAPKToolsEvents(this, root);
     bindProjectsWorkbenchEvents(this, root);
     bindDeviceLogEvents(this, root);
     bindPortingEvents(this, root);

@@ -1222,9 +1222,33 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
     })),
   ];
 
+  const mbTool = (app.externalTools ?? []).find((t) => t.name === 'magiskboot');
+  const mbReady = Boolean(mbTool?.found);
+  const bootEngine = app.bootEngine === 'magiskboot' ? 'magiskboot' : 'builtin';
+
+  const renderBootEngineBar = () => `
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px; padding:8px 10px; border-radius:10px; background:var(--md-sys-color-surface-container-low); border:1px solid var(--of-border-subtle);">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span style="font-size:12px; font-weight:600;">解包/打包引擎</span>
+        <select class="md3-select" style="height:28px; font-size:12px;" data-boot-engine-select>
+          <option value="builtin" ${bootEngine === 'builtin' ? 'selected' : ''}>内置纯 Go 引擎（默认）</option>
+          <option value="magiskboot" ${bootEngine === 'magiskboot' ? 'selected' : ''}>外部 magiskboot（完整兼容原厂变体）</option>
+        </select>
+        <span class="of-badge ${mbReady ? 'of-badge-global' : 'of-badge-project'}">magiskboot: ${mbReady ? '已就绪' : '未配置'}</span>
+      </div>
+      ${
+        !mbReady && bootEngine === 'magiskboot'
+          ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="boot-open-ext-tools-settings">前往设置配置 magiskboot</button>`
+          : mbReady
+            ? `<span class="of-setting-sub md3-mono" style="font-size:11px; max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(mbTool?.path || '')}">${esc(mbTool?.path || '')}</span>`
+            : ''
+      }
+    </div>`;
+
   const renderBootTab = () => `
+    ${renderBootEngineBar()}
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-      <p class="of-setting-sub" style="margin:0;">Android Boot v0–v4 解包与回打包</p>
+      <p class="of-setting-sub" style="margin:0;">Android Boot v0–v4 解包与回打包（支持内置引擎与外部 magiskboot）</p>
       <div class="of-super-controls">
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="boot-studio-refresh">刷新列表</button>
         <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="boot-studio-unpack" ${busy ? 'disabled' : ''}>选择 boot / init_boot 解包</button>
@@ -1244,7 +1268,7 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
                 return `
                 <tr class="of-worktree-row ${isSel ? 'selected' : ''}">
                   <td>
-                    <div style="font-weight:600;">${esc(b.projectName)}</div>
+                    <div style="font-weight:600;">${esc(b.projectName)} ${b.meta.engine === 'magiskboot' ? '<span class="of-badge of-badge-scheme" style="font-size:10px;">magiskboot</span>' : ''}</div>
                     <div class="of-setting-sub of-prop-path">${esc(b.meta.sourcePath.split(/[\\/]/).pop() || '')}</div>
                   </td>
                   <td class="of-setting-sub">v${b.meta.headerVersion} · OS ${esc(b.meta.osVersion)} (${esc(b.meta.securityPatchLevel)})</td>
@@ -1370,8 +1394,9 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
   `;
 
   const renderVendorBootTab = () => `
+    ${renderBootEngineBar()}
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-      <p class="of-setting-sub" style="margin:0;">vendor_boot v3/v4 · Ramdisk / DTB / bootconfig</p>
+      <p class="of-setting-sub" style="margin:0;">vendor_boot v3/v4 · Ramdisk / DTB / bootconfig（支持内置引擎与外部 magiskboot）</p>
       <div class="of-super-controls">
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="vboot-refresh">刷新列表</button>
         <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="vboot-inspect" ${busy ? 'disabled' : ''}>体检 vendor_boot</button>
@@ -2181,11 +2206,24 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     void app.reloadBootWorkDirs(true);
   });
 
+  root.querySelector<HTMLSelectElement>('[data-boot-engine-select]')?.addEventListener('change', (ev) => {
+    const val = (ev.currentTarget as HTMLSelectElement).value;
+    app.bootEngine = val === 'magiskboot' ? 'magiskboot' : 'builtin';
+    app.render();
+  });
+
+  root.querySelector('[data-action="boot-open-ext-tools-settings"]')?.addEventListener('click', () => {
+    void app.switchZone('settings');
+  });
+
   root.querySelector('[data-action="boot-studio-unpack"]')?.addEventListener('click', async () => {
     const picked = await Backend.pickBootImageFile();
     if (picked.error) return app.showError(picked.error);
     if (!picked.data) return;
-    const res = await Backend.unpackBootImage(picked.data, app.unpackOutputRoot);
+    const res =
+      app.bootEngine === 'magiskboot'
+        ? await Backend.unpackBootImageWithEngine(picked.data, app.unpackOutputRoot, 'magiskboot')
+        : await Backend.unpackBootImage(picked.data, app.unpackOutputRoot);
     if (res.error) app.showError(res.error);
   });
 
@@ -2227,6 +2265,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     );
     const res = await Backend.repackBootImage({
       workDir: targetDir,
+      engine: sel?.meta.engine || app.bootEngine,
       cmdlineOverride: shouldClearCmdline ? '' : app.bootRepackCmdline,
       clearCmdline: shouldClearCmdline,
       ramdiskFormat: app.bootRepackRamdiskFmt,
@@ -2267,14 +2306,20 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     const picked = await Backend.pickBootImageFile();
     if (picked.error) return app.showError(picked.error);
     if (!picked.data) return;
-    const res = await Backend.unpackVendorBoot(picked.data, app.unpackOutputRoot);
+    const res =
+      app.bootEngine === 'magiskboot'
+        ? await Backend.unpackVendorBootWithEngine(picked.data, app.unpackOutputRoot, 'magiskboot')
+        : await Backend.unpackVendorBoot(picked.data, app.unpackOutputRoot);
     if (res.error) app.showError(res.error);
     else app.showNotice('已提交 vendor_boot 解包任务。');
   });
   root.querySelectorAll<HTMLButtonElement>('[data-vboot-unpack-path]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const path = btn.dataset.vbootUnpackPath!;
-      const res = await Backend.unpackVendorBoot(path, app.unpackOutputRoot);
+      const res =
+        app.bootEngine === 'magiskboot'
+          ? await Backend.unpackVendorBootWithEngine(path, app.unpackOutputRoot, 'magiskboot')
+          : await Backend.unpackVendorBoot(path, app.unpackOutputRoot);
       if (res.error) app.showError(res.error);
       else app.showNotice('已提交 vendor_boot 解包任务。');
     });
@@ -2340,6 +2385,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     const res = await Backend.repackVendorBoot(
       targetDir,
       {
+        engine: sel?.engine || app.bootEngine,
         cmdlineOverride: shouldClearCmdline ? '' : app.vendorBootCmdline,
         clearCmdline: shouldClearCmdline,
         bootconfigOverride: app.vendorBootConfig,

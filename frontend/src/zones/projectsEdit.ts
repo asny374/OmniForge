@@ -1,6 +1,7 @@
 import { Backend } from '../bridge/backend';
 import type { OmniForgeApp } from '../main';
 import type {
+  APKProcessResult,
   BatchReplayExport,
   DebloatModuleExport,
   DebloatRemoveExport,
@@ -2555,5 +2556,227 @@ export function bindForceADBEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.forceADBBusy = false;
       app.render();
     }
+  });
+}
+
+export function renderAPKToolsCard(app: OmniForgeApp, tasks: TaskSnapshot[], outRoot: string): string {
+  const tools = app.externalTools ?? [];
+  const aapt2 = tools.find((t) => t.name === 'aapt2');
+  const apksigner = tools.find((t) => t.name === 'apksigner');
+  const zipalign = tools.find((t) => t.name === 'zipalign');
+  const busy =
+    app.busyOps.isBusy('apk:sign') ||
+    tasks.some((t) => t.kind === 'apk_sign' && (t.status === 'running' || t.status === 'queued'));
+  const lastSign = tasks.find((t) => t.kind === 'apk_sign' && t.status === 'succeeded' && t.resultData)?.resultData as
+    APKProcessResult | undefined;
+  const mode = app.apkToolMode === 'compile_and_sign' ? 'compile_and_sign' : 'sign_only';
+
+  return `
+    <div class="md3-card">
+      <div class="md3-card-header">
+        <div>
+          <h2 class="md3-card-title">APK 资源编译、对齐与重签（aapt2 / zipalign / apksigner）</h2>
+          <p class="md3-card-desc">对修改过的 APK 执行资源编译/合并、4 字节对齐、重签与 <code>apksigner verify</code> 校验。</p>
+        </div>
+        <div class="of-super-controls">
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="apk-refresh-tools">刷新工具状态</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="apk-open-settings">配置外部工具路径</button>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <span class="of-badge ${aapt2?.found ? 'of-badge-global' : 'of-badge-project'}" title="${esc(aapt2?.path || aapt2?.hint || '')}">aapt2: ${aapt2?.found ? '已就绪' : '未找到'}</span>
+        <span class="of-badge ${zipalign?.found ? 'of-badge-global' : 'of-badge-project'}" title="${esc(zipalign?.path || zipalign?.hint || '')}">zipalign: ${zipalign?.found ? '已就绪' : '未找到'}</span>
+        <span class="of-badge ${apksigner?.found ? 'of-badge-global' : 'of-badge-project'}" title="${esc(apksigner?.path || apksigner?.hint || '')}">apksigner: ${apksigner?.found ? '已就绪' : '未找到'}</span>
+      </div>
+
+      <div class="of-alert-info" style="margin-bottom:12px; font-size:12px;">
+        签名密钥必须使用<strong>用户自备的 keystore</strong>（.jks / .keystore / .p12）；OmniForge <strong>不内置也不生成冒充原厂的签名</strong>。密钥密码通过环境变量传递给 <code>apksigner</code>，不会写入命令日志。
+      </div>
+
+      <div class="of-param-grid">
+        <label class="of-param-field" style="grid-column: 1 / -1;">
+          <strong>处理模式</strong>
+          <select class="md3-input" data-apk-field="mode">
+            <option value="sign_only" ${mode === 'sign_only' ? 'selected' : ''}>仅去旧签、对齐并重签已有 APK（zipalign + apksigner）</option>
+            <option value="compile_and_sign" ${mode === 'compile_and_sign' ? 'selected' : ''}>aapt2 编译链接资源 → 合并/打包 → 对齐并重签</option>
+          </select>
+        </label>
+
+        <div class="of-param-field" style="grid-column: 1 / -1;">
+          <strong>${mode === 'compile_and_sign' ? '基础 APK（可选：留空则直接打包新资源 APK；填写则合并编译后的资源到该 APK）' : '目标 APK 文件'}</strong>
+          <div style="display:flex; gap:6px;">
+            <input type="text" class="md3-input md3-mono" style="flex:1;" data-apk-field="baseApk" value="${esc(app.apkBasePath)}" placeholder="选择要处理的 .apk 文件" />
+            <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-apk-pick="apk">选 APK</button>
+          </div>
+        </div>
+
+        ${
+          mode === 'compile_and_sign'
+            ? `
+          <div class="of-param-field" style="grid-column: 1 / -1;">
+            <strong>修改后的资源目录 (res/)</strong>
+            <div style="display:flex; gap:6px;">
+              <input type="text" class="md3-input md3-mono" style="flex:1;" data-apk-field="resDir" value="${esc(app.apkResDir)}" placeholder="选择包含 values/drawable 等子目录的 res 目录" />
+              <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-apk-pick="resDir">选目录</button>
+            </div>
+          </div>
+          <div class="of-param-field">
+            <strong>AndroidManifest.xml</strong>
+            <div style="display:flex; gap:6px;">
+              <input type="text" class="md3-input md3-mono" style="flex:1;" data-apk-field="manifestPath" value="${esc(app.apkManifestPath)}" placeholder="AndroidManifest.xml 路径" />
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-apk-pick="manifest">选文件</button>
+            </div>
+          </div>
+          <div class="of-param-field">
+            <strong>平台框架包 (android.jar / framework-res.apk)</strong>
+            <div style="display:flex; gap:6px;">
+              <input type="text" class="md3-input md3-mono" style="flex:1;" data-apk-field="frameworkApk" value="${esc(app.apkFrameworkPath)}" placeholder="用于 aapt2 link -I" />
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-apk-pick="framework">选框架</button>
+            </div>
+          </div>`
+            : ''
+        }
+
+        <div class="of-param-field" style="grid-column: 1 / -1;">
+          <strong>用户自备 Keystore (.jks / .keystore / .p12)</strong>
+          <div style="display:flex; gap:6px;">
+            <input type="text" class="md3-input md3-mono" style="flex:1;" data-apk-field="keystorePath" value="${esc(app.apkKeystorePath)}" placeholder="选择自备签名密钥库" />
+            <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-apk-pick="keystore">选密钥库</button>
+          </div>
+        </div>
+
+        <label class="of-param-field">
+          <strong>Keystore 密码（必填）</strong>
+          <input type="password" class="md3-input" data-apk-field="keystorePass" value="${esc(app.apkKeystorePass)}" placeholder="仅在本次任务通过环境变量传给 apksigner" />
+        </label>
+        <label class="of-param-field">
+          <strong>Key Alias（可选，单密钥库可留空）</strong>
+          <input type="text" class="md3-input md3-mono" data-apk-field="keyAlias" value="${esc(app.apkKeyAlias)}" placeholder="例如 release" />
+        </label>
+        <label class="of-param-field">
+          <strong>Key 密码（与 Keystore 相同可留空）</strong>
+          <input type="password" class="md3-input" data-apk-field="keyPass" value="${esc(app.apkKeyPass)}" placeholder="可选" />
+        </label>
+      </div>
+
+      <div class="of-super-controls" style="margin-top:10px;">
+        <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+          <input type="checkbox" data-apk-field="align" ${app.apkAlign ? 'checked' : ''} />
+          <span>签名前执行 4 字节对齐 (zipalign -f -p 4)</span>
+        </label>
+        <button type="button" class="md3-btn md3-btn-filled" data-action="apk-run-process" ${busy ? 'disabled' : ''}>${busy ? '处理中…' : '执行编译/对齐/重签并校验'}</button>
+        <button type="button" class="md3-btn md3-btn-outlined" data-action="apk-verify-only" ${busy ? 'disabled' : ''}>仅校验 APK 签名 (apksigner verify)</button>
+      </div>
+      <div class="of-setting-sub" style="margin-top:6px;">默认输出目录：<code>${esc(outRoot)}/apk-signed</code></div>
+
+      ${
+        lastSign
+          ? `<div class="md3-card-filled" style="padding:10px 14px; margin-top:12px;">
+              <p style="margin:0 0 4px;"><strong>APK 重签并通过 apksigner verify</strong> · ${formatBytes(lastSign.outputBytes)} · aapt2=${lastSign.aapt2Used ? '是' : '否'} · 对齐=${lastSign.aligned ? '是' : '否'}</p>
+              <p class="of-setting-sub md3-mono of-prop-path" style="margin:0 0 4px;">输出：${esc(lastSign.outputApk)}</p>
+              <p class="of-setting-sub md3-mono of-prop-path" style="margin:0 0 6px;">SHA-256：${esc(lastSign.outputSha256)}</p>
+              ${lastSign.certSummary ? `<pre class="md3-mono" style="margin:0 0 6px; padding:8px; border-radius:8px; background:var(--md-sys-color-surface-container); font-size:11px; white-space:pre-wrap;">${esc(lastSign.certSummary)}</pre>` : ''}
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-open-path="${esc(lastSign.outputApk)}">打开成品所在目录</button>
+            </div>`
+          : ''
+      }
+
+      ${
+        app.apkVerifyResult
+          ? `<div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
+              <strong>apksigner verify 结果：${app.apkVerifyResult.verified ? '通过' : '未通过'}</strong>
+              <div class="of-setting-sub md3-mono" style="margin-top:4px;">${esc(app.apkVerifyResult.apkPath)}</div>
+              <pre class="md3-mono" style="margin:6px 0 0; padding:8px; border-radius:8px; background:var(--md-sys-color-surface-container); font-size:11px; white-space:pre-wrap; max-height:160px; overflow:auto;">${esc(app.apkVerifyResult.verifySummary)}</pre>
+            </div>`
+          : ''
+      }
+    </div>`;
+}
+
+export function bindAPKToolsEvents(app: OmniForgeApp, root: HTMLElement): void {
+  root.querySelector('[data-action="apk-refresh-tools"]')?.addEventListener('click', () => {
+    void app.reloadExternalTools(true);
+  });
+  root.querySelector('[data-action="apk-open-settings"]')?.addEventListener('click', () => {
+    void app.switchZone('settings');
+  });
+  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-apk-field]').forEach((el) => {
+    const f = el.dataset.apkField!;
+    const handler = () => {
+      if (f === 'mode') {
+        app.apkToolMode = el.value === 'compile_and_sign' ? 'compile_and_sign' : 'sign_only';
+        app.render();
+      } else if (f === 'baseApk') app.apkBasePath = el.value;
+      else if (f === 'resDir') app.apkResDir = el.value;
+      else if (f === 'manifestPath') app.apkManifestPath = el.value;
+      else if (f === 'frameworkApk') app.apkFrameworkPath = el.value;
+      else if (f === 'keystorePath') app.apkKeystorePath = el.value;
+      else if (f === 'keystorePass') app.apkKeystorePass = el.value;
+      else if (f === 'keyAlias') app.apkKeyAlias = el.value;
+      else if (f === 'keyPass') app.apkKeyPass = el.value;
+      else if (f === 'align') app.apkAlign = (el as HTMLInputElement).checked;
+    };
+    el.addEventListener(
+      el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox' ? 'change' : 'input',
+      handler,
+    );
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-apk-pick]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const kind = btn.dataset.apkPick!;
+      if (kind === 'resDir') {
+        const picked = await Backend.pickDirectoryDialog('选择修改后的 APK 资源目录 (res)', app.apkResDir || '');
+        if (picked.error) return app.showError(picked.error);
+        if (picked.data) {
+          app.apkResDir = picked.data;
+          app.render();
+        }
+        return;
+      }
+      const picked = await Backend.pickAPKFile(kind);
+      if (picked.error) return app.showError(picked.error);
+      if (!picked.data) return;
+      if (kind === 'apk') app.apkBasePath = picked.data;
+      else if (kind === 'manifest') app.apkManifestPath = picked.data;
+      else if (kind === 'framework') app.apkFrameworkPath = picked.data;
+      else if (kind === 'keystore') app.apkKeystorePath = picked.data;
+      app.render();
+    });
+  });
+  root.querySelector('[data-action="apk-run-process"]')?.addEventListener('click', async () => {
+    await app.busyOps.run('apk:sign', async () => {
+      const outRoot = app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '';
+      const res = await Backend.compileAndSignAPK({
+        mode: app.apkToolMode,
+        baseApk: app.apkBasePath.trim() || undefined,
+        resDir: app.apkResDir.trim() || undefined,
+        manifestPath: app.apkManifestPath.trim() || undefined,
+        frameworkApk: app.apkFrameworkPath.trim() || undefined,
+        outputDir: outRoot ? `${outRoot}/apk-signed` : undefined,
+        align: app.apkAlign,
+        keystorePath: app.apkKeystorePath.trim(),
+        keystorePass: app.apkKeystorePass,
+        keyAlias: app.apkKeyAlias.trim() || undefined,
+        keyPass: app.apkKeyPass || undefined,
+      });
+      if (res.error) return app.showError(res.error);
+      app.showNotice('已提交 APK 编译/重签与校验任务');
+    });
+  });
+  root.querySelector('[data-action="apk-verify-only"]')?.addEventListener('click', async () => {
+    let target = app.apkBasePath.trim();
+    if (!target) {
+      const picked = await Backend.pickAPKFile('apk');
+      if (picked.error) return app.showError(picked.error);
+      if (!picked.data) return;
+      target = picked.data;
+      app.apkBasePath = target;
+    }
+    const res = await Backend.verifyAPKSignature(target);
+    if (res.error) return app.showError(res.error);
+    app.apkVerifyResult = res.data ?? null;
+    app.showNotice(res.data?.verified ? 'apksigner verify 签名校验通过' : 'apksigner verify 未通过');
+    app.render();
   });
 }

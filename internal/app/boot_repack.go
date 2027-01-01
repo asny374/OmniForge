@@ -14,6 +14,7 @@ import (
 	"omniforge/internal/core/bootimg"
 	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
+	"omniforge/internal/core/toolset"
 )
 
 type BootWorkDirSummary struct {
@@ -31,11 +32,33 @@ type BootRepackExport struct {
 }
 
 func (s *Service) UnpackBootImage(imagePath, outputRoot string) Response[string] {
+	return s.UnpackBootImageWithEngine(imagePath, outputRoot, bootimg.EngineBuiltin)
+}
+
+// UnpackBootImageWithEngine unpacks boot.img / init_boot.img using either the built-in Go engine
+// ("builtin") or external magiskboot ("magiskboot"). When "magiskboot" is selected and not found,
+// it explicitly returns CodeToolNotFound without silent fallback.
+func (s *Service) UnpackBootImageWithEngine(imagePath, outputRoot, engine string) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	cleanSrc := strings.TrimSpace(imagePath)
 	if cleanSrc == "" {
 		return errResp[string](s.logger, "bootimg", apperr.New(apperr.CodeInvalidPath, "请选择 boot.img 或 init_boot.img 文件。", ""))
+	}
+	eng := strings.ToLower(strings.TrimSpace(engine))
+	if eng == "" {
+		eng = bootimg.EngineBuiltin
+	}
+	if eng != bootimg.EngineBuiltin && eng != bootimg.EngineMagiskboot {
+		return errResp[string](s.logger, "bootimg", apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("不支持的 Boot 解包引擎：%s", engine), engine))
+	}
+	var mbPath string
+	if eng == bootimg.EngineMagiskboot {
+		st, err := s.resolveExternalTool(toolset.ToolMagiskboot)
+		if err != nil {
+			return errResp[string](s.logger, "bootimg", err)
+		}
+		mbPath = st.Path
 	}
 	root := strings.TrimSpace(outputRoot)
 	if root == "" {
@@ -71,14 +94,19 @@ func (s *Service) UnpackBootImage(imagePath, outputRoot string) Response[string]
 			}
 		}()
 		rep.Report(45, "正在写出内核、Ramdisk 目录树与权限清单")
-		res, err := bootimg.UnpackToDir(cleanSrc, dir)
+		var res bootimg.UnpackDirResult
+		if eng == bootimg.EngineMagiskboot {
+			res, err = bootimg.UnpackToDirWithMagiskboot(ctx, mbPath, cleanSrc, dir)
+		} else {
+			res, err = bootimg.UnpackToDir(cleanSrc, dir)
+		}
 		if err != nil {
 			return nil, err
 		}
 		complete = true
 		rep.Report(100, "Boot 镜像解包完成")
 		s.logger.Info("bootimg", "Boot 镜像解包完成: "+filepath.Base(cleanSrc),
-			fmt.Sprintf("dir=%s hdr=v%d ramdisk=%s entries=%d", dir, res.Meta.HeaderVersion, res.Meta.RamdiskFormat, res.Meta.RamdiskEntryCount))
+			fmt.Sprintf("engine=%s dir=%s hdr=v%d ramdisk=%s entries=%d", eng, dir, res.Meta.HeaderVersion, res.Meta.RamdiskFormat, res.Meta.RamdiskEntryCount))
 		return res, nil
 	})
 	if err != nil {
@@ -97,6 +125,21 @@ func (s *Service) RepackBootImage(req bootimg.RepackDirRequest) Response[string]
 	meta, err := bootimg.ReadUnpackedMeta(cleanWork)
 	if err != nil {
 		return errResp[string](s.logger, "bootimg", err)
+	}
+	useEngine := strings.ToLower(strings.TrimSpace(req.Engine))
+	if useEngine == "" {
+		useEngine = strings.ToLower(strings.TrimSpace(meta.Engine))
+	}
+	if useEngine == "" {
+		useEngine = bootimg.EngineBuiltin
+	}
+	var mbPath string
+	if useEngine == bootimg.EngineMagiskboot {
+		st, err := s.resolveExternalTool(toolset.ToolMagiskboot)
+		if err != nil {
+			return errResp[string](s.logger, "bootimg", err)
+		}
+		mbPath = st.Path
 	}
 	outName := filepath.Base(meta.SourcePath)
 	if outName == "" || outName == "." {
@@ -132,7 +175,12 @@ func (s *Service) RepackBootImage(req bootimg.RepackDirRequest) Response[string]
 		runReq := req
 		runReq.WorkDir = cleanWork
 		runReq.OutputPath = outImg
-		built, err := bootimg.RepackFromDir(runReq)
+		var built bootimg.RepackDirResult
+		if useEngine == bootimg.EngineMagiskboot {
+			built, err = bootimg.RepackFromDirWithMagiskboot(ctx, mbPath, runReq)
+		} else {
+			built, err = bootimg.RepackFromDir(runReq)
+		}
 		if err != nil {
 			return nil, err
 		}

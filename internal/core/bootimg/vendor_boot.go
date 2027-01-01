@@ -90,6 +90,7 @@ type ParsedVendorBoot struct {
 // VendorBootMeta is persisted to vendor-boot-meta.json for lossless repacking.
 type VendorBootMeta struct {
 	SchemaVersion    int                      `json:"schemaVersion"`
+	Engine           string                   `json:"engine,omitempty"` // "" / "builtin" | "magiskboot"
 	Info             VendorBootInfo           `json:"info"`
 	HasDTB           bool                     `json:"hasDtb"`
 	HasBootconfig    bool                     `json:"hasBootconfig"`
@@ -111,6 +112,7 @@ type VendorBootUnpackResult struct {
 // VendorBootRepackOptions controls repacking an unpacked vendor_boot work directory.
 type VendorBootRepackOptions struct {
 	OutputName            string `json:"outputName,omitempty"`
+	Engine                string `json:"engine,omitempty"` // "" (auto from meta) | "builtin" | "magiskboot"
 	CmdlineOverride       string `json:"cmdlineOverride,omitempty"`
 	ClearCmdline          bool   `json:"clearCmdline,omitempty"`
 	BootconfigOverride    string `json:"bootconfigOverride,omitempty"`

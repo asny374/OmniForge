@@ -49,6 +49,7 @@ export const SECTION_TOOLS: Record<Exclude<ProjectSubTab, 'overview'>, SectionTo
     { id: 'mod-root', label: '离线 Root 注入' },
     { id: 'mod-force-adb', label: '强开 ADB 调试' },
     { id: 'mod-semantic', label: '开机动画 / 字体' },
+    { id: 'mod-apk-tools', label: 'APK 编译与重签' },
     { id: 'mod-recipe', label: '修改配方' },
   ],
   verify: [{ id: 'mod-avb', label: 'AVB 离线重签' }],
@@ -392,10 +393,20 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
   },
   {
     id: 'settings',
-    title: '莫奈取色、深色模式、设置与恢复出厂',
+    title: '莫奈取色、深色模式、外部工具链路径与恢复出厂',
     groupLabel: '独立模块',
     zone: 'settings',
-    keywords: 'settings theme dark monet factory reset 设置 深色 莫奈 出厂 命名模板',
+    keywords:
+      'settings theme dark monet factory reset magiskboot aapt2 apksigner zipalign 设置 深色 莫奈 外部工具 出厂 命名模板',
+  },
+  {
+    id: 'apk-tools',
+    title: 'APK 资源编译、对齐与重签 (aapt2 / zipalign / apksigner)',
+    groupLabel: '改包与注入',
+    zone: 'projects',
+    tab: 'edit',
+    anchor: 'mod-apk-tools',
+    keywords: 'apk aapt2 apksigner zipalign keystore sign verify 编译 对齐 重签 签名 校验',
   },
   {
     id: 'tray-behavior',

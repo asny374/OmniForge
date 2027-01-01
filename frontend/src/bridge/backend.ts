@@ -91,6 +91,9 @@ import type {
   PropQuickPreset,
   PropSnapshot,
   QuickImageSummary,
+  APKProcessRequest,
+  APKVerifyResult,
+  ExternalToolStatus,
   RecentFileItem,
   ROMInfo,
   RecipeCaptureRequest,
@@ -366,6 +369,7 @@ interface WailsServiceBinding {
     outputRoot: string,
   ): Promise<ApiResponse<string>>;
   UnpackBootImage(imagePath: string, outputRoot: string): Promise<ApiResponse<string>>;
+  UnpackBootImageWithEngine(imagePath: string, outputRoot: string, engine: string): Promise<ApiResponse<string>>;
   RepackBootImage(req: BootRepackDirRequest): Promise<ApiResponse<string>>;
   ListBootWorkDirs(): Promise<ApiResponse<BootWorkDirSummary[]>>;
   ListPropFiles(workTree: string): Promise<ApiResponse<string[]>>;
@@ -519,6 +523,7 @@ interface WailsServiceBinding {
   BuildUniversalModuleZIP(req: UniversalModuleRequest): Promise<ApiResponse<string>>;
   InspectVendorBoot(imagePath: string): Promise<ApiResponse<VendorBootInfo>>;
   UnpackVendorBoot(imagePath: string, outputRoot: string): Promise<ApiResponse<string>>;
+  UnpackVendorBootWithEngine(imagePath: string, outputRoot: string, engine: string): Promise<ApiResponse<string>>;
   RepackVendorBoot(workDir: string, opts: VendorBootRepackOptions, outputRoot: string): Promise<ApiResponse<string>>;
   ListVendorBootWorkDirs(): Promise<ApiResponse<VendorBootWorkDirSummary[]>>;
   ScanFstabInDir(rootDir: string): Promise<ApiResponse<FstabFileInfo[]>>;
@@ -648,6 +653,11 @@ interface WailsServiceBinding {
   ArchiveWorkspaceWorkTrees(targetPaths: string[]): Promise<ApiResponse<WorkspaceArchiveResult>>;
   ListRecentFiles(): Promise<ApiResponse<RecentFileItem[]>>;
   RecordRecentFile(kind: string, filePath: string): Promise<ApiResponse<RecentFileItem[]>>;
+  InspectExternalTools(): Promise<ApiResponse<ExternalToolStatus[]>>;
+  PickExternalToolBinary(toolName: string): Promise<ApiResponse<string>>;
+  PickAPKFile(kind: string): Promise<ApiResponse<string>>;
+  CompileAndSignAPK(req: APKProcessRequest): Promise<ApiResponse<string>>;
+  VerifyAPKSignature(apkPath: string): Promise<ApiResponse<APKVerifyResult>>;
   UnpackFastbootSelection(
     previewId: string,
     members: string[],
@@ -957,6 +967,8 @@ export const Backend = {
     outputRoot: string,
   ) => getService().RepackSuperWithOptions(previewId, replacements, sparseMode, allowResize, outputRoot),
   unpackBootImage: (imagePath: string, outputRoot: string) => getService().UnpackBootImage(imagePath, outputRoot),
+  unpackBootImageWithEngine: (imagePath: string, outputRoot: string, engine: string) =>
+    getService().UnpackBootImageWithEngine(imagePath, outputRoot, engine),
   repackBootImage: (req: BootRepackDirRequest) => getService().RepackBootImage(req),
   listBootWorkDirs: () => getService().ListBootWorkDirs(),
   listPropFiles: (workTree: string) => getService().ListPropFiles(workTree),
@@ -1090,6 +1102,8 @@ export const Backend = {
   buildUniversalModuleZIP: (req: UniversalModuleRequest) => getService().BuildUniversalModuleZIP(req),
   inspectVendorBoot: (imagePath: string) => getService().InspectVendorBoot(imagePath),
   unpackVendorBoot: (imagePath: string, outputRoot: string) => getService().UnpackVendorBoot(imagePath, outputRoot),
+  unpackVendorBootWithEngine: (imagePath: string, outputRoot: string, engine: string) =>
+    getService().UnpackVendorBootWithEngine(imagePath, outputRoot, engine),
   repackVendorBoot: (workDir: string, opts: VendorBootRepackOptions, outputRoot: string) =>
     getService().RepackVendorBoot(workDir, opts, outputRoot),
   listVendorBootWorkDirs: () => getService().ListVendorBootWorkDirs(),
@@ -1274,6 +1288,11 @@ export const Backend = {
   archiveWorkspaceWorkTrees: (targetPaths: string[]) => getService().ArchiveWorkspaceWorkTrees(targetPaths),
   listRecentFiles: () => getService().ListRecentFiles(),
   recordRecentFile: (kind: string, filePath: string) => getService().RecordRecentFile(kind, filePath),
+  inspectExternalTools: () => getService().InspectExternalTools(),
+  pickExternalToolBinary: (toolName: string) => getService().PickExternalToolBinary(toolName),
+  pickAPKFile: (kind: string) => getService().PickAPKFile(kind),
+  compileAndSignAPK: (req: APKProcessRequest) => getService().CompileAndSignAPK(req),
+  verifyAPKSignature: (apkPath: string) => getService().VerifyAPKSignature(apkPath),
 
   onFileDropped(cb: (data: DroppedFileAnalysis) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};

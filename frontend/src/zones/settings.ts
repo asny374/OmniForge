@@ -313,6 +313,58 @@ export function renderSettingsZone(app: OmniForgeApp): string {
       ${pathRowHtml('工程默认存放目录', cfg.paths.projectsDir, 'projectsDir')}
       ${pathRowHtml('内嵌工具仓运行解压目录', cfg.paths.toolsWorkDir, 'toolsWorkDir')}
 
+      <div id="settings-external-tools" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--md-sys-color-outline-variant);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div>
+            <div class="of-setting-label">外部工具链路径（magiskboot / aapt2 / apksigner / zipalign）</div>
+            <div class="of-setting-sub">留空时按顺序自动查找：<code>${esc(cfg.paths.toolsWorkDir)}\\external\\</code> → 系统 PATH → Android SDK <code>build-tools</code>。找不到时会明确提示缺失项与放置位置。</div>
+          </div>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="refresh-external-tools">重新探测工具</button>
+        </div>
+        ${(
+          [
+            ['magiskboot', 'magiskboot', cfg.paths.magiskbootPath || ''],
+            ['aapt2', 'aapt2', cfg.paths.aapt2Path || ''],
+            ['apksigner', 'apksigner', cfg.paths.apksignerPath || ''],
+            ['zipalign', 'zipalign', cfg.paths.zipalignPath || ''],
+          ] as Array<['magiskboot' | 'aapt2' | 'apksigner' | 'zipalign', string, string]>
+        )
+          .map(([toolKey, label, configured]) => {
+            const stItem = (app.externalTools ?? []).find((t) => t.name === toolKey);
+            const found = Boolean(stItem?.found);
+            const sourceText =
+              stItem?.source === 'configured'
+                ? '手动指定'
+                : stItem?.source === 'external_dir'
+                  ? 'tools_runtime\\external'
+                  : stItem?.source === 'android_sdk'
+                    ? 'Android SDK'
+                    : stItem?.source === 'path'
+                      ? '系统 PATH'
+                      : '未找到';
+            return `
+              <div class="of-setting-row" style="align-items:flex-start;">
+                <div style="min-width:200px; flex:1;">
+                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span class="of-setting-label">${esc(label)}</span>
+                    <span class="of-badge ${found ? 'of-badge-global' : 'of-badge-project'}">${found ? `已就绪 · ${sourceText}` : '未找到'}</span>
+                  </div>
+                  <div class="of-setting-sub md3-mono" style="word-break:break-all; margin-top:2px;">
+                    ${found ? esc(stItem?.path || '') : esc(stItem?.hint || `请配置 ${label} 路径或放入 ${cfg.paths.toolsWorkDir}\\external\\`)}
+                  </div>
+                </div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                  <input type="text" class="md3-input md3-mono" style="width:min(100%, 240px); height:30px; font-size:12px;"
+                    data-ext-tool-input="${toolKey}" value="${esc(configured)}" placeholder="留空自动探测，或填入绝对路径" />
+                  <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-ext-tool-pick="${toolKey}">选择</button>
+                  <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-ext-tool-save="${toolKey}">保存</button>
+                  ${configured ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-ext-tool-clear="${toolKey}">清空</button>` : ''}
+                </div>
+              </div>`;
+          })
+          .join('')}
+      </div>
+
       <div class="of-setting-row">
         <div>
           <div class="of-setting-label">成品导出命名模板</div>
@@ -766,6 +818,49 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
   root.querySelector('[data-action="open-app-dir"]')?.addEventListener('click', async () => {
     const res = await Backend.openAppDirectory();
     if (!res.ok && res.error) app.showError(res.error);
+  });
+
+  root.querySelector('[data-action="refresh-external-tools"]')?.addEventListener('click', () => {
+    void app.reloadExternalTools(true);
+  });
+
+  const saveExtToolPath = async (toolKey: string, nextPath: string) => {
+    await app.saveSettings((d) => {
+      if (toolKey === 'magiskboot') d.paths.magiskbootPath = nextPath;
+      else if (toolKey === 'aapt2') d.paths.aapt2Path = nextPath;
+      else if (toolKey === 'apksigner') d.paths.apksignerPath = nextPath;
+      else if (toolKey === 'zipalign') d.paths.zipalignPath = nextPath;
+    });
+    await app.reloadExternalTools(false);
+  };
+
+  root.querySelectorAll<HTMLButtonElement>('[data-ext-tool-pick]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const toolKey = btn.dataset.extToolPick!;
+      const picked = await Backend.pickExternalToolBinary(toolKey);
+      if (picked.error) return app.showError(picked.error);
+      if (!picked.data) return;
+      await saveExtToolPath(toolKey, picked.data);
+      app.showNotice(`已配置 ${toolKey} 路径`);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-ext-tool-save]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const toolKey = btn.dataset.extToolSave!;
+      const inp = root.querySelector<HTMLInputElement>(`[data-ext-tool-input="${toolKey}"]`);
+      const val = inp?.value.trim() ?? '';
+      await saveExtToolPath(toolKey, val);
+      app.showNotice(val ? `已保存 ${toolKey} 路径` : `已切回 ${toolKey} 自动探测`);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-ext-tool-clear]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const toolKey = btn.dataset.extToolClear!;
+      await saveExtToolPath(toolKey, '');
+      app.showNotice(`已清空 ${toolKey} 手动路径（将使用自动探测）`);
+    });
   });
 
   root.querySelector('[data-action="export-migration-pack"]')?.addEventListener('click', async () => {

@@ -13,12 +13,14 @@ import (
 	"omniforge/internal/core/bootimg"
 	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
+	"omniforge/internal/core/toolset"
 )
 
 // VendorBootWorkDirSummary describes an unpacked vendor_boot v3/v4 workspace discovered on disk.
 type VendorBootWorkDirSummary struct {
 	WorkDir       string `json:"workDir"`
 	ProjectName   string `json:"projectName"`
+	Engine        string `json:"engine,omitempty"`
 	HeaderVersion uint32 `json:"headerVersion"`
 	PageSize      uint32 `json:"pageSize"`
 	RamdiskCount  int    `json:"ramdiskCount"`
@@ -46,12 +48,32 @@ func (s *Service) InspectVendorBoot(imagePath string) Response[bootimg.VendorBoo
 
 // UnpackVendorBoot asynchronously unpacks a v3/v4 vendor_boot.img into a managed `VendorBoot解包-*` directory.
 func (s *Service) UnpackVendorBoot(imagePath, outputRoot string) Response[string] {
+	return s.UnpackVendorBootWithEngine(imagePath, outputRoot, bootimg.EngineBuiltin)
+}
+
+// UnpackVendorBootWithEngine unpacks vendor_boot.img using either "builtin" or external "magiskboot".
+func (s *Service) UnpackVendorBootWithEngine(imagePath, outputRoot, engine string) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 
 	cleanSrc := strings.TrimSpace(imagePath)
 	if cleanSrc == "" {
 		return errResp[string](s.logger, "vendor_boot", apperr.New(apperr.CodeInvalidPath, "请选择 vendor_boot.img 镜像文件。", ""))
+	}
+	eng := strings.ToLower(strings.TrimSpace(engine))
+	if eng == "" {
+		eng = bootimg.EngineBuiltin
+	}
+	if eng != bootimg.EngineBuiltin && eng != bootimg.EngineMagiskboot {
+		return errResp[string](s.logger, "vendor_boot", apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("不支持的 vendor_boot 解包引擎：%s", engine), engine))
+	}
+	var mbPath string
+	if eng == bootimg.EngineMagiskboot {
+		st, err := s.resolveExternalTool(toolset.ToolMagiskboot)
+		if err != nil {
+			return errResp[string](s.logger, "vendor_boot", err)
+		}
+		mbPath = st.Path
 	}
 	root := strings.TrimSpace(outputRoot)
 	if root == "" {
@@ -92,14 +114,19 @@ func (s *Service) UnpackVendorBoot(imagePath, outputRoot string) Response[string
 		}()
 
 		rep.Report(45, "正在提取 vendor_ramdisk、DTB 与 bootconfig")
-		res, err := bootimg.UnpackVendorBootToDir(cleanSrc, dir)
+		var res bootimg.VendorBootUnpackResult
+		if eng == bootimg.EngineMagiskboot {
+			res, err = bootimg.UnpackVendorBootWithMagiskboot(ctx, mbPath, cleanSrc, dir)
+		} else {
+			res, err = bootimg.UnpackVendorBootToDir(cleanSrc, dir)
+		}
 		if err != nil {
 			return nil, err
 		}
 		complete = true
 		rep.Report(100, "vendor_boot 解包完成")
 		s.logger.Info("vendor_boot", "vendor_boot 解包完成: "+filepath.Base(cleanSrc),
-			fmt.Sprintf("dir=%s v%d fragments=%d", dir, res.Info.HeaderVersion, len(res.Fragments)))
+			fmt.Sprintf("engine=%s dir=%s v%d fragments=%d", eng, dir, res.Info.HeaderVersion, len(res.Fragments)))
 		return res, nil
 	})
 	if err != nil {
@@ -116,6 +143,23 @@ func (s *Service) RepackVendorBoot(workDir string, opts bootimg.VendorBootRepack
 	cleanWork := strings.TrimSpace(workDir)
 	if cleanWork == "" {
 		return errResp[string](s.logger, "vendor_boot", apperr.New(apperr.CodeInvalidPath, "请选择已解包的 vendor_boot 工作目录。", ""))
+	}
+	useEngine := strings.ToLower(strings.TrimSpace(opts.Engine))
+	if useEngine == "" {
+		if m, mErr := bootimg.ReadVendorBootMeta(cleanWork); mErr == nil {
+			useEngine = strings.ToLower(strings.TrimSpace(m.Engine))
+		}
+	}
+	if useEngine == "" {
+		useEngine = bootimg.EngineBuiltin
+	}
+	var mbPath string
+	if useEngine == bootimg.EngineMagiskboot {
+		st, err := s.resolveExternalTool(toolset.ToolMagiskboot)
+		if err != nil {
+			return errResp[string](s.logger, "vendor_boot", err)
+		}
+		mbPath = st.Path
 	}
 	root := strings.TrimSpace(outputRoot)
 	if root == "" {
@@ -166,7 +210,12 @@ func (s *Service) RepackVendorBoot(workDir string, opts bootimg.VendorBootRepack
 		}()
 
 		rep.Report(50, "正在打包 vendor_ramdisk、头部并执行回读校验")
-		res, err := bootimg.RepackVendorBootFromDir(cleanWork, outDir, opts)
+		var res bootimg.VendorBootRepackResult
+		if useEngine == bootimg.EngineMagiskboot {
+			res, err = bootimg.RepackVendorBootWithMagiskboot(ctx, mbPath, cleanWork, outDir, opts)
+		} else {
+			res, err = bootimg.RepackVendorBootFromDir(cleanWork, outDir, opts)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -277,6 +326,7 @@ func (s *Service) ListVendorBootWorkDirs() Response[[]VendorBootWorkDirSummary] 
 			summary: VendorBootWorkDirSummary{
 				WorkDir:       dir,
 				ProjectName:   friendlyWorkspaceProjectName(dir),
+				Engine:        meta.Engine,
 				HeaderVersion: meta.Info.HeaderVersion,
 				PageSize:      meta.Info.PageSize,
 				RamdiskCount:  ramdiskCount,

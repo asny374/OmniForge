@@ -32,6 +32,7 @@ const (
 // restores exact header geometry, addresses, OS version, and cmdline losslessly.
 type UnpackedBootMeta struct {
 	SchemaVersion      int      `json:"schemaVersion"`
+	Engine             string   `json:"engine,omitempty"` // "" / "builtin" | "magiskboot"
 	SourcePath         string   `json:"sourcePath"`
 	SourceSHA256       string   `json:"sourceSha256"`
 	OriginalFileSize   int64    `json:"originalFileSize"`
@@ -89,6 +90,7 @@ type UnpackDirResult struct {
 type RepackDirRequest struct {
 	WorkDir          string `json:"workDir"`
 	OutputPath       string `json:"outputPath"`
+	Engine           string `json:"engine,omitempty"` // "" (auto from meta) | "builtin" | "magiskboot"
 	CmdlineOverride  string `json:"cmdlineOverride"`  // Empty keeps meta.Cmdline unless ClearCmdline is true
 	ClearCmdline     bool   `json:"clearCmdline"`
 	RamdiskFormat    string `json:"ramdiskFormat"`    // "", "keep", "gzip", "lz4_legacy", "lz4_frame", "cpio_raw"
