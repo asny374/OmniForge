@@ -59,10 +59,24 @@ func OpTypeName(t uint32) string {
 		return "BROTLI_BSDIFF"
 	case OpZucchini:
 		return "ZUCCHINI"
+	case OpLZ4DiffBSD:
+		return "LZ4DIFF_BSDIFF"
+	case OpLZ4DiffPuf:
+		return "LZ4DIFF_PUFFDIFF"
 	case OpZstd:
 		return "ZSTD"
 	default:
 		return fmt.Sprintf("OP_%d", t)
+	}
+}
+
+// IsDeltaOpType reports whether an InstallOperation requires a source/baseline partition image.
+func IsDeltaOpType(t uint32) bool {
+	switch t {
+	case OpMove, OpBSDiff, OpSourceCopy, OpSourceBSD, OpPuffDiff, OpBrotliBSD, OpZucchini, OpLZ4DiffBSD, OpLZ4DiffPuf:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -116,6 +130,7 @@ type DeltaArchiveManifest struct {
 	SignaturesOffset         uint64                    `json:"signaturesOffset"`
 	SignaturesSize           uint64                    `json:"signaturesSize"`
 	MinorVersion             uint32                    `json:"minorVersion"`
+	PartialUpdate            bool                      `json:"partialUpdate,omitempty"`
 	Partitions               []PartitionUpdate         `json:"partitions"`
 	DynamicPartitionMetadata *DynamicPartitionMetadata `json:"dynamicPartitionMetadata,omitempty"`
 	SecurityPatchLevel       string                    `json:"securityPatchLevel,omitempty"`
@@ -251,6 +266,12 @@ func UnmarshalManifest(raw []byte) (*DeltaArchiveManifest, error) {
 				return nil, err
 			}
 			m.DynamicPartitionMetadata = dpm
+		case 16: // partial_update (bool)
+			v, err := r.readVarint()
+			if err != nil {
+				return nil, err
+			}
+			m.PartialUpdate = v != 0
 		case 18: // security_patch_level (string)
 			b, err := r.readBytes()
 			if err != nil {
@@ -589,6 +610,9 @@ func marshalPartitionInfo(pi *PartitionInfoMeta) []byte {
 func marshalPartitionUpdate(pu PartitionUpdate) []byte {
 	var out []byte
 	out = appendBytesField(out, 1, []byte(pu.PartitionName))
+	if pu.OldPartitionInfo != nil {
+		out = appendBytesField(out, 6, marshalPartitionInfo(pu.OldPartitionInfo))
+	}
 	if pu.NewPartitionInfo != nil {
 		out = appendBytesField(out, 7, marshalPartitionInfo(pu.NewPartitionInfo))
 	}
@@ -615,6 +639,9 @@ func MarshalManifest(m *DeltaArchiveManifest) []byte {
 	out = appendVarintField(out, 12, uint64(m.MinorVersion))
 	for _, pu := range m.Partitions {
 		out = appendBytesField(out, 13, marshalPartitionUpdate(pu))
+	}
+	if m.PartialUpdate {
+		out = appendVarintField(out, 16, 1)
 	}
 	if m.SecurityPatchLevel != "" {
 		out = appendBytesField(out, 18, []byte(m.SecurityPatchLevel))

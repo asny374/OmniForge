@@ -1612,7 +1612,13 @@ export interface PayloadInspection {
   formatVersion: number;
   blockSize: number;
   minorVersion: number;
+  partialUpdate?: boolean;
   isIncremental: boolean;
+  incrementalReasons?: string[];
+  incrementalNotice?: string;
+  oldPartitionCount?: number;
+  deltaOpCount?: number;
+  deltaOpTypes?: string[];
   securityPatchLevel: string;
   hasMetadataSignature: boolean;
   hasPayloadSignature: boolean;
@@ -2295,6 +2301,7 @@ export interface RemoteExtractRequest {
   workers?: number;
   xzToolPath?: string;
   httpTimeoutSec?: number;
+  allowIncremental?: boolean;
 }
 
 export interface RemotePayloadExtractResult {
@@ -2464,6 +2471,11 @@ export interface PortingInputInspection {
   partitionCount: number;
   partitions: PortingPartitionSpec[];
   unpackedRoot?: string;
+  isIncremental?: boolean;
+  minorVersion?: number;
+  partialUpdate?: boolean;
+  incrementalReasons?: string[];
+  incrementalNotice?: string;
 }
 
 export interface PortingPartitionDecisionRow {

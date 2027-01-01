@@ -1038,6 +1038,12 @@ func (s *Service) UnpackFastbootProjectBatch(projectID string, penetrateSuper bo
 
 // ExtractAndUnpackPayload extracts selected (or all) partitions from payload.bin / OTA ZIP and runs smart unpack on them.
 func (s *Service) ExtractAndUnpackPayload(inputPath string, partitions []string, outputRoot, xzToolPath string, penetrateSuper bool) Response[string] {
+	return s.ExtractAndUnpackPayloadAllowIncremental(inputPath, partitions, outputRoot, xzToolPath, penetrateSuper, false)
+}
+
+// ExtractAndUnpackPayloadAllowIncremental extracts and smart-unpacks partitions from payload.bin / OTA ZIP,
+// optionally continuing on user-confirmed incremental/delta payloads.
+func (s *Service) ExtractAndUnpackPayloadAllowIncremental(inputPath string, partitions []string, outputRoot, xzToolPath string, penetrateSuper, allowIncremental bool) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 
@@ -1081,7 +1087,8 @@ func (s *Service) ExtractAndUnpackPayload(inputPath string, partitions []string,
 		}()
 
 		extractRep, err := payload.ExtractPartitions(ctx, cleanInput, partsCopy, outDir, payload.ExtractOptions{
-			XZToolPath: xzTrimmed,
+			XZToolPath:       xzTrimmed,
+			AllowIncremental: allowIncremental,
 		}, func(pct float64, msg string) {
 			rep.Report(pct*0.45, msg)
 		})

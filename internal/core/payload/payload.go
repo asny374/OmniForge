@@ -51,7 +51,13 @@ type PayloadInspection struct {
 	FormatVersion            uint64                    `json:"formatVersion"`
 	BlockSize                uint32                    `json:"blockSize"`
 	MinorVersion             uint32                    `json:"minorVersion"`
+	PartialUpdate            bool                      `json:"partialUpdate,omitempty"`
 	IsIncremental            bool                      `json:"isIncremental"`
+	IncrementalReasons       []string                  `json:"incrementalReasons,omitempty"`
+	IncrementalNotice        string                    `json:"incrementalNotice,omitempty"`
+	OldPartitionCount        int                       `json:"oldPartitionCount,omitempty"`
+	DeltaOpCount             int                       `json:"deltaOpCount,omitempty"`
+	DeltaOpTypes             []string                  `json:"deltaOpTypes,omitempty"`
 	SecurityPatchLevel       string                    `json:"securityPatchLevel"`
 	HasMetadataSignature     bool                      `json:"hasMetadataSignature"`
 	HasPayloadSignature      bool                      `json:"hasPayloadSignature"`
@@ -62,37 +68,41 @@ type PayloadInspection struct {
 
 // ExtractOptions controls partition extraction concurrency, XZ decoder strategy, and checkpoint callbacks.
 type ExtractOptions struct {
-	Workers         int                         `json:"workers,omitempty"`
-	XZToolPath      string                      `json:"xzToolPath,omitempty"` // Optional external native xz.exe accelerator
-	OnPartitionDone func(p ExtractedPartition)  `json:"-"`                    // Optional per-partition completion hook for resumable checkpoints
+	Workers          int                        `json:"workers,omitempty"`
+	XZToolPath       string                     `json:"xzToolPath,omitempty"`       // Optional external native xz.exe accelerator
+	AllowIncremental bool                       `json:"allowIncremental,omitempty"` // Allow continuing after explicit user confirmation on delta payloads
+	OnPartitionDone  func(p ExtractedPartition) `json:"-"`                          // Optional per-partition completion hook for resumable checkpoints
 }
 
 // ExtractedPartition summarizes one extracted and SHA-256 verified partition image.
 type ExtractedPartition struct {
-	Name           string  `json:"name"`
-	OutputPath     string  `json:"outputPath"`
-	SizeBytes      int64   `json:"sizeBytes"`
-	DeclaredSHA256 string  `json:"declaredSha256,omitempty"`
-	ActualSHA256   string  `json:"actualSha256"`
-	Verified       bool    `json:"verified"`
-	ElapsedMs      int64   `json:"elapsedMs"`
-	ThroughputMBs  float64 `json:"throughputMbs"`
+	Name           string   `json:"name"`
+	OutputPath     string   `json:"outputPath"`
+	SizeBytes      int64    `json:"sizeBytes"`
+	DeclaredSHA256 string   `json:"declaredSha256,omitempty"`
+	ActualSHA256   string   `json:"actualSha256"`
+	Verified       bool     `json:"verified"`
+	DeltaOpsSkipped int     `json:"deltaOpsSkipped,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
+	ElapsedMs      int64    `json:"elapsedMs"`
+	ThroughputMBs  float64  `json:"throughputMbs"`
 }
 
 // ExtractReport summarizes a completed payload.bin partition extraction run.
 type ExtractReport struct {
-	InputPath          string               `json:"inputPath"`
-	ContainerKind      string               `json:"containerKind"`
-	OutputDir          string               `json:"outputDir"`
-	XZDecoderMode      string               `json:"xzDecoderMode"` // pure_go | external_xz
-	Workers            int                  `json:"workers"`
-	Partitions         []ExtractedPartition `json:"partitions"`
-	TotalBytes         int64                `json:"totalBytes"`
-	ElapsedMs          int64                `json:"elapsedMs"`
-	OverallThroughput  float64              `json:"overallThroughputMbs"`
-	ReportJSONPath     string               `json:"reportJsonPath,omitempty"`
-	ReportMDPath       string               `json:"reportMdPath,omitempty"`
-	CompletedAt        string               `json:"completedAt"`
+	InputPath         string               `json:"inputPath"`
+	ContainerKind     string               `json:"containerKind"`
+	OutputDir         string               `json:"outputDir"`
+	XZDecoderMode     string               `json:"xzDecoderMode"` // pure_go | external_xz
+	Workers           int                  `json:"workers"`
+	Partitions        []ExtractedPartition `json:"partitions"`
+	TotalBytes        int64                `json:"totalBytes"`
+	ElapsedMs         int64                `json:"elapsedMs"`
+	OverallThroughput float64              `json:"overallThroughputMbs"`
+	Warnings          []string             `json:"warnings,omitempty"`
+	ReportJSONPath    string               `json:"reportJsonPath,omitempty"`
+	ReportMDPath      string               `json:"reportMdPath,omitempty"`
+	CompletedAt       string               `json:"completedAt"`
 }
 
 // StructuralBuildResult summarizes a generated structural payload.bin (Spec Section 9 & Section 11 item 1).
@@ -249,6 +259,70 @@ func parsePayloadHeader(src *payloadSource) (*parsedHeader, error) {
 	}, nil
 }
 
+type incrementalAnalysis struct {
+	IsIncremental     bool
+	Reasons           []string
+	Notice            string
+	OldPartitionCount int
+	DeltaOpCount      int
+	DeltaOpTypes      []string
+}
+
+func analyzeIncrementalManifest(m *DeltaArchiveManifest) incrementalAnalysis {
+	if m == nil {
+		return incrementalAnalysis{}
+	}
+	var reasons []string
+	if m.MinorVersion > 0 {
+		reasons = append(reasons, fmt.Sprintf("manifest.minor_version = %d（全量包应为 0，> 0 表示 AOSP 增量/差分格式）", m.MinorVersion))
+	}
+	if m.PartialUpdate {
+		reasons = append(reasons, "manifest.partial_update = true（清单声明为部分/差分更新包）")
+	}
+	var oldParts []string
+	deltaOpSet := make(map[string]bool)
+	deltaOpCount := 0
+	for _, pu := range m.Partitions {
+		if pu.OldPartitionInfo != nil && (pu.OldPartitionInfo.Size > 0 || len(pu.OldPartitionInfo.Hash) > 0) {
+			oldParts = append(oldParts, pu.PartitionName)
+		}
+		for _, op := range pu.Operations {
+			if IsDeltaOpType(op.Type) {
+				deltaOpCount++
+				deltaOpSet[OpTypeName(op.Type)] = true
+			}
+		}
+	}
+	if len(oldParts) > 0 {
+		preview := oldParts
+		suffix := ""
+		if len(preview) > 6 {
+			preview = preview[:6]
+			suffix = fmt.Sprintf(" 等共 %d 个分区", len(oldParts))
+		}
+		reasons = append(reasons, fmt.Sprintf("partition.old_partition_info 非空（依赖原厂基线分区：%s%s）", strings.Join(preview, ", "), suffix))
+	}
+	deltaTypes := make([]string, 0, len(deltaOpSet))
+	for k := range deltaOpSet {
+		deltaTypes = append(deltaTypes, k)
+	}
+	sort.Strings(deltaTypes)
+	if deltaOpCount > 0 {
+		reasons = append(reasons, fmt.Sprintf("operations 包含差分操作（%s，共 %d 个操作）", strings.Join(deltaTypes, ", "), deltaOpCount))
+	}
+	if len(reasons) == 0 {
+		return incrementalAnalysis{}
+	}
+	return incrementalAnalysis{
+		IsIncremental:     true,
+		Reasons:           reasons,
+		Notice:            "检测到增量/差分 OTA payload.bin：合并与提取结果不保证完整，建议更换全量包；如坚持继续，可继续执行原有流程（不完整风险由使用方自行评估）。",
+		OldPartitionCount: len(oldParts),
+		DeltaOpCount:      deltaOpCount,
+		DeltaOpTypes:      deltaTypes,
+	}
+}
+
 // Inspect reads metadata and partition清单 from a payload.bin or OTA ZIP strictly read-only.
 func Inspect(ctx context.Context, path string) (*PayloadInspection, error) {
 	if err := ctx.Err(); err != nil {
@@ -265,6 +339,7 @@ func Inspect(ctx context.Context, path string) (*PayloadInspection, error) {
 		return nil, err
 	}
 	m := ph.manifest
+	inc := analyzeIncrementalManifest(m)
 	parts := make([]PartitionSummary, 0, len(m.Partitions))
 	var totalBytes uint64
 	for _, pu := range m.Partitions {
@@ -306,7 +381,13 @@ func Inspect(ctx context.Context, path string) (*PayloadInspection, error) {
 		FormatVersion:            ph.formatVersion,
 		BlockSize:                m.BlockSize,
 		MinorVersion:             m.MinorVersion,
-		IsIncremental:            m.MinorVersion > 0,
+		PartialUpdate:            m.PartialUpdate,
+		IsIncremental:            inc.IsIncremental,
+		IncrementalReasons:       inc.Reasons,
+		IncrementalNotice:        inc.Notice,
+		OldPartitionCount:        inc.OldPartitionCount,
+		DeltaOpCount:             inc.DeltaOpCount,
+		DeltaOpTypes:             inc.DeltaOpTypes,
 		SecurityPatchLevel:       patch,
 		HasMetadataSignature:     ph.metadataSignatureSize > 0,
 		HasPayloadSignature:      m.SignaturesSize > 0,
@@ -330,8 +411,9 @@ func ExtractPartitions(ctx context.Context, inputPath string, partitionNames []s
 	if err != nil {
 		return nil, err
 	}
-	if ph.manifest.MinorVersion > 0 {
-		return nil, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("检测到增量 OTA（minor_version=%d），增量差分提取需要原厂基线分区镜像，当前仅支持全量 payload.bin。", ph.manifest.MinorVersion), inputPath)
+	inc := analyzeIncrementalManifest(ph.manifest)
+	if inc.IsIncremental && !opts.AllowIncremental {
+		return nil, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("检测到增量/差分 OTA（%s），提取结果不保证完整，建议更换全量包；如确认坚持继续请开启允许增量继续选项。", strings.Join(inc.Reasons, "；")), inputPath)
 	}
 
 	wantSet := make(map[string]struct{}, len(partitionNames))
@@ -434,7 +516,7 @@ func ExtractPartitions(ctx context.Context, inputPath string, partitionNames []s
 					return
 				}
 				pu := selected[idx]
-				res, eErr := extractSinglePartition(runCtx, src.ra, src.size, ph.dataOffset, int64(ph.manifest.BlockSize), pu, safeNames[idx], imagesDir, xzBin, budget)
+				res, eErr := extractSinglePartition(runCtx, src.ra, src.size, ph.dataOffset, int64(ph.manifest.BlockSize), pu, safeNames[idx], imagesDir, xzBin, budget, opts.AllowIncremental)
 				if eErr != nil {
 					errOnce.Do(func() {
 						firstErr = eErr
@@ -468,8 +550,13 @@ func ExtractPartitions(ctx context.Context, inputPath string, partitionNames []s
 	}
 
 	var totalBytes int64
+	var warnings []string
+	if inc.IsIncremental {
+		warnings = append(warnings, fmt.Sprintf("增量/差分包按用户确认继续提取（判断依据：%s），结果不保证完整。", strings.Join(inc.Reasons, "；")))
+	}
 	for _, r := range results {
 		totalBytes += r.SizeBytes
+		warnings = append(warnings, r.Warnings...)
 	}
 	elapsed := time.Since(started)
 	overallMBs := 0.0
@@ -486,6 +573,7 @@ func ExtractPartitions(ctx context.Context, inputPath string, partitionNames []s
 		TotalBytes:        totalBytes,
 		ElapsedMs:         elapsed.Milliseconds(),
 		OverallThroughput: overallMBs,
+		Warnings:          warnings,
 		CompletedAt:       time.Now().Format(time.RFC3339),
 	}
 	jsonPath := filepath.Join(cleanOut, "payload-extract-report.json")
@@ -689,7 +777,7 @@ func estimateSelectedPayloadBytes(selected []PartitionUpdate, blockSize uint32) 
 	return total, nil
 }
 
-func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDataOffset, blockSize int64, pu PartitionUpdate, safeName, imagesDir, xzBin string, budget *payloadWriteBudget) (ExtractedPartition, error) {
+func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDataOffset, blockSize int64, pu PartitionUpdate, safeName, imagesDir, xzBin string, budget *payloadWriteBudget, allowIncremental bool) (ExtractedPartition, error) {
 	pStart := time.Now()
 	if safeName == "" {
 		var sErr error
@@ -738,6 +826,8 @@ func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDa
 	}
 
 	copyBuf := make([]byte, 1<<20)
+	deltaOpsSkipped := 0
+	var partWarnings []string
 	for opIdx, op := range pu.Operations {
 		if err := ctx.Err(); err != nil {
 			return ExtractedPartition{}, err
@@ -809,6 +899,10 @@ func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDa
 			}
 
 		default:
+			if allowIncremental && IsDeltaOpType(op.Type) {
+				deltaOpsSkipped++
+				continue
+			}
 			return ExtractedPartition{}, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("分区 %s 使用了暂不支持的压缩/差分操作类型：%s。", pu.PartitionName, OpTypeName(op.Type)), OpTypeName(op.Type))
 		}
 	}
@@ -834,7 +928,9 @@ func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDa
 	}
 	actualHash := hex.EncodeToString(h.Sum(nil))
 	verified := false
-	if declaredHash != "" {
+	if deltaOpsSkipped > 0 {
+		partWarnings = append(partWarnings, fmt.Sprintf("分区 %s 跳过 %d 个依赖基线原包的差分操作，提取镜像不完整，已跳过严格 SHA-256 拦截。", pu.PartitionName, deltaOpsSkipped))
+	} else if declaredHash != "" {
 		if !strings.EqualFold(declaredHash, actualHash) {
 			return ExtractedPartition{}, apperr.New(
 				apperr.CodeCorruptedInput,
@@ -851,14 +947,16 @@ func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDa
 		mbps = (float64(actualSize) / (1024 * 1024)) / elapsed.Seconds()
 	}
 	return ExtractedPartition{
-		Name:           pu.PartitionName,
-		OutputPath:     outPath,
-		SizeBytes:      actualSize,
-		DeclaredSHA256: declaredHash,
-		ActualSHA256:   actualHash,
-		Verified:       verified,
-		ElapsedMs:      elapsed.Milliseconds(),
-		ThroughputMBs:  mbps,
+		Name:            pu.PartitionName,
+		OutputPath:      outPath,
+		SizeBytes:       actualSize,
+		DeclaredSHA256:  declaredHash,
+		ActualSHA256:    actualHash,
+		Verified:        verified,
+		DeltaOpsSkipped: deltaOpsSkipped,
+		Warnings:        partWarnings,
+		ElapsedMs:       elapsed.Milliseconds(),
+		ThroughputMBs:   mbps,
 	}, nil
 }
 

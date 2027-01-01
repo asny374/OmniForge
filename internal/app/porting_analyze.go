@@ -68,6 +68,12 @@ func (s *Service) InspectPortingInput(sourcePath, role string) Response[porting.
 // UnpackPortingInput routes a firmware package or image to OmniForge's existing unpack pipelines
 // (fastboot / payload / sdat / super / single partition) and returns the submitted task ID.
 func (s *Service) UnpackPortingInput(sourcePath, role string) Response[string] {
+	return s.UnpackPortingInputAllowIncremental(sourcePath, role, false)
+}
+
+// UnpackPortingInputAllowIncremental routes a porting input package to its unpack pipeline,
+// optionally continuing when the user explicitly confirms an incremental/delta payload.bin.
+func (s *Service) UnpackPortingInputAllowIncremental(sourcePath, role string, allowIncremental bool) Response[string] {
 	cleaned := strings.TrimSpace(sourcePath)
 	if cleaned == "" {
 		return errResp[string](s.logger, "porting", apperr.New(apperr.CodeInvalidPath, "请先选择要解包的固件包或镜像。", ""))
@@ -84,7 +90,7 @@ func (s *Service) UnpackPortingInput(sourcePath, role string) Response[string] {
 	case "directory":
 		return okResp("")
 	case "payload_bin", "payload_zip":
-		return s.ExtractAndUnpackPayload(cleaned, nil, outRoot, "", true)
+		return s.ExtractAndUnpackPayloadAllowIncremental(cleaned, nil, outRoot, "", true, allowIncremental)
 	case "sdat_zip":
 		var parts []string
 		for _, p := range insp.Partitions {

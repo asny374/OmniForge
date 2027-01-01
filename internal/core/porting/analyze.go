@@ -52,9 +52,14 @@ type InputInspection struct {
 	Filesystem       string          `json:"filesystem,omitempty"`
 	TotalBytes       int64           `json:"totalBytes,omitempty"`
 	SuperBudgetBytes int64           `json:"superBudgetBytes,omitempty"`
-	PartitionCount   int             `json:"partitionCount"`
-	Partitions       []PartitionSpec `json:"partitions"`
-	UnpackedRoot     string          `json:"unpackedRoot,omitempty"`
+	PartitionCount     int             `json:"partitionCount"`
+	Partitions         []PartitionSpec `json:"partitions"`
+	UnpackedRoot       string          `json:"unpackedRoot,omitempty"`
+	IsIncremental      bool            `json:"isIncremental,omitempty"`
+	MinorVersion       uint32          `json:"minorVersion,omitempty"`
+	PartialUpdate      bool            `json:"partialUpdate,omitempty"`
+	IncrementalReasons []string        `json:"incrementalReasons,omitempty"`
+	IncrementalNotice  string          `json:"incrementalNotice,omitempty"`
 }
 
 // PartitionDecisionRow represents one partition row in the dual-column partition selector.
@@ -319,6 +324,11 @@ func InspectInputSource(ctx context.Context, sourcePath, role string) (InputInsp
 }
 
 func populateFromPayload(insp *payload.PayloadInspection, out *InputInspection) {
+	out.IsIncremental = insp.IsIncremental
+	out.MinorVersion = insp.MinorVersion
+	out.PartialUpdate = insp.PartialUpdate
+	out.IncrementalReasons = append([]string(nil), insp.IncrementalReasons...)
+	out.IncrementalNotice = insp.IncrementalNotice
 	if insp.DynamicPartitionMetadata != nil {
 		var budget int64
 		for _, g := range insp.DynamicPartitionMetadata.Groups {

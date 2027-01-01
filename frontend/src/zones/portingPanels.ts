@@ -156,7 +156,18 @@ function renderFirmwareInputPanel(app: OmniForgeApp, card: PortingCard, role: 'd
       ${unpackedRoot && unpackedRoot !== srcPath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px; word-break:break-all;">解包工程：${esc(unpackedRoot)}</div>` : ''}
       ${
         insp
-          ? `<div class="of-kanban-meta-grid">
+          ? `${
+              insp.isIncremental
+                ? `<div class="of-alert-error" data-role="porting-payload-incremental-notice" style="margin-top:8px; padding:8px 10px; font-size:11.5px;">
+                    <div><strong>⚠️ 检测到增量 / 差分 payload.bin：</strong>${esc(insp.incrementalNotice || '这是增量包，合并结果不保证完整，建议换全量包；如坚持继续可继续执行原有流程。')}</div>
+                    ${
+                      insp.incrementalReasons?.length
+                        ? `<ul style="margin:5px 0 0 16px; padding:0;">${insp.incrementalReasons.map((r) => `<li class="md3-mono" style="font-size:11px;">${esc(r)}</li>`).join('')}</ul>`
+                        : ''
+                    }
+                  </div>`
+                : ''
+            }<div class="of-kanban-meta-grid">
               <div><span>包名</span><strong>${esc(insp.packageName)}</strong></div>
               <div><span>机型</span><strong>${esc(insp.model || '未识别')}</strong></div>
               <div><span>版本</span><strong>${esc(insp.version || '未识别')}</strong></div>
@@ -626,7 +637,19 @@ export function bindPortingPanelEvents(app: OmniForgeApp, root: HTMLElement): vo
       const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
       const srcPath = String(card?.config?.sourcePath || '');
       if (!srcPath) return;
-      const res = await Backend.unpackPortingInput(srcPath, role);
+      const insp = card?.config?.inspection as PortingInputInspection | undefined;
+      let allowInc = false;
+      if (insp?.isIncremental) {
+        const reasons = (insp.incrementalReasons ?? []).map((r) => `- ${r}`).join('\n');
+        const ok = window.confirm(
+          `当前导入的是增量 / 差分 payload.bin，合并/提取结果不保证完整，建议更换全量包。\n\nManifest 判断依据：\n${reasons || `manifest.minor_version = ${insp.minorVersion ?? 0}`}\n\n确定仍要坚持继续解包建工程吗？`,
+        );
+        if (!ok) return;
+        allowInc = true;
+      }
+      const res = allowInc
+        ? await Backend.unpackPortingInputAllowIncremental(srcPath, role, true)
+        : await Backend.unpackPortingInput(srcPath, role);
       if (!res.ok) {
         if (res.error) app.showError(res.error);
         return;

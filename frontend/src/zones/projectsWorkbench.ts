@@ -703,9 +703,9 @@ export function renderPayloadCard(app: OmniForgeApp, tasks: TaskSnapshot[], outp
           ${remoteProbeBusy ? '正在远程探测…' : '远程探测分区清单'}
         </button>
         <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="payload-remote-extract-unpack"
-          ${insp && !insp.isIncremental && selectedSet.size > 0 && !remoteExtractBusy ? '' : 'disabled'}>${remoteExtractSubmitting ? '提交中…' : `提取并直接解包所选分区 (${selectedSet.size})`}</button>
+          ${insp && selectedSet.size > 0 && !remoteExtractBusy ? '' : 'disabled'}>${remoteExtractSubmitting ? '提交中…' : `提取并直接解包所选分区 (${selectedSet.size})`}</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="payload-remote-extract"
-          ${insp && !insp.isIncremental && selectedSet.size > 0 && !remoteExtractBusy ? '' : 'disabled'}>${remoteExtractSubmitting ? '提交中…' : `仅提取 .img (${selectedSet.size})`}</button>
+          ${insp && selectedSet.size > 0 && !remoteExtractBusy ? '' : 'disabled'}>${remoteExtractSubmitting ? '提交中…' : `仅提取 .img (${selectedSet.size})`}</button>
       </div>
     </div>
 
@@ -717,9 +717,21 @@ export function renderPayloadCard(app: OmniForgeApp, tasks: TaskSnapshot[], outp
           <span><strong>CrAU v${insp.formatVersion}</strong>（块 ${insp.blockSize} B）</span>
           <span>远端体积：<strong>${formatBytes(insp.fileSize)}</strong></span>
           <span>安全补丁：${esc(insp.securityPatchLevel)}</span>
-          <span>类型：${insp.isIncremental ? '增量 OTA（拦截）' : '全量 OTA'}</span>
+          <span>类型：${insp.isIncremental ? '增量 / 差分 OTA（建议换全量包，可坚持继续）' : '全量 OTA'}</span>
           <span>共 ${insp.partitions.length} 个分区（展开 ${formatBytes(insp.totalExtractedBytes)}）</span>
         </div>
+        ${
+          insp.isIncremental
+            ? `<div class="of-alert-error" data-role="payload-incremental-notice" style="margin:6px 0 8px; padding:8px 10px; font-size:12px;">
+                <div><strong>⚠️ 增量 / 差分包提示：</strong>${esc(insp.incrementalNotice || '这是增量包，合并结果不保证完整，建议换全量包；如坚持继续可继续执行原有流程。')}</div>
+                ${
+                  insp.incrementalReasons?.length
+                    ? `<ul style="margin:6px 0 0 18px; padding:0;">${insp.incrementalReasons.map((r) => `<li class="md3-mono" style="font-size:11.5px;">${esc(r)}</li>`).join('')}</ul>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
         <div class="of-super-controls" style="margin-bottom:6px;">
           <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="payload-select-core">勾选核心可改分区</button>
           <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="payload-remote-boot-only">仅选 boot / init_boot / vendor_boot</button>
@@ -828,8 +840,8 @@ export function renderPayloadCard(app: OmniForgeApp, tasks: TaskSnapshot[], outp
           : `
         <div class="of-super-controls">
           <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="payload-pick">选择 payload.bin / OTA ZIP</button>
-          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="payload-extract-unpack" ${insp && !insp.isIncremental && selectedSet.size > 0 && !busyExtract ? '' : 'disabled'}>提取并直接解包所选分区 (${selectedSet.size})</button>
-          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="payload-extract" ${insp && !insp.isIncremental && selectedSet.size > 0 && !busyExtract ? '' : 'disabled'}>仅提取 .img (${selectedSet.size})</button>
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="payload-extract-unpack" ${insp && selectedSet.size > 0 && !busyExtract ? '' : 'disabled'}>提取并直接解包所选分区 (${selectedSet.size})</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="payload-extract" ${insp && selectedSet.size > 0 && !busyExtract ? '' : 'disabled'}>仅提取 .img (${selectedSet.size})</button>
           <span class="of-setting-sub of-prop-path" style="flex:1;">输入包：${esc(app.payloadInputPath || '未选择')} · 输出目录：${esc(outputRoot)}</span>
         </div>
 
@@ -841,9 +853,21 @@ export function renderPayloadCard(app: OmniForgeApp, tasks: TaskSnapshot[], outp
               <span><strong>CrAU v${insp.formatVersion}</strong>（块 ${insp.blockSize} B）</span>
               <span>容器：${insp.containerKind === 'ota_zip' ? 'OTA ZIP（零拷贝直读）' : '独立 payload.bin'}</span>
               <span>安全补丁：${esc(insp.securityPatchLevel)}</span>
-              <span>类型：${insp.isIncremental ? '增量 OTA（需原厂基线，当前拦截）' : '全量 OTA'}</span>
+              <span>类型：${insp.isIncremental ? '增量 / 差分 OTA（建议换全量包，可坚持继续）' : '全量 OTA'}</span>
               <span>共 ${insp.partitions.length} 个分区（展开 ${formatBytes(insp.totalExtractedBytes)}）</span>
             </div>
+            ${
+              insp.isIncremental
+                ? `<div class="of-alert-error" data-role="payload-incremental-notice" style="margin:6px 0 8px; padding:8px 10px; font-size:12px;">
+                    <div><strong>⚠️ 增量 / 差分包提示：</strong>${esc(insp.incrementalNotice || '这是增量包，合并结果不保证完整，建议换全量包；如坚持继续可继续执行原有流程。')}</div>
+                    ${
+                      insp.incrementalReasons?.length
+                        ? `<ul style="margin:6px 0 0 18px; padding:0;">${insp.incrementalReasons.map((r) => `<li class="md3-mono" style="font-size:11.5px;">${esc(r)}</li>`).join('')}</ul>`
+                        : ''
+                    }
+                  </div>`
+                : ''
+            }
             <div class="of-super-controls" style="margin-bottom:6px;">
               <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="payload-select-core">勾选核心可改分区</button>
               <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="payload-select-all">全选分区</button>
@@ -1426,9 +1450,19 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
     }
     app.render();
   });
+  const confirmIncrementalPayloadIfNeeded = (insp: typeof app.payloadInspect): boolean => {
+    if (!insp?.isIncremental) return true;
+    const reasons = (insp.incrementalReasons ?? []).map((r) => `- ${r}`).join('\n');
+    return window.confirm(
+      `检测到增量 / 差分 payload.bin，合并/提取结果不保证完整，建议更换全量包。\n\nManifest 判断依据：\n${reasons || `manifest.minor_version = ${insp.minorVersion}`}\n\n确定仍要坚持继续执行原有流程吗？`,
+    );
+  };
+
   root.querySelector('[data-action="payload-remote-extract"]')?.addEventListener('click', async () => {
     const url = app.payloadRemoteUrl.trim();
     if (!url || app.payloadRemoteSelectedParts.size === 0) return;
+    const isInc = Boolean(app.payloadRemoteInspect?.isIncremental);
+    if (!confirmIncrementalPayloadIfNeeded(app.payloadRemoteInspect)) return;
     const parts = Array.from(app.payloadRemoteSelectedParts);
     await app.busyOps.run('payload:remote-extract', async () => {
       app.render();
@@ -1437,6 +1471,7 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
           url,
           partitions: parts,
           xzToolPath: app.payloadXZToolPath.trim() || undefined,
+          allowIncremental: isInc,
         },
         app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '',
       );
@@ -1448,6 +1483,8 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
   root.querySelector('[data-action="payload-remote-extract-unpack"]')?.addEventListener('click', async () => {
     const url = app.payloadRemoteUrl.trim();
     if (!url || app.payloadRemoteSelectedParts.size === 0) return;
+    const isInc = Boolean(app.payloadRemoteInspect?.isIncremental);
+    if (!confirmIncrementalPayloadIfNeeded(app.payloadRemoteInspect)) return;
     const parts = Array.from(app.payloadRemoteSelectedParts);
     await app.busyOps.run('payload:remote-extract', async () => {
       app.render();
@@ -1456,6 +1493,7 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
           url,
           partitions: parts,
           xzToolPath: app.payloadXZToolPath.trim() || undefined,
+          allowIncremental: isInc,
         },
         app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '',
         true,
@@ -1480,13 +1518,25 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
   });
   root.querySelector('[data-action="payload-extract-unpack"]')?.addEventListener('click', async () => {
     if (!app.payloadInputPath || app.payloadSelectedParts.size === 0) return;
-    const res = await Backend.extractAndUnpackPayload(
-      app.payloadInputPath,
-      Array.from(app.payloadSelectedParts),
-      app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '',
-      app.payloadXZToolPath.trim(),
-      true,
-    );
+    const isInc = Boolean(app.payloadInspect?.isIncremental);
+    if (!confirmIncrementalPayloadIfNeeded(app.payloadInspect)) return;
+    const outRoot = app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '';
+    const res = isInc
+      ? await Backend.extractAndUnpackPayloadAllowIncremental(
+          app.payloadInputPath,
+          Array.from(app.payloadSelectedParts),
+          outRoot,
+          app.payloadXZToolPath.trim(),
+          true,
+          true,
+        )
+      : await Backend.extractAndUnpackPayload(
+          app.payloadInputPath,
+          Array.from(app.payloadSelectedParts),
+          outRoot,
+          app.payloadXZToolPath.trim(),
+          true,
+        );
     if (res.error) app.showError(res.error);
     else app.showNotice(`已提交 payload.bin 提取并直接解包任务（${app.payloadSelectedParts.size} 个分区）`);
   });
@@ -2009,12 +2059,23 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
   });
   root.querySelector('[data-action="payload-extract"]')?.addEventListener('click', async () => {
     if (!app.payloadInputPath || app.payloadSelectedParts.size === 0) return;
-    const res = await Backend.extractPayloadPartitions(
-      app.payloadInputPath,
-      Array.from(app.payloadSelectedParts),
-      app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '',
-      app.payloadXZToolPath.trim(),
-    );
+    const isInc = Boolean(app.payloadInspect?.isIncremental);
+    if (!confirmIncrementalPayloadIfNeeded(app.payloadInspect)) return;
+    const outRoot = app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '';
+    const res = isInc
+      ? await Backend.extractPayloadPartitionsAllowIncremental(
+          app.payloadInputPath,
+          Array.from(app.payloadSelectedParts),
+          outRoot,
+          app.payloadXZToolPath.trim(),
+          true,
+        )
+      : await Backend.extractPayloadPartitions(
+          app.payloadInputPath,
+          Array.from(app.payloadSelectedParts),
+          outRoot,
+          app.payloadXZToolPath.trim(),
+        );
     if (res.error) app.showError(res.error);
     else app.showNotice(`已提交 payload.bin 分区提取任务（${app.payloadSelectedParts.size} 个分区）`);
   });

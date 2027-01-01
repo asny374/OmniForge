@@ -174,6 +174,11 @@ interface WailsServiceBinding {
   PickPortingInputFile(kind: string): Promise<ApiResponse<string>>;
   InspectPortingInput(sourcePath: string, role: string): Promise<ApiResponse<PortingInputInspection>>;
   UnpackPortingInput(sourcePath: string, role: string): Promise<ApiResponse<string>>;
+  UnpackPortingInputAllowIncremental(
+    sourcePath: string,
+    role: string,
+    allowIncremental: boolean,
+  ): Promise<ApiResponse<string>>;
   AnalyzePortingPartitions(
     donorPath: string,
     basePath: string,
@@ -474,6 +479,13 @@ interface WailsServiceBinding {
     outputRoot: string,
     xzToolPath: string,
   ): Promise<ApiResponse<string>>;
+  ExtractPayloadPartitionsAllowIncremental(
+    inputPath: string,
+    partitions: string[],
+    outputRoot: string,
+    xzToolPath: string,
+    allowIncremental: boolean,
+  ): Promise<ApiResponse<string>>;
   GeneratePayloadStructure(partitionPaths: string[], outputRoot: string): Promise<ApiResponse<string>>;
   ListADBDevices(backend: string, adbPath: string, serverAddr: string): Promise<ApiResponse<ADBDeviceSummary[]>>;
   PairADBWireless(
@@ -680,6 +692,14 @@ interface WailsServiceBinding {
     outputRoot: string,
     xzToolPath: string,
     penetrateSuper: boolean,
+  ): Promise<ApiResponse<string>>;
+  ExtractAndUnpackPayloadAllowIncremental(
+    inputPath: string,
+    partitions: string[],
+    outputRoot: string,
+    xzToolPath: string,
+    penetrateSuper: boolean,
+    allowIncremental: boolean,
   ): Promise<ApiResponse<string>>;
   ExtractAndUnpackRemotePayload(
     req: RemoteExtractRequest,
@@ -1061,6 +1081,20 @@ export const Backend = {
   inspectPayload: (path: string) => getService().InspectPayload(path),
   extractPayloadPartitions: (inputPath: string, partitions: string[], outputRoot: string, xzToolPath = '') =>
     getService().ExtractPayloadPartitions(inputPath, partitions, outputRoot, xzToolPath),
+  extractPayloadPartitionsAllowIncremental: (
+    inputPath: string,
+    partitions: string[],
+    outputRoot: string,
+    xzToolPath = '',
+    allowIncremental = false,
+  ) =>
+    getService().ExtractPayloadPartitionsAllowIncremental(
+      inputPath,
+      partitions,
+      outputRoot,
+      xzToolPath,
+      allowIncremental,
+    ),
   generatePayloadStructure: (partitionPaths: string[], outputRoot: string) =>
     getService().GeneratePayloadStructure(partitionPaths, outputRoot),
   listADBDevices: (backend: string, adbPath: string, serverAddr: string) =>
@@ -1185,6 +1219,8 @@ export const Backend = {
   pickPortingInputFile: (kind: string) => getService().PickPortingInputFile(kind),
   inspectPortingInput: (sourcePath: string, role: string) => getService().InspectPortingInput(sourcePath, role),
   unpackPortingInput: (sourcePath: string, role: string) => getService().UnpackPortingInput(sourcePath, role),
+  unpackPortingInputAllowIncremental: (sourcePath: string, role: string, allowIncremental: boolean) =>
+    getService().UnpackPortingInputAllowIncremental(sourcePath, role, allowIncremental),
   analyzePortingPartitions: (donorPath: string, basePath: string, gsiPath: string, portType: string) =>
     getService().AnalyzePortingPartitions(donorPath, basePath, gsiPath, portType),
   analyzePortingProps: (donorRoot: string, baseRoot: string) => getService().AnalyzePortingProps(donorRoot, baseRoot),
@@ -1227,6 +1263,22 @@ export const Backend = {
     xzToolPath: string,
     penetrateSuper: boolean,
   ) => getService().ExtractAndUnpackPayload(inputPath, partitions, outputRoot, xzToolPath, penetrateSuper),
+  extractAndUnpackPayloadAllowIncremental: (
+    inputPath: string,
+    partitions: string[],
+    outputRoot: string,
+    xzToolPath: string,
+    penetrateSuper: boolean,
+    allowIncremental: boolean,
+  ) =>
+    getService().ExtractAndUnpackPayloadAllowIncremental(
+      inputPath,
+      partitions,
+      outputRoot,
+      xzToolPath,
+      penetrateSuper,
+      allowIncremental,
+    ),
   extractAndUnpackRemotePayload: (req: RemoteExtractRequest, outputRoot: string, penetrateSuper: boolean) =>
     getService().ExtractAndUnpackRemotePayload(req, outputRoot, penetrateSuper),
   smartUnpackImages: (sources: string[], penetrateSuper: boolean, outputRoot: string) =>

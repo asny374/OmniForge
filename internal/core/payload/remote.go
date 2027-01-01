@@ -39,12 +39,13 @@ var defaultRemoteTimeout = 60 * time.Second
 // RemoteExtractRequest configures extracting one or more partitions directly from a remote
 // HTTP/HTTPS OTA ZIP or raw payload.bin URL via HTTP Range requests.
 type RemoteExtractRequest struct {
-	URL            string   `json:"url"`
-	Partitions     []string `json:"partitions"`
-	OutputDir      string   `json:"outputDir"`
-	Workers        int      `json:"workers,omitempty"`
-	XZToolPath     string   `json:"xzToolPath,omitempty"`
-	HTTPTimeoutSec int      `json:"httpTimeoutSec,omitempty"`
+	URL              string   `json:"url"`
+	Partitions       []string `json:"partitions"`
+	OutputDir        string   `json:"outputDir"`
+	Workers          int      `json:"workers,omitempty"`
+	XZToolPath       string   `json:"xzToolPath,omitempty"`
+	HTTPTimeoutSec   int      `json:"httpTimeoutSec,omitempty"`
+	AllowIncremental bool     `json:"allowIncremental,omitempty"`
 }
 
 // ExtractResult summarizes a completed remote HTTP Range payload partition extraction.
@@ -563,6 +564,7 @@ func buildInspectionFromHeader(inputLabel string, src *payloadSource, ph *parsed
 	if patch == "" {
 		patch = "未读到"
 	}
+	inc := analyzeIncrementalManifest(m)
 	return PayloadInspection{
 		InputPath:                inputLabel,
 		ContainerKind:            src.containerKind,
@@ -571,7 +573,13 @@ func buildInspectionFromHeader(inputLabel string, src *payloadSource, ph *parsed
 		FormatVersion:            ph.formatVersion,
 		BlockSize:                m.BlockSize,
 		MinorVersion:             m.MinorVersion,
-		IsIncremental:            m.MinorVersion > 0,
+		PartialUpdate:            m.PartialUpdate,
+		IsIncremental:            inc.IsIncremental,
+		IncrementalReasons:       inc.Reasons,
+		IncrementalNotice:        inc.Notice,
+		OldPartitionCount:        inc.OldPartitionCount,
+		DeltaOpCount:             inc.DeltaOpCount,
+		DeltaOpTypes:             inc.DeltaOpTypes,
 		SecurityPatchLevel:       patch,
 		HasMetadataSignature:     ph.metadataSignatureSize > 0,
 		HasPayloadSignature:      m.SignaturesSize > 0,
@@ -600,7 +608,7 @@ func InspectRemotePayload(ctx context.Context, rawURL string) (PayloadInspection
 	return buildInspectionFromHeader(ra.rawURL, src, ph), nil
 }
 
-func extractRemoteSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDataOffset, blockSize int64, pu PartitionUpdate, safeName, imagesDir, xzBin string, budget *payloadWriteBudget) (ExtractedPartition, error) {
+func extractRemoteSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDataOffset, blockSize int64, pu PartitionUpdate, safeName, imagesDir, xzBin string, budget *payloadWriteBudget, allowIncremental bool) (ExtractedPartition, error) {
 	pStart := time.Now()
 	if blockSize <= 0 {
 		return ExtractedPartition{}, apperr.New(apperr.CodeCorruptedInput, "payload.bin 块大小无效。", "")
@@ -643,6 +651,8 @@ func extractRemoteSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, 
 	}
 
 	copyBuf := make([]byte, 1<<20)
+	deltaOpsSkipped := 0
+	var partWarnings []string
 	for opIdx, op := range pu.Operations {
 		if err := ctx.Err(); err != nil {
 			return ExtractedPartition{}, err
@@ -712,6 +722,10 @@ func extractRemoteSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, 
 			}
 
 		default:
+			if allowIncremental && IsDeltaOpType(op.Type) {
+				deltaOpsSkipped++
+				continue
+			}
 			return ExtractedPartition{}, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("分区 %s 使用了暂不支持的压缩/差分操作类型：%s。", pu.PartitionName, OpTypeName(op.Type)), OpTypeName(op.Type))
 		}
 	}
@@ -736,7 +750,9 @@ func extractRemoteSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, 
 	}
 	actualHash := hex.EncodeToString(h.Sum(nil))
 	verified := false
-	if declaredHash != "" {
+	if deltaOpsSkipped > 0 {
+		partWarnings = append(partWarnings, fmt.Sprintf("远程分区 %s 跳过 %d 个依赖基线原包的差分操作，提取镜像不完整，已跳过严格 SHA-256 拦截。", pu.PartitionName, deltaOpsSkipped))
+	} else if declaredHash != "" {
 		if !strings.EqualFold(declaredHash, actualHash) {
 			return ExtractedPartition{}, apperr.New(
 				apperr.CodeCorruptedInput,
@@ -761,14 +777,16 @@ func extractRemoteSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, 
 		mbps = (float64(actualSize) / (1024 * 1024)) / elapsed.Seconds()
 	}
 	return ExtractedPartition{
-		Name:           pu.PartitionName,
-		OutputPath:     finalPath,
-		SizeBytes:      actualSize,
-		DeclaredSHA256: declaredHash,
-		ActualSHA256:   actualHash,
-		Verified:       verified,
-		ElapsedMs:      elapsed.Milliseconds(),
-		ThroughputMBs:  mbps,
+		Name:            pu.PartitionName,
+		OutputPath:      finalPath,
+		SizeBytes:       actualSize,
+		DeclaredSHA256:  declaredHash,
+		ActualSHA256:    actualHash,
+		Verified:        verified,
+		DeltaOpsSkipped: deltaOpsSkipped,
+		Warnings:        partWarnings,
+		ElapsedMs:       elapsed.Milliseconds(),
+		ThroughputMBs:   mbps,
 	}, nil
 }
 
@@ -801,8 +819,9 @@ func ExtractRemotePayload(ctx context.Context, req RemoteExtractRequest, progres
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	if ph.manifest.MinorVersion > 0 {
-		return ExtractResult{}, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("检测到增量 OTA（minor_version=%d），远程按需提取仅支持全量 payload.bin。", ph.manifest.MinorVersion), ra.rawURL)
+	inc := analyzeIncrementalManifest(ph.manifest)
+	if inc.IsIncremental && !req.AllowIncremental {
+		return ExtractResult{}, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("检测到增量/差分 OTA（%s），远程按需提取结果不保证完整，建议更换全量包；如确认坚持继续请允许增量继续。", strings.Join(inc.Reasons, "；")), ra.rawURL)
 	}
 
 	wantSet := make(map[string]struct{}, len(req.Partitions))
@@ -902,7 +921,7 @@ func ExtractRemotePayload(ctx context.Context, req RemoteExtractRequest, progres
 					return
 				}
 				pu := selected[idx]
-				res, eErr := extractRemoteSinglePartition(runCtx, src.ra, src.size, ph.dataOffset, int64(ph.manifest.BlockSize), pu, safeNames[idx], imagesDir, xzBin, budget)
+				res, eErr := extractRemoteSinglePartition(runCtx, src.ra, src.size, ph.dataOffset, int64(ph.manifest.BlockSize), pu, safeNames[idx], imagesDir, xzBin, budget, req.AllowIncremental)
 				if eErr != nil {
 					errOnce.Do(func() {
 						firstErr = eErr

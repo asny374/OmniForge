@@ -101,6 +101,12 @@ func (s *Service) InspectPayload(path string) Response[payload.PayloadInspection
 
 // ExtractPayloadPartitions asynchronously extracts selected (or all) partitions from payload.bin / OTA ZIP.
 func (s *Service) ExtractPayloadPartitions(inputPath string, partitions []string, outputRoot, xzToolPath string) Response[string] {
+	return s.ExtractPayloadPartitionsAllowIncremental(inputPath, partitions, outputRoot, xzToolPath, false)
+}
+
+// ExtractPayloadPartitionsAllowIncremental extracts partitions from payload.bin / OTA ZIP,
+// optionally allowing user-confirmed continuation on incremental/delta payloads.
+func (s *Service) ExtractPayloadPartitionsAllowIncremental(inputPath string, partitions []string, outputRoot, xzToolPath string, allowIncremental bool) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	if strings.TrimSpace(inputPath) == "" {
@@ -179,7 +185,8 @@ func (s *Service) ExtractPayloadPartitions(inputPath string, partitions []string
 		}
 
 		res, err := payload.ExtractPartitions(ctx, inputPath, partitions, outDir, payload.ExtractOptions{
-			XZToolPath: strings.TrimSpace(xzToolPath),
+			XZToolPath:       strings.TrimSpace(xzToolPath),
+			AllowIncremental: allowIncremental,
 			OnPartitionDone: func(p payload.ExtractedPartition) {
 				if cpID != "" && s.checkpoints != nil {
 					if _, mErr := s.checkpoints.MarkStep(cpID, p.Name, func(st *checkpoint.StepRecord) {
