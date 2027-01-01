@@ -18,9 +18,11 @@ import (
 	"omniforge/internal/core/avb"
 	"omniforge/internal/core/bootimg"
 	"omniforge/internal/core/debloat"
+	"omniforge/internal/core/devicelog"
 	"omniforge/internal/core/executil"
 	"omniforge/internal/core/forceadb"
 	"omniforge/internal/core/porting"
+	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/superimage"
 	"omniforge/internal/core/sysinfo"
 	"omniforge/internal/core/taskqueue"
@@ -989,11 +991,16 @@ func (s *Service) executeSinglePortingCard(
 		permissive := cfgBool(card.Config, "permissive", false)
 		policyFile := strings.TrimSpace(cfgStr(card.Config, "policyPatchPath"))
 		inlineRules := strings.TrimSpace(cfgStr(card.Config, "inlineRules"))
+		targetPolicyRel := strings.TrimSpace(cfgStr(card.Config, "targetPolicyRelPath"))
+		var parsedRules []devicelog.SELinuxAllowRule
+		var selectedRuleIDs []string
+		_ = decodeConfigField(card.Config["avcRules"], &parsedRules)
+		_ = decodeConfigField(card.Config["avcSelectedIds"], &selectedRuleIDs)
 		if targetWorkTree == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 配置卡片缺少目标已解包工作树目录，请先导入并解包固件。", card.ID)
 		}
-		if !permissive && policyFile == "" && inlineRules == "" {
-			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 卡片未开启 Permissive 且未导入策略补丁或内联 .te 规则，请先配置或关闭此卡开关。", card.ID)
+		if !permissive && policyFile == "" && inlineRules == "" && len(selectedRuleIDs) == 0 {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 卡片未开启 Permissive 且未导入策略补丁、内联规则或勾选 avc 候选规则，请先配置或关闭此卡开关。", card.ID)
 		}
 		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		var changed []string
@@ -1009,6 +1016,24 @@ func (s *Service) executeSinglePortingCard(
 				return porting.CardRunSummary{}, "", err
 			}
 			changed = append(changed, cfgDst)
+		}
+		if len(selectedRuleIDs) > 0 && len(parsedRules) > 0 {
+			prev, pErr := devicelog.BuildSELinuxPatchPreview(targetWorkTree, targetPolicyRel, cfgStr(card.Config, "targetPolicyFormat"), parsedRules, selectedRuleIDs)
+			if pErr != nil {
+				return porting.CardRunSummary{}, "", pErr
+			}
+			if prev.AddedCount > 0 {
+				if rErr := s.portingSnaps.RecordBeforeWrite(snap, prev.TargetAbsPath); rErr != nil {
+					return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 SELinux 策略快照失败，已停止。", prev.TargetAbsPath, rErr)
+				}
+				if err := safepath.MkdirAllInRoot(targetWorkTree, filepath.Dir(prev.TargetAbsPath), 0o755); err != nil {
+					return porting.CardRunSummary{}, "", err
+				}
+				if err := safepath.WriteFileInRoot(targetWorkTree, prev.TargetAbsPath, []byte(prev.PatchedContent), 0o644); err != nil {
+					return porting.CardRunSummary{}, "", err
+				}
+				changed = append(changed, prev.TargetAbsPath)
+			}
 		}
 		if policyFile != "" {
 			dst := filepath.Join(targetWorkTree, "etc", "selinux", filepath.Base(policyFile))

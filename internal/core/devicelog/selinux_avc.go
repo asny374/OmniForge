@@ -7,24 +7,43 @@ import (
 	"strings"
 )
 
+const (
+	// SELinuxPatchDisclaimer is displayed whenever translating avc: denied logs into rules.
+	SELinuxPatchDisclaimer = "本工具仅将 avc: denied 审计日志翻译为候选 SELinux 规则，不保证补完即可开机；放行过多规则会降低系统安全策略隔离强度。所有候选规则默认不勾选，请由您自行判断并逐条勾选。"
+
+	SELinuxCategoryCamera  = "camera_hal"
+	SELinuxCategoryPerf    = "perf_hal"
+	SELinuxCategoryGeneral = "general"
+)
+
 // SELinuxAllowRule represents one deduplicated SELinux allow rule generated from avc: denied logs.
 type SELinuxAllowRule struct {
+	ID            string   `json:"id"`
 	SourceContext string   `json:"sourceContext"`
 	TargetContext string   `json:"targetContext"`
 	TClass        string   `json:"tclass"`
 	Permissions   []string `json:"permissions"`
 	HitCount      int      `json:"hitCount"`
 	RuleText      string   `json:"ruleText"`
+	CILRuleText   string   `json:"cilRuleText"`
+	Category      string   `json:"category"`      // camera_hal | perf_hal | general
+	CategoryLabel string   `json:"categoryLabel"` // 相机 HAL | 性能 / 功耗 HAL | 其他系统 / 常规
+	SampleLine    string   `json:"sampleLine,omitempty"`
 	RiskLevel     string   `json:"riskLevel,omitempty"` // low | medium | high
 	RiskNote      string   `json:"riskNote,omitempty"`
 }
 
-// SELinuxPolicyExtract holds all extracted allow rules and a ready-to-save .te policy snippet.
+// SELinuxPolicyExtract holds all extracted allow rules and a ready-to-save .te/.cil policy snippet.
 type SELinuxPolicyExtract struct {
 	TotalDenials int                `json:"totalDenials"`
 	UniqueRules  int                `json:"uniqueRules"`
+	CameraCount  int                `json:"cameraCount"`
+	PerfCount    int                `json:"perfCount"`
+	GeneralCount int                `json:"generalCount"`
 	Rules        []SELinuxAllowRule `json:"rules"`
 	PolicyText   string             `json:"policyText"`
+	CILText      string             `json:"cilText"`
+	Disclaimer   string             `json:"disclaimer"`
 }
 
 // PortingDiagnosticHint describes a matched high-frequency porting/bootloop pattern from logs.
@@ -41,10 +60,66 @@ type PortingDiagnosticHint struct {
 
 var (
 	avcDeniedRe = regexp.MustCompile(`avc:\s+denied\s+\{\s*([^}]+)\s*\}`)
-	scontextRe  = regexp.MustCompile(`scontext=u:r:([a-zA-Z0-9_.-]+):`)
+	scontextRe  = regexp.MustCompile(`scontext=u:(?:r|object_r):([a-zA-Z0-9_.-]+):`)
 	tcontextRe  = regexp.MustCompile(`tcontext=u:(?:object_r|r):([a-zA-Z0-9_.-]+):`)
 	tclassRe    = regexp.MustCompile(`tclass=([a-zA-Z0-9_.-]+)`)
+	seIdentRe   = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 )
+
+// ClassifySELinuxRule groups a rule into camera_hal, perf_hal, or general so cross-brand
+// porters can test camera and performance/power HAL policies independently.
+func ClassifySELinuxRule(src, tgt, tclass, sampleLine string) (category, label string) {
+	hay := strings.ToLower(src + " " + tgt + " " + tclass + " " + sampleLine)
+	cameraTokens := []string{
+		"camera", "cameraserver", "camx", "chi_", "mm-qcamera", "qcamera",
+		"hal_camera", "vendor_camera", "oplus_camera", "mi_camera", "chromatix",
+		"cam_sync", "cam_req", "isp_", "v4l-subdev", "media_device",
+	}
+	for _, tok := range cameraTokens {
+		if strings.Contains(hay, tok) {
+			return SELinuxCategoryCamera, "相机 HAL"
+		}
+	}
+	perfTokens := []string{
+		"hal_power", "hal_thermal", "vendor_perf", "qti_perf", "perf_hal", "perfservice",
+		"perfd", "mtk_hal_power", "mi_thermal", "thermal-engine", "thermal_hal",
+		"cpufreq", "devfreq", "gpufreq", "kgsl", "schedtune", "uclamp", "fpsgo",
+		"gameopt", "horae", "orms", "hans", "powerhal", "power_hal", "perf_prop",
+		"vendor_mpctl", "mpctl", "iop_hal", "energy", "boost",
+	}
+	for _, tok := range perfTokens {
+		if strings.Contains(hay, tok) {
+			return SELinuxCategoryPerf, "性能 / 功耗 HAL"
+		}
+	}
+	// Secondary check: scontext/tcontext explicitly named *perf* or *power* or *thermal*
+	ctxHay := strings.ToLower(src + " " + tgt)
+	for _, tok := range []string{"perf", "power", "thermal"} {
+		if strings.Contains(ctxHay, tok) {
+			return SELinuxCategoryPerf, "性能 / 功耗 HAL"
+		}
+	}
+	return SELinuxCategoryGeneral, "其他系统 / 常规"
+}
+
+// ParseAVCDeniedText parses arbitrary raw logcat / dmesg text lines into deduplicated SELinux allow rules.
+func ParseAVCDeniedText(rawText string) SELinuxPolicyExtract {
+	normalized := strings.ReplaceAll(rawText, "\r\n", "\n")
+	rawLines := strings.Split(normalized, "\n")
+	parsed := make([]ParsedLine, 0, len(rawLines))
+	for i, line := range rawLines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		parsed = append(parsed, ParsedLine{
+			ID:      uint64(i + 1),
+			Raw:     trimmed,
+			Message: trimmed,
+		})
+	}
+	return ExtractSELinuxPolicy(parsed)
+}
 
 // hasAVCDenied matches both single-space ("avc: denied") and standard Android kernel double-space ("avc:  denied") audit logs.
 func hasAVCDenied(s string) bool {
@@ -59,8 +134,9 @@ func ExtractSELinuxPolicy(lines []ParsedLine) SELinuxPolicyExtract {
 		src, tgt, cls string
 	}
 	type agg struct {
-		perms map[string]bool
-		hits  int
+		perms  map[string]bool
+		hits   int
+		sample string
 	}
 	groups := make(map[ruleKey]*agg)
 	total := 0
@@ -80,18 +156,28 @@ func ExtractSELinuxPolicy(lines []ParsedLine) SELinuxPolicyExtract {
 		if len(pm) < 2 || len(sm) < 2 || len(tm) < 2 || len(cm) < 2 {
 			continue
 		}
+		if !seIdentRe.MatchString(sm[1]) || !seIdentRe.MatchString(tm[1]) || !seIdentRe.MatchString(cm[1]) {
+			continue
+		}
+		var validPerms []string
+		for _, tok := range strings.Fields(pm[1]) {
+			if seIdentRe.MatchString(tok) {
+				validPerms = append(validPerms, tok)
+			}
+		}
+		if len(validPerms) == 0 {
+			continue
+		}
 		total++
 		key := ruleKey{src: sm[1], tgt: tm[1], cls: cm[1]}
 		g := groups[key]
 		if g == nil {
-			g = &agg{perms: make(map[string]bool)}
+			g = &agg{perms: make(map[string]bool), sample: strings.TrimSpace(text)}
 			groups[key] = g
 		}
 		g.hits++
-		for _, tok := range strings.Fields(pm[1]) {
-			if tok != "" {
-				g.perms[tok] = true
-			}
+		for _, tok := range validPerms {
+			g.perms[tok] = true
 		}
 	}
 
@@ -111,10 +197,14 @@ func ExtractSELinuxPolicy(lines []ParsedLine) SELinuxPolicyExtract {
 
 	rules := make([]SELinuxAllowRule, 0, len(keys))
 	var sb strings.Builder
+	var cilSB strings.Builder
 	if len(keys) > 0 {
 		sb.WriteString("# OmniForge 自动提取的 SELinux allow 补丁规则（源自设备 avc: denied 审计日志）\n")
 		sb.WriteString("# 请逐条核对后再合并，避免过度放宽敏感权限。\n\n")
+		cilSB.WriteString("; OmniForge SELinux CIL 候选规则（源自 avc: denied 审计日志）\n")
+		cilSB.WriteString("; 请逐条核对后再合并，避免过度放宽敏感权限。\n\n")
 	}
+	camCnt, perfCnt, genCnt := 0, 0, 0
 	for _, k := range keys {
 		g := groups[k]
 		perms := make([]string, 0, len(g.perms))
@@ -127,23 +217,46 @@ func ExtractSELinuxPolicy(lines []ParsedLine) SELinuxPolicyExtract {
 			permExpr = "{ " + strings.Join(perms, " ") + " }"
 		}
 		ruleText := fmt.Sprintf("allow %s %s:%s %s;", k.src, k.tgt, k.cls, permExpr)
+		cilText := fmt.Sprintf("(allow %s %s (%s (%s)))", k.src, k.tgt, k.cls, strings.Join(perms, " "))
+		cat, catLabel := ClassifySELinuxRule(k.src, k.tgt, k.cls, g.sample)
+		switch cat {
+		case SELinuxCategoryCamera:
+			camCnt++
+		case SELinuxCategoryPerf:
+			perfCnt++
+		default:
+			genCnt++
+		}
+		id := fmt.Sprintf("%s|%s|%s", k.src, k.tgt, k.cls)
 		rules = append(rules, SELinuxAllowRule{
+			ID:            id,
 			SourceContext: k.src,
 			TargetContext: k.tgt,
 			TClass:        k.cls,
 			Permissions:   perms,
 			HitCount:      g.hits,
 			RuleText:      ruleText,
+			CILRuleText:   cilText,
+			Category:      cat,
+			CategoryLabel: catLabel,
+			SampleLine:    g.sample,
 		})
 		sb.WriteString(ruleText)
 		sb.WriteByte('\n')
+		cilSB.WriteString(cilText)
+		cilSB.WriteByte('\n')
 	}
 
 	res := SELinuxPolicyExtract{
 		TotalDenials: total,
 		UniqueRules:  len(rules),
+		CameraCount:  camCnt,
+		PerfCount:    perfCnt,
+		GeneralCount: genCnt,
 		Rules:        rules,
 		PolicyText:   sb.String(),
+		CILText:      cilSB.String(),
+		Disclaimer:   SELinuxPatchDisclaimer,
 	}
 	AnnotateSELinuxRisk(&res)
 	return res

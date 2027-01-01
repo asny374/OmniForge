@@ -111,6 +111,10 @@ import type {
   SchemeMatchResult,
   SchemeRunRequest,
   SdatToImgRequest,
+  SELinuxLogFileImport,
+  SELinuxPatchApplyResult,
+  SELinuxPatchPreview,
+  SELinuxPatchRequest,
   SELinuxPolicyExtract,
   SemanticReplaceResult,
   StagedUpdate,
@@ -658,6 +662,11 @@ interface WailsServiceBinding {
   PickAPKFile(kind: string): Promise<ApiResponse<string>>;
   CompileAndSignAPK(req: APKProcessRequest): Promise<ApiResponse<string>>;
   VerifyAPKSignature(apkPath: string): Promise<ApiResponse<APKVerifyResult>>;
+  PickAndParseSELinuxDeniedLogFile(): Promise<ApiResponse<SELinuxLogFileImport>>;
+  ParseSELinuxDeniedLogText(rawText: string): Promise<ApiResponse<SELinuxPolicyExtract>>;
+  DiscoverSELinuxPolicyFiles(workTreeRoot: string): Promise<ApiResponse<string[]>>;
+  PreviewSELinuxPolicyPatch(req: SELinuxPatchRequest): Promise<ApiResponse<SELinuxPatchPreview>>;
+  ApplySELinuxPolicyPatch(req: SELinuxPatchRequest): Promise<ApiResponse<SELinuxPatchApplyResult>>;
   UnpackFastbootSelection(
     previewId: string,
     members: string[],
@@ -1293,6 +1302,11 @@ export const Backend = {
   pickAPKFile: (kind: string) => getService().PickAPKFile(kind),
   compileAndSignAPK: (req: APKProcessRequest) => getService().CompileAndSignAPK(req),
   verifyAPKSignature: (apkPath: string) => getService().VerifyAPKSignature(apkPath),
+  pickAndParseSELinuxDeniedLogFile: () => getService().PickAndParseSELinuxDeniedLogFile(),
+  parseSELinuxDeniedLogText: (rawText: string) => getService().ParseSELinuxDeniedLogText(rawText),
+  discoverSELinuxPolicyFiles: (workTreeRoot: string) => getService().DiscoverSELinuxPolicyFiles(workTreeRoot),
+  previewSELinuxPolicyPatch: (req: SELinuxPatchRequest) => getService().PreviewSELinuxPolicyPatch(req),
+  applySELinuxPolicyPatch: (req: SELinuxPatchRequest) => getService().ApplySELinuxPolicyPatch(req),
 
   onFileDropped(cb: (data: DroppedFileAnalysis) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};

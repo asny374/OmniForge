@@ -6,6 +6,7 @@ import type {
   PortingCard,
   PortingFilePatchRule,
   PortingVintfDiffReport,
+  SELinuxAllowRule,
 } from '../types/models';
 import { esc, formatBytes } from '../ui/format';
 import { resolveBoardInputPaths } from './portingPanels';
@@ -19,7 +20,7 @@ export function renderModifyOrOutputPanelHtml(app: OmniForgeApp, board: PortingB
     case 'modify_vintf':
       return renderVintfPanel(board, card);
     case 'modify_selinux':
-      return renderSELinuxPanel(card);
+      return renderSELinuxPanel(app, board, card);
     case 'modify_force_adb':
       return renderForceADBPortingPanel(board, card);
     case 'modify_debloat':
@@ -200,27 +201,164 @@ function renderVintfPanel(board: PortingBoard, card: PortingCard): string {
     </div>`;
 }
 
-function renderSELinuxPanel(card: PortingCard): string {
+function renderSELinuxPanel(app: OmniForgeApp, board: PortingBoard, card: PortingCard): string {
   const cfg = card.config || {};
+  const resolved = resolveBoardInputPaths(board);
   const permissive = Boolean(cfg.permissive);
   const policyPatchPath = String(cfg.policyPatchPath || '');
   const inlineRules = String(cfg.inlineRules || '');
+  const workTreeRoot = String(cfg.targetRoot || resolved.baseUnpacked || resolved.donorUnpacked || '');
+  const targetPolicyRelPath = String(cfg.targetPolicyRelPath || 'etc/selinux/plat_sepolicy.cil');
+  const avcRules = (Array.isArray(cfg.avcRules) ? cfg.avcRules : []) as SELinuxAllowRule[];
+  const selectedIds = new Set<string>(Array.isArray(cfg.avcSelectedIds) ? cfg.avcSelectedIds.map(String) : []);
+  const fmt = targetPolicyRelPath.toLowerCase().endsWith('.te') ? 'te' : 'cil';
+
+  const groups: Array<{ id: string; title: string; items: SELinuxAllowRule[] }> = [
+    {
+      id: 'camera_hal',
+      title: '相机 HAL（单独分组，方便逐项试）',
+      items: avcRules.filter((r) => r.category === 'camera_hal'),
+    },
+    {
+      id: 'perf_hal',
+      title: '性能 / 功耗 HAL（单独分组，方便逐项试）',
+      items: avcRules.filter((r) => r.category === 'perf_hal'),
+    },
+    {
+      id: 'general',
+      title: '其他系统 / 常规策略',
+      items: avcRules.filter((r) => r.category !== 'camera_hal' && r.category !== 'perf_hal'),
+    },
+  ];
+
+  const renderGroupHtml = (g: { id: string; title: string; items: SELinuxAllowRule[] }) => {
+    if (!g.items.length) return '';
+    const checkedInGroup = g.items.filter((r) => selectedIds.has(r.id)).length;
+    return `
+      <div style="margin-top:8px; padding:8px; border-radius:8px; background:var(--md-sys-color-surface-container-low); border:1px solid var(--of-border-subtle);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+          <strong style="font-size:12px;">${esc(g.title)} (${checkedInGroup}/${g.items.length})</strong>
+          <div style="display:flex; gap:4px;">
+            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-selinux-group-select="${esc(g.id)}">本组全选</button>
+            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-selinux-group-clear="${esc(g.id)}">取消本组</button>
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:5px; max-height:190px; overflow:auto;">
+          ${g.items
+            .map((r) => {
+              const checked = selectedIds.has(r.id);
+              const stmt = fmt === 'te' ? r.ruleText : r.cilRuleText || r.ruleText;
+              const riskCls =
+                r.riskLevel === 'high' ? 'of-risk-high' : r.riskLevel === 'medium' ? 'of-risk-medium' : 'of-risk-low';
+              return `
+                <label style="display:flex; align-items:flex-start; gap:6px; padding:4px 6px; border-radius:6px; background:var(--md-sys-color-surface-container); cursor:pointer;">
+                  <input type="checkbox" data-selinux-rule-id="${esc(r.id)}" ${checked ? 'checked' : ''} style="margin-top:2px;" />
+                  <div style="flex:1; min-width:0;">
+                    <div class="md3-mono" style="font-size:11px; word-break:break-all;">${esc(stmt)}</div>
+                    <div class="of-setting-sub" style="font-size:10.5px; display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
+                      <span>命中 ${r.hitCount} 次</span>
+                      ${r.riskLevel ? `<span class="of-risk-pill ${riskCls}">${esc(r.riskLevel)}</span>` : ''}
+                      ${r.riskNote ? `<span>${esc(r.riskNote)}</span>` : ''}
+                    </div>
+                  </div>
+                </label>`;
+            })
+            .join('')}
+        </div>
+      </div>`;
+  };
 
   return `
     <div class="of-kanban-panel">
-      <div class="of-kanban-panel-title">SELinux 模式与策略补丁</div>
-      <label style="display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12.5px;">
-        <input type="checkbox" data-porting-cfg-bool="permissive" ${permissive ? 'checked' : ''} />
-        启用 Permissive（写入 permissive 标记与 cmdline 提示）
-      </label>
-      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
-        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="policyPatchPath">导入策略补丁 (.cil / .te)</button>
-        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-zone="device_log">前往 ADB 审计日志提取 avc</button>
+      <div class="of-kanban-panel-title">SELinux avc: denied 日志 → 候选策略补丁</div>
+      <div class="of-alert-error" style="margin:6px 0; padding:8px 10px; font-size:11.5px;">
+        <strong>免责与安全提示：</strong>本功能仅将 <code>avc: denied</code> 日志翻译为候选规则，<strong>不保证补完即可开机</strong>；放宽过多规则会降低安全隔离强度。所有规则<strong>默认不勾选</strong>，由您自行判断并逐条勾选。
       </div>
-      ${policyPatchPath ? `<div class="of-setting-sub md3-mono" style="margin-top:6px; word-break:break-all;">补丁文件：${esc(policyPatchPath)}</div>` : ''}
-      <label class="of-setting-sub" style="display:block; margin-top:8px;">内联 SELinux 策略规则 (.te，可由 ADB 日志页一键提取并带入)：</label>
-      <textarea class="md3-input md3-mono" style="width:100%; height:105px; padding:6px 8px; margin-top:4px; font-size:11.5px;"
-        data-porting-cfg-text="inlineRules" placeholder="allow system_server vendor_file:file { read open };">${esc(inlineRules)}</textarea>
+
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+        <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-selinux-import-file>导入 logcat/dmesg 文件</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-selinux-from-adb>从当前 ADB 设备日志导入</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-zone="device_log">前往 ADB 日志页</button>
+      </div>
+
+      <textarea class="md3-input md3-mono" style="width:100%; height:74px; padding:6px 8px; margin-top:6px; font-size:11px;"
+        data-selinux-log-input placeholder="或直接粘贴 logcat / dmesg 中的 avc: denied 文本行，然后点击下方解析…">${esc(app.selinuxRawLogDraft)}</textarea>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:5px;">
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-selinux-parse-text>解析并去重聚合</button>
+        ${avcRules.length ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-selinux-clear-rules>清空候选 (${avcRules.length})</button>` : ''}
+      </div>
+
+      ${
+        avcRules.length
+          ? `<div class="of-setting-sub" style="margin-top:8px;">
+              已去重聚合 <strong>${avcRules.length}</strong> 条候选规则 · 已勾选 <strong>${selectedIds.size}</strong> 条（当前格式：<code>.${fmt}</code>）
+            </div>
+            ${groups.map(renderGroupHtml).join('')}
+
+            <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--of-border-subtle);">
+              <div class="of-setting-sub" style="margin-bottom:4px;">目标补丁位置（相对工作树 <code>${esc(workTreeRoot || '未指定')}</code>）：</div>
+              <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                <input type="text" class="md3-input md3-mono" style="flex:1; min-width:170px; height:28px; font-size:11.5px;"
+                  data-porting-cfg-text="targetPolicyRelPath" value="${esc(targetPolicyRelPath)}" placeholder="etc/selinux/plat_sepolicy.cil" />
+                <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-selinux-scan-files>扫描 .cil</button>
+                <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-porting-pick-cfg-dir="targetRoot">选工作树</button>
+              </div>
+              ${
+                app.selinuxDiscoveredFiles.length
+                  ? `<div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:5px;">
+                      ${app.selinuxDiscoveredFiles
+                        .map(
+                          (f) =>
+                            `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-selinux-use-file="${esc(f)}">${esc(f)}</button>`,
+                        )
+                        .join('')}
+                    </div>`
+                  : ''
+              }
+              <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-selinux-preview-diff ${selectedIds.size === 0 ? 'disabled' : ''}>生成 Diff 预览 (${selectedIds.size})</button>
+                <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-selinux-apply-patch ${selectedIds.size === 0 ? 'disabled' : ''}>确认写入补丁（含快照）</button>
+              </div>
+            </div>`
+          : ''
+      }
+
+      ${
+        app.selinuxDiffPreview
+          ? `<div style="margin-top:8px; padding:8px; border-radius:8px; background:var(--md-sys-color-surface-container-low); border:1px solid var(--of-border-subtle);">
+              <div style="font-size:12px; font-weight:600;">写入前 Diff 预览 · ${esc(app.selinuxDiffPreview.targetRelPath)}（新增 ${app.selinuxDiffPreview.addedCount} 条，重复跳过 ${app.selinuxDiffPreview.skippedDuplicateCount} 条）</div>
+              <pre class="md3-mono" style="margin:6px 0 0; padding:8px; border-radius:6px; background:var(--md-sys-color-surface-container); font-size:11px; max-height:180px; overflow:auto; white-space:pre-wrap;">${esc(app.selinuxDiffPreview.diffText)}</pre>
+            </div>`
+          : ''
+      }
+
+      ${
+        app.selinuxLastApply
+          ? `<div class="md3-card-filled" style="margin-top:8px; padding:8px 10px;">
+              <div style="font-size:12px; font-weight:600;">已写入 ${app.selinuxLastApply.addedCount} 条规则到 <code>${esc(app.selinuxLastApply.targetRelPath)}</code></div>
+              <div class="of-setting-sub md3-mono" style="font-size:11px; margin-top:2px;">快照 ID：${esc(app.selinuxLastApply.snapshotId)}</div>
+              <div style="margin-top:6px;">
+                <button type="button" class="md3-btn md3-btn-danger md3-btn-sm"
+                  data-selinux-rollback-snap="${esc(app.selinuxLastApply.snapshotId)}"
+                  data-selinux-rollback-board="${esc(app.selinuxLastApply.boardId)}">一键回滚本次 SELinux 写入</button>
+              </div>
+            </div>`
+          : ''
+      }
+
+      <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--of-border-subtle);">
+        <label style="display:flex; align-items:center; gap:6px; font-size:12px;">
+          <input type="checkbox" data-porting-cfg-bool="permissive" ${permissive ? 'checked' : ''} />
+          启用 Permissive（写入 permissive 标记与 cmdline 提示）
+        </label>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="policyPatchPath">附加导入外部策略文件 (.cil / .te)</button>
+        </div>
+        ${policyPatchPath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px; word-break:break-all;">补丁文件：${esc(policyPatchPath)}</div>` : ''}
+        <label class="of-setting-sub" style="display:block; margin-top:6px;">自定义内联规则 (.te)：</label>
+        <textarea class="md3-input md3-mono" style="width:100%; height:64px; padding:6px 8px; margin-top:4px; font-size:11.5px;"
+          data-porting-cfg-text="inlineRules" placeholder="allow system_server vendor_file:file { read open };">${esc(inlineRules)}</textarea>
+      </div>
     </div>`;
 }
 
@@ -768,6 +906,219 @@ export function bindModifyOrOutputPanelEvents(app: OmniForgeApp, root: HTMLEleme
         cfg.imagePaths = imgs;
         target.subtitle = imgs.length ? `已选 ${imgs.length} 个导出镜像` : '';
       });
+    });
+  });
+
+  // SELinux avc: denied log parser -> selective checkboxes -> diff preview -> snapshot apply/rollback
+  root.querySelector<HTMLTextAreaElement>('[data-selinux-log-input]')?.addEventListener('input', (ev) => {
+    app.selinuxRawLogDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+  });
+
+  const applyParsedSELinuxExtract = (
+    targetBoardId: string,
+    targetCardId: string,
+    ext: {
+      totalDenials: number;
+      uniqueRules: number;
+      cameraCount: number;
+      perfCount: number;
+      generalCount: number;
+      rules: SELinuxAllowRule[];
+    },
+  ) => {
+    app.selinuxDiffPreview = null;
+    // IMPORTANT: never auto-check rules by default! User explicitly selects each rule.
+    patchCardCfgFor(targetBoardId, targetCardId, (cfg, target) => {
+      cfg.avcRules = ext.rules;
+      cfg.avcSelectedIds = [];
+      if (!cfg.targetPolicyRelPath) cfg.targetPolicyRelPath = 'etc/selinux/plat_sepolicy.cil';
+      target.subtitle = `${ext.uniqueRules} 条候选（相机 ${ext.cameraCount} / 性能 ${ext.perfCount}）· 已选 0`;
+    });
+    app.showNotice(
+      `解析完成：${ext.totalDenials} 条 denied → ${ext.uniqueRules} 条去重规则（默认均未勾选，请逐条核对）`,
+    );
+  };
+
+  root.querySelector('[data-selinux-import-file]')?.addEventListener('click', async () => {
+    const active = app.getActivePortingBoard();
+    const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+    if (!active || !card) return;
+    const res = await Backend.pickAndParseSELinuxDeniedLogFile();
+    if (res.error) return app.showError(res.error);
+    if (!res.data?.filePath) return;
+    if (!res.data.extract.uniqueRules) {
+      return app.showNotice('所选日志文件中未发现可解析的 avc: denied 行。');
+    }
+    applyParsedSELinuxExtract(active.id, card.id, res.data.extract);
+  });
+
+  root.querySelector('[data-selinux-parse-text]')?.addEventListener('click', async () => {
+    const active = app.getActivePortingBoard();
+    const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+    if (!active || !card) return;
+    const res = await Backend.parseSELinuxDeniedLogText(app.selinuxRawLogDraft);
+    if (res.error) return app.showError(res.error);
+    if (!res.data) return;
+    applyParsedSELinuxExtract(active.id, card.id, res.data);
+  });
+
+  root.querySelector('[data-selinux-from-adb]')?.addEventListener('click', async () => {
+    const active = app.getActivePortingBoard();
+    const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+    if (!active || !card) return;
+    const res = await Backend.extractSELinuxRulesFromDeviceLogs();
+    if (res.error) return app.showError(res.error);
+    if (!res.data) return;
+    applyParsedSELinuxExtract(active.id, card.id, res.data);
+  });
+
+  root.querySelector('[data-selinux-clear-rules]')?.addEventListener('click', () => {
+    app.selinuxDiffPreview = null;
+    patchCardCfg((cfg, target) => {
+      cfg.avcRules = [];
+      cfg.avcSelectedIds = [];
+      target.subtitle = '';
+    });
+  });
+
+  root.querySelectorAll<HTMLInputElement>('[data-selinux-rule-id]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const rid = cb.dataset.selinuxRuleId!;
+      app.selinuxDiffPreview = null;
+      patchCardCfg((cfg, target) => {
+        const set = new Set<string>(Array.isArray(cfg.avcSelectedIds) ? cfg.avcSelectedIds.map(String) : []);
+        if (cb.checked) set.add(rid);
+        else set.delete(rid);
+        cfg.avcSelectedIds = Array.from(set);
+        const total = Array.isArray(cfg.avcRules) ? cfg.avcRules.length : 0;
+        target.subtitle = `${total} 条候选 · 已选 ${set.size}`;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-selinux-group-select]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const gid = btn.dataset.selinuxGroupSelect!;
+      app.selinuxDiffPreview = null;
+      patchCardCfg((cfg, target) => {
+        const rules = (Array.isArray(cfg.avcRules) ? cfg.avcRules : []) as SELinuxAllowRule[];
+        const set = new Set<string>(Array.isArray(cfg.avcSelectedIds) ? cfg.avcSelectedIds.map(String) : []);
+        for (const r of rules) {
+          const cat = r.category === 'camera_hal' || r.category === 'perf_hal' ? r.category : 'general';
+          if (cat === gid) set.add(r.id);
+        }
+        cfg.avcSelectedIds = Array.from(set);
+        target.subtitle = `${rules.length} 条候选 · 已选 ${set.size}`;
+      });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-selinux-group-clear]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const gid = btn.dataset.selinuxGroupClear!;
+      app.selinuxDiffPreview = null;
+      patchCardCfg((cfg, target) => {
+        const rules = (Array.isArray(cfg.avcRules) ? cfg.avcRules : []) as SELinuxAllowRule[];
+        const set = new Set<string>(Array.isArray(cfg.avcSelectedIds) ? cfg.avcSelectedIds.map(String) : []);
+        for (const r of rules) {
+          const cat = r.category === 'camera_hal' || r.category === 'perf_hal' ? r.category : 'general';
+          if (cat === gid) set.delete(r.id);
+        }
+        cfg.avcSelectedIds = Array.from(set);
+        target.subtitle = `${rules.length} 条候选 · 已选 ${set.size}`;
+      });
+    });
+  });
+
+  root.querySelector('[data-selinux-scan-files]')?.addEventListener('click', async () => {
+    const active = app.getActivePortingBoard();
+    const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+    if (!active || !card) return;
+    const resolved = resolveBoardInputPaths(active);
+    const wt = String(card.config.targetRoot || resolved.baseUnpacked || resolved.donorUnpacked || '');
+    if (!wt) return app.showNotice('请先选择目标工作树目录。');
+    const res = await Backend.discoverSELinuxPolicyFiles(wt);
+    if (res.error) return app.showError(res.error);
+    app.selinuxDiscoveredFiles = res.data ?? [];
+    if (!app.selinuxDiscoveredFiles.length) app.showNotice('未在常见路径发现现成 .cil 文件，可手动填写目标相对路径。');
+    app.render();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-selinux-use-file]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rel = btn.dataset.selinuxUseFile!;
+      app.selinuxDiffPreview = null;
+      patchCardCfg((cfg) => {
+        cfg.targetPolicyRelPath = rel;
+      });
+    });
+  });
+
+  const buildSELinuxReq = () => {
+    const active = app.getActivePortingBoard();
+    const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+    if (!active || !card) return null;
+    const resolved = resolveBoardInputPaths(active);
+    const wt = String(card.config.targetRoot || resolved.baseUnpacked || resolved.donorUnpacked || '');
+    const targetRel = String(card.config.targetPolicyRelPath || 'etc/selinux/plat_sepolicy.cil');
+    const rules = (Array.isArray(card.config.avcRules) ? card.config.avcRules : []) as SELinuxAllowRule[];
+    const selectedIds = Array.isArray(card.config.avcSelectedIds) ? card.config.avcSelectedIds.map(String) : [];
+    return {
+      boardId: active.id,
+      cardId: card.id,
+      workTreeRoot: wt,
+      targetRelPath: targetRel,
+      rules,
+      selectedIds,
+    };
+  };
+
+  root.querySelector('[data-selinux-preview-diff]')?.addEventListener('click', async () => {
+    const req = buildSELinuxReq();
+    if (!req) return;
+    const res = await Backend.previewSELinuxPolicyPatch(req);
+    if (res.error) return app.showError(res.error);
+    app.selinuxDiffPreview = res.data ?? null;
+    app.render();
+  });
+
+  root.querySelector('[data-selinux-apply-patch]')?.addEventListener('click', async () => {
+    const req = buildSELinuxReq();
+    if (!req) return;
+    await app.busyOps.run('selinux:apply', async () => {
+      if (req.workTreeRoot) {
+        patchCardCfg((cfg) => {
+          if (!cfg.targetRoot) cfg.targetRoot = req.workTreeRoot;
+        });
+      }
+      if (!(await app.ensureActivePortingBoardSaved('写入 SELinux 策略补丁'))) return;
+      const res = await Backend.applySELinuxPolicyPatch(req);
+      if (res.error) return app.showError(res.error);
+      app.selinuxLastApply = res.data ?? null;
+      app.selinuxDiffPreview = null;
+      if (res.data) {
+        patchCardCfg((_cfg, target) => {
+          target.snapshotId = res.data!.snapshotId;
+        });
+        app.showNotice(
+          `已写入 ${res.data.addedCount} 条 SELinux 规则（已创建快照 ${res.data.snapshotId}，支持随时回滚）`,
+        );
+      }
+      app.render();
+    });
+  });
+
+  root.querySelector<HTMLButtonElement>('[data-selinux-rollback-snap]')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const snapId = btn.dataset.selinuxRollbackSnap || '';
+    const boardId = btn.dataset.selinuxRollbackBoard || '';
+    if (!snapId || !boardId) return;
+    await app.busyOps.run('porting:rollback', async () => {
+      const res = await Backend.rollbackPortingSnapshot(boardId, snapId);
+      if (res.error) return app.showError(res.error);
+      app.selinuxLastApply = null;
+      app.showNotice(`已通过快照 ${snapId} 回滚 SELinux 策略修改`);
+      app.render();
     });
   });
 }

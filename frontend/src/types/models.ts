@@ -1798,12 +1798,17 @@ export interface DeviceBootFailureSegment {
 }
 
 export interface SELinuxAllowRule {
+  id: string;
   sourceContext: string;
   targetContext: string;
   tclass: string;
   permissions: string[];
   hitCount: number;
   ruleText: string;
+  cilRuleText: string;
+  category: 'camera_hal' | 'perf_hal' | 'general' | string;
+  categoryLabel: string;
+  sampleLine?: string;
   riskLevel?: 'low' | 'medium' | 'high' | string;
   riskNote?: string;
 }
@@ -1819,8 +1824,54 @@ export interface BootTimelineStage {
 export interface SELinuxPolicyExtract {
   totalDenials: number;
   uniqueRules: number;
+  cameraCount: number;
+  perfCount: number;
+  generalCount: number;
   rules: SELinuxAllowRule[];
   policyText: string;
+  cilText: string;
+  disclaimer: string;
+}
+
+export interface SELinuxPatchRequest {
+  boardId?: string;
+  cardId?: string;
+  workTreeRoot: string;
+  targetRelPath: string;
+  format?: string;
+  rules: SELinuxAllowRule[];
+  selectedIds: string[];
+}
+
+export interface SELinuxPatchPreview {
+  workTreeRoot: string;
+  targetRelPath: string;
+  targetAbsPath: string;
+  format: 'cil' | 'te' | string;
+  fileExists: boolean;
+  selectedCount: number;
+  addedCount: number;
+  skippedDuplicateCount: number;
+  addedStatements: string[];
+  diffText: string;
+  disclaimer: string;
+}
+
+export interface SELinuxPatchApplyResult {
+  boardId: string;
+  snapshotId: string;
+  targetRelPath: string;
+  targetAbsPath: string;
+  format: string;
+  addedCount: number;
+  skippedDuplicateCount: number;
+  diffText: string;
+  disclaimer: string;
+}
+
+export interface SELinuxLogFileImport {
+  filePath: string;
+  extract: SELinuxPolicyExtract;
 }
 
 export interface PortingDiagnosticHint {

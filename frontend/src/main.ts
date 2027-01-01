@@ -67,6 +67,8 @@ import type {
   FastbootProjectSummary,
   FastbootRepackResult,
   FileContentDiff,
+  SELinuxPatchApplyResult,
+  SELinuxPatchPreview,
   APKVerifyResult,
   ExternalToolStatus,
   ForceADBApplyResult,
@@ -530,6 +532,10 @@ export class OmniForgeApp {
   public apkKeyPass = '';
   public apkAlign = true;
   public apkVerifyResult: APKVerifyResult | null = null;
+  public selinuxRawLogDraft = '';
+  public selinuxDiffPreview: SELinuxPatchPreview | null = null;
+  public selinuxLastApply: SELinuxPatchApplyResult | null = null;
+  public selinuxDiscoveredFiles: string[] = [];
   public forceADBPresets: ForceADBPresetSpec[] = [];
   public forceADBPresetId = 'coloros_15_16';
   public forceADBWorkTree = '';
