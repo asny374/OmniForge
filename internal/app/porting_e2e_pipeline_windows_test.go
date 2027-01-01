@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/avb"
 	"omniforge/internal/core/bootimg"
 	"omniforge/internal/core/devicelog"
@@ -202,26 +203,42 @@ func TestBatch4DonorBasePortingEndToEndPipelineAndArtifactSelfCheck(t *testing.T
 	baseSysBytes, _ := os.ReadFile(baseSystemImg)
 
 	// 2. Build real base super.img via embedded lpmake.exe (system_a, product_a, vendor_a).
-	baseSuperImg := filepath.Join(baseDir, wsDirRawImages, "super.img")
-	baseSysSt, _ := os.Stat(baseSystemImg)
-	baseProdSt, _ := os.Stat(baseProductImg)
-	baseVendSt, _ := os.Stat(baseVendorImg)
+	// Use WorkDir=rawImagesDir and bare relative filenames (matching superimage.Repack)
+	// so Win32/MinGW lpmake never trips on full Windows paths or cross-dir renames.
+	rawImagesDir := filepath.Join(baseDir, wsDirRawImages)
+	baseSuperImg := filepath.Join(rawImagesDir, "super.img")
+	baseSysSt, err := os.Stat(baseSystemImg)
+	if err != nil {
+		t.Fatalf("stat base system.img: %v", err)
+	}
+	baseProdSt, err := os.Stat(baseProductImg)
+	if err != nil {
+		t.Fatalf("stat base product.img: %v", err)
+	}
+	baseVendSt, err := os.Stat(baseVendorImg)
+	if err != nil {
+		t.Fatalf("stat base vendor.img: %v", err)
+	}
 	lpmakeArgs := []string{
 		"--metadata-size", "65536",
 		"--metadata-slots", "2",
-		"--device", "super:67108864:1048576:0",
-		"--group", "qti_dynamic_partitions_a:31457280",
-		"--group", "qti_dynamic_partitions_b:31457280",
+		"--block-size", "4096",
+		"--super-name", "super",
+		"--device", "super:33554432:1048576:0",
+		"--group", "qti_dynamic_partitions_a:14680064",
+		"--group", "qti_dynamic_partitions_b:14680064",
 		"--partition", "system_a:readonly:" + formatUint64(uint64(baseSysSt.Size())) + ":qti_dynamic_partitions_a",
 		"--partition", "product_a:readonly:" + formatUint64(uint64(baseProdSt.Size())) + ":qti_dynamic_partitions_a",
 		"--partition", "vendor_a:readonly:" + formatUint64(uint64(baseVendSt.Size())) + ":qti_dynamic_partitions_a",
-		"--image", "system_a=" + baseSystemImg,
-		"--image", "product_a=" + baseProductImg,
-		"--image", "vendor_a=" + baseVendorImg,
-		"--output", baseSuperImg,
+		"--image", "system_a=system.img",
+		"--image", "product_a=product.img",
+		"--image", "vendor_a=vendor.img",
+		"--force-full-image",
+		"--output", "super.img",
 	}
-	if _, err := svc.runner.Run(ctx, executil.Request{BinaryPath: partTools.MakeExe, WorkDir: baseDir, Args: lpmakeArgs}); err != nil {
-		t.Fatalf("lpmake initial base super.img failed: %v", err)
+	if lpRes, err := svc.runner.Run(ctx, executil.Request{BinaryPath: partTools.MakeExe, WorkDir: rawImagesDir, Args: lpmakeArgs}); err != nil {
+		t.Fatalf("lpmake initial base super.img failed (sizes sys=%d prod=%d vend=%d): %s\noutput=%s",
+			baseSysSt.Size(), baseProdSt.Size(), baseVendSt.Size(), apperr.AsError(err).LogSummary(), lpRes.CombinedOutput())
 	}
 
 	// 3. Build real base boot.img (v3) and RSA-2048 signed base vbmeta.img (with boot + system HashDescriptors).
@@ -385,13 +402,14 @@ func TestBatch4DonorBasePortingEndToEndPipelineAndArtifactSelfCheck(t *testing.T
 	}
 
 	// 7. ARTIFACT SELF-CHECK B: Unpack exported super.img & verify partition list + contents!
-	// Verify lpdumps.exe reads super.img cleanly.
+	// Verify lpdumps.exe reads super.img cleanly (using WorkDir + relative filename like superimage.Repack).
 	lpOut, err := svc.runner.Run(ctx, executil.Request{
 		BinaryPath: partTools.DumpExe,
-		Args:       []string{expSuper},
+		WorkDir:    filepath.Dir(expSuper),
+		Args:       []string{filepath.Base(expSuper)},
 	})
 	if err != nil {
-		t.Fatalf("lpdumps.exe failed on exported super.img: %v\n%s", err, lpOut.Stderr)
+		t.Fatalf("lpdumps.exe failed on exported super.img: %s\n%s", apperr.AsError(err).LogSummary(), lpOut.CombinedOutput())
 	}
 	for _, wantName := range []string{"system_a", "product_a", "vendor_a"} {
 		if !strings.Contains(lpOut.Stdout, wantName) {

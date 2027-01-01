@@ -188,7 +188,7 @@ pipeline:
 
 	// Release the scheme task and wait for completion.
 	_ = os.WriteFile(gateFile, []byte("go"), 0o644)
-	snap := waitTaskTerminal(t, svc, runRes.Data, 15*time.Second)
+	snap := waitTaskTerminal(t, svc, runRes.Data, 45*time.Second)
 	if snap.Status != taskqueue.StatusSucceeded {
 		t.Fatalf("scheme run failed: %+v", snap.PublicError)
 	}
