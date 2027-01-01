@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.19] - 2027-01-01
+
+### Added
+- **外部移植工具链接入（`magiskboot` / `aapt2` / `zipalign` / `apksigner`）**：
+  - 在设置页与 `toolset` 增加外部工具路径配置与自动探测（手动路径 → `tools_runtime\external\` → `PATH` → Android SDK `build-tools`），缺失时明确提示缺失项与放置位置，绝不静默回退或假成功。
+  - 在现有 Boot / `vendor_boot` 工作台复用入口接入 `magiskboot` 引擎（支持解包、`ramdisk/` 同步编辑、重打包与二次解包校验）。
+  - 在改包注入区新增 APK 资源编译、对齐与重签卡片（`aapt2 compile/link` + `zipalign` + `apksigner sign/verify`），严格使用用户自备 keystore 并通过环境变量传密，工具不内置也不生成冒充原厂签名。
+- **SELinux `avc: denied` 日志 → 补规则流程**：
+  - 支持导入 logcat/dmesg 日志文件、粘贴文本或读取当前 ADB 设备日志，去重聚合生成 `.cil` / `.te` 候选规则，并将**相机 HAL**与**性能 / 功耗 HAL**独立分组显示。
+  - 所有候选规则默认不勾选，显式标注免责与安全提示，写入前展示统一 Diff 预览，写入 `plat_sepolicy.cil` 等路径时自动创建快照支持一键回滚。
+- **`payload.bin` 增量/差分包识别与非阻断提示**：
+  - 解码 `manifest.partial_update` 并综合检查 `minor_version`、`old_partition_info` 与差分操作类型，导入时展示明确的 manifest 判断依据与建议换全量包提示；全量包不弹提示，增量包允许用户确认后继续原有流程。
+
+### Fixed
+- **移植看板端到端链路断点修复与自检报告**：
+  - `CardOutputSuper` 自动回打包前置修改卡改动过的 ext4 / EROFS 分区工作树后再交由 `lpmake` 重组 `super.img`。
+  - `CardOutputAVB` 在保留 flags 模式下自动匹配 `vbmeta.img` 中的 `HashDescriptor`，调用 `avb.SignWithPartitionHash` 更新分区哈希后重签；`CardOutputExportFastboot` 在已产出 `super.img` 时不再重复导出已并入 `super` 的逻辑分区镜像。
+  - 新增端到端回归测试与自检记录 `docs/porting-e2e-selfcheck-report.md`（已明确标注未真机验证及需外部手工完成的步骤）。
+
 ## [2.0.18] - 2026-12-31
 
 ### Fixed
