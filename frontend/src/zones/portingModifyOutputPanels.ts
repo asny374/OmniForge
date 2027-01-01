@@ -526,6 +526,9 @@ function renderSuperOutputPanel(board: PortingBoard, card: PortingCard): string 
           <input type="checkbox" data-porting-cfg-bool="allowResize" ${allowResize ? 'checked' : ''} /> 允许按替换分区重算大小
         </label>
       </div>
+      <div class="of-setting-sub" style="margin-top:8px;">
+        说明：若前置修改卡改动了已解包 ext4 / EROFS 工作树，将自动回打包为 <code>.img</code> 并替换底包 <code>super.img</code> 中对应逻辑分区；若供体新增了底包原布局中不存在的逻辑分区名（如 <code>my_product_a</code>），需在外部使用 <code>lpmake</code> 或通过「自定义脚本」卡片定义新分区槽位。
+      </div>
     </div>`;
 }
 
@@ -586,7 +589,7 @@ function renderExportPanel(_board: PortingBoard, card: PortingCard): string {
     card.type === 'output_export_recovery'
       ? `<div class="of-alert-info" style="margin:6px 0 0; font-size:11.5px;">需通过 TWRP / OrangeFox 等第三方 Recovery 刷入（内置 shell update-binary 自动识别 A/B 槽位并逐分区 dd 写入），官方 Recovery 不支持。</div>`
       : card.type === 'output_export_fastboot'
-        ? `<div class="of-setting-sub" style="margin-top:4px;">生成的 flash_all.bat / flash_all.sh 默认刷入当前活动槽位，支持传入 <code>a</code> / <code>b</code> / <code>all</code> 参数指定槽位（super 无槽位后缀）。</div>
+        ? `<div class="of-setting-sub" style="margin-top:4px;">生成的 flash_all.bat / flash_all.sh 默认刷入当前活动槽位，支持传入 <code>a</code> / <code>b</code> / <code>all</code> 参数指定槽位（super 无槽位后缀）。解锁 BL、进入 <code>fastbootd</code> 执行刷机脚本、核对防回滚 (ARB) 与实机开机排障需由您在工具外手动完成。</div>
            <label style="display:flex; align-items:flex-start; gap:6px; margin-top:8px; font-size:12px; cursor:pointer;">
              <input type="checkbox" style="margin-top:2px;" data-porting-cfg-bool="inactiveSlotSafe" ${inactiveSlotSafe ? 'checked' : ''} />
              <span><strong>A/B 保底仅刷非活动槽位 + 自动生成回滚脚本</strong>（额外生成 <code>flash_inactive_slot.bat/.sh</code> 与 <code>rollback_original.bat/.sh</code>）</span>

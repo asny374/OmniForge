@@ -21,6 +21,7 @@ import (
 	"omniforge/internal/core/devicelog"
 	"omniforge/internal/core/executil"
 	"omniforge/internal/core/forceadb"
+	"omniforge/internal/core/fsctx"
 	"omniforge/internal/core/porting"
 	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/superimage"
@@ -1281,7 +1282,8 @@ func (s *Service) executeSinglePortingCard(
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
-		// Match board's selected partition images against super.img logical partition names.
+		// Match board's selected partition images against super.img logical partition names,
+		// and automatically repack any modified unpacked worktrees (ext4/EROFS) into fresh .img files first.
 		selectedImgs := collectExportImagePaths(board, nil)
 		replMap := make(map[string]string)
 		for _, imgPath := range selectedImgs {
@@ -1289,6 +1291,15 @@ func (s *Service) executeSinglePortingCard(
 			if pn != "" && pn != "super" {
 				replMap[pn] = imgPath
 			}
+		}
+		repackedParts, rErr := s.repackModifiedBoardWorkTrees(ctx, board, donorRoot, baseRoot, rep)
+		if rErr != nil {
+			return porting.CardRunSummary{}, "", rErr
+		}
+		var repackedList []string
+		for pn, rp := range repackedParts {
+			replMap[pn] = rp
+			repackedList = append(repackedList, rp)
 		}
 		var replacements []superimage.Replacement
 		for _, p := range supImg.Layout.Partitions {
@@ -1311,9 +1322,14 @@ func (s *Service) executeSinglePortingCard(
 			_ = os.RemoveAll(outDir)
 			return porting.CardRunSummary{}, "", err
 		}
+		outPaths := append([]string{repackRes.ImagePath}, repackedList...)
+		summary := fmt.Sprintf("Super 重组完成（替换 %d 个逻辑分区，输出 %s）", len(replacements), sysinfo.FormatBytesHuman(uint64(max(int64(0), repackRes.SizeBytes))))
+		if len(repackedList) > 0 {
+			summary = fmt.Sprintf("Super 重组完成（自动回打包 %d 个已改分区 + 替换 %d 个逻辑分区，输出 %s）", len(repackedList), len(replacements), sysinfo.FormatBytesHuman(uint64(max(int64(0), repackRes.SizeBytes))))
+		}
 		return porting.CardRunSummary{
-			Summary:     fmt.Sprintf("Super 重组完成（替换 %d 个逻辑分区，输出 %s）", len(replacements), sysinfo.FormatBytesHuman(uint64(max(int64(0), repackRes.SizeBytes)))),
-			OutputPaths: []string{repackRes.ImagePath},
+			Summary:     summary,
+			OutputPaths: outPaths,
 		}, "", nil
 
 	case porting.CardOutputAVB:
@@ -1339,6 +1355,8 @@ func (s *Service) executeSinglePortingCard(
 		}
 		outPath := filepath.Join(outDir, filepath.Base(vbmetaSrc))
 		flagsStr := strings.TrimSpace(cfgStr(card.Config, "flags"))
+		updateHashes := cfgBool(card.Config, "updatePartitionHashes", true)
+		var updatedParts []string
 		if flagsStr != "" && flagsStr != "keep" {
 			fVal, pErr := strconv.ParseUint(flagsStr, 10, 32)
 			if pErr != nil || fVal > uint64(avb.FlagDisableAll) {
@@ -1347,14 +1365,57 @@ func (s *Service) executeSinglePortingCard(
 			}
 			_, err = avb.SignStandaloneWithFlags(ctx, vbmetaSrc, keyPath, keySHA, uint32(fVal), outPath, rep.Report)
 		} else {
-			_, err = avb.SignStandalone(ctx, vbmetaSrc, keyPath, keySHA, outPath, rep.Report)
+			// When keeping flags and vbmeta has hash descriptors matching board partition images,
+			// update each matching partition hash descriptor before final signing.
+			curSrc := vbmetaSrc
+			if updateHashes {
+				if vbInsp, iErr := avb.InspectImage(ctx, curSrc); iErr == nil && vbInsp.Metadata != nil {
+					candImgs := collectExportImagePaths(board, nil)
+					stepIdx := 0
+					for _, imgPath := range candImgs {
+						pn := normalizePartToken(filepath.Base(imgPath))
+						if pn == "" || pn == "super" || pn == "vbmeta" {
+							continue
+						}
+						if !avb.SupportsPartitionHashUpdate(*vbInsp.Metadata, pn) {
+							continue
+						}
+						stepIdx++
+						stepOut := filepath.Join(outDir, fmt.Sprintf(".vbmeta-step-%d.img", stepIdx))
+						if _, uErr := avb.SignWithPartitionHash(ctx, curSrc, pn, imgPath, keyPath, keySHA, stepOut, rep.Report); uErr != nil {
+							_ = os.RemoveAll(outDir)
+							return porting.CardRunSummary{}, "", uErr
+						}
+						curSrc = stepOut
+						updatedParts = append(updatedParts, pn)
+					}
+				}
+			}
+			if len(updatedParts) > 0 {
+				if err = os.Rename(curSrc, outPath); err != nil {
+					_ = os.RemoveAll(outDir)
+					return porting.CardRunSummary{}, "", err
+				}
+				// Clean intermediate step files
+				for _, de := range func() []os.DirEntry { e, _ := os.ReadDir(outDir); return e }() {
+					if strings.HasPrefix(de.Name(), ".vbmeta-step-") {
+						_ = os.Remove(filepath.Join(outDir, de.Name()))
+					}
+				}
+			} else {
+				_, err = avb.SignStandalone(ctx, vbmetaSrc, keyPath, keySHA, outPath, rep.Report)
+			}
 		}
 		if err != nil {
 			_ = os.RemoveAll(outDir)
 			return porting.CardRunSummary{}, "", err
 		}
+		sumMsg := fmt.Sprintf("AVB 重签完成（%s，flags=%s）", filepath.Base(outPath), firstNonEmptyStr(flagsStr, "keep"))
+		if len(updatedParts) > 0 {
+			sumMsg = fmt.Sprintf("AVB 重签完成（%s，已同步更新分区哈希：%s）", filepath.Base(outPath), strings.Join(updatedParts, ", "))
+		}
 		return porting.CardRunSummary{
-			Summary:     fmt.Sprintf("AVB 重签完成（%s，flags=%s）", filepath.Base(outPath), firstNonEmptyStr(flagsStr, "keep")),
+			Summary:     sumMsg,
 			OutputPaths: []string{outPath},
 		}, "", nil
 
@@ -1715,9 +1776,21 @@ func collectExportImagePaths(board *porting.Board, card *porting.Card) []string 
 		}
 	}
 
+	hasSuper := byPart["super"] != ""
+	isFastbootExport := card != nil && card.Type == porting.CardOutputExportFastboot
+	superDynamicSet := make(map[string]bool)
+	for _, r := range decisionRows {
+		if r.InSuper {
+			superDynamicSet[normalizePartToken(r.Name)] = true
+		}
+	}
+
 	list := make([]string, 0, len(order))
 	seenPaths := make(map[string]bool, len(order))
 	for _, pn := range order {
+		if isFastbootExport && hasSuper && pn != "super" && superDynamicSet[pn] {
+			continue
+		}
 		if p := byPart[pn]; p != "" {
 			id := pathIdentity(p)
 			if seenPaths[id] {
@@ -1728,6 +1801,152 @@ func collectExportImagePaths(board *porting.Board, card *porting.Card) []string 
 		}
 	}
 	return list
+}
+
+// repackModifiedBoardWorkTrees finds unpacked OmniForge partition worktrees (with context/meta.json)
+// that were modified by upstream porting cards (prop merge, file patch, fstab, selinux, debloat, etc.)
+// and repacks them into fresh ext4/EROFS .img files so CardOutputSuper packs the modified trees.
+func (s *Service) repackModifiedBoardWorkTrees(ctx context.Context, board *porting.Board, donorRoot, baseRoot string, rep taskqueue.Reporter) (map[string]string, error) {
+	out := make(map[string]string)
+	if board == nil {
+		return out, nil
+	}
+	// Collect all file paths modified by upstream cards on this board.
+	var touched []string
+	for _, c := range board.Cards {
+		if !c.Enabled || c.LastRun == nil {
+			continue
+		}
+		for _, f := range c.LastRun.ChangedFiles {
+			if strings.TrimSpace(f) != "" {
+				touched = append(touched, filepath.Clean(f))
+			}
+		}
+	}
+	if len(touched) == 0 {
+		return out, nil
+	}
+
+	// Map partition name -> chosen side root based on decision_partitions (default donor for system/product, base otherwise).
+	sideByPart := make(map[string]string)
+	for _, c := range board.Cards {
+		if c.Enabled && c.Type == porting.CardDecisionPartitions {
+			var rows []porting.PartitionDecisionRow
+			if decodeConfigField(c.Config["rows"], &rows) == nil {
+				for _, r := range rows {
+					pn := normalizePartToken(r.Name)
+					if r.Action == "donor" && donorRoot != "" {
+						sideByPart[pn] = donorRoot
+					} else if (r.Action == "base" || r.Action == "merge") && baseRoot != "" {
+						sideByPart[pn] = baseRoot
+					}
+				}
+			}
+		}
+	}
+
+	// Discover candidate partition projects under donorRoot and baseRoot whose WorkTree contains any touched file.
+	roots := []string{}
+	if donorRoot != "" {
+		roots = append(roots, donorRoot)
+	}
+	if baseRoot != "" && !strings.EqualFold(filepath.Clean(baseRoot), filepath.Clean(donorRoot)) {
+		roots = append(roots, baseRoot)
+	}
+
+	toolsDir := s.settingsMgr.Get().Paths.ToolsWorkDir
+	seenWorkTree := make(map[string]bool)
+	for _, root := range roots {
+		partRoots := []string{
+			filepath.Join(root, wsDirPartitions),
+			filepath.Join(root, "partitions"),
+			root,
+		}
+		for _, pr := range partRoots {
+			entries, err := os.ReadDir(pr)
+			if err != nil {
+				continue
+			}
+			for _, de := range entries {
+				if !de.IsDir() {
+					continue
+				}
+				candDir := filepath.Join(pr, de.Name())
+				wtDir := filepath.Join(candDir, "work")
+				ctxDir := filepath.Join(candDir, "context")
+				if st, sErr := os.Stat(wtDir); sErr != nil || !st.IsDir() {
+					continue
+				}
+				bundle, bErr := fsctx.Load(ctxDir)
+				if bErr != nil {
+					continue
+				}
+				wtKey := pathIdentity(wtDir)
+				if seenWorkTree[wtKey] {
+					continue
+				}
+				seenWorkTree[wtKey] = true
+
+				pn := normalizePartToken(bundle.Meta.PartitionName)
+				if pn == "" {
+					pn = normalizePartToken(de.Name())
+				}
+				if chosenRoot, ok := sideByPart[pn]; ok && !strings.EqualFold(filepath.Clean(chosenRoot), filepath.Clean(root)) {
+					continue
+				}
+				// Check whether any touched file lies inside wtDir (or candDir).
+				isTouched := false
+				cleanWT := filepath.Clean(wtDir)
+				for _, tf := range touched {
+					if rel, rErr := filepath.Rel(cleanWT, tf); rErr == nil && rel != "." && filepath.IsLocal(rel) {
+						isTouched = true
+						break
+					}
+				}
+				if !isTouched {
+					continue
+				}
+
+				proj := partitionProject{
+					Dir:        candDir,
+					WorkTree:   wtDir,
+					ContextDir: ctxDir,
+				}
+				unlock, lErr := s.lockProjectContext(ctx, wtDir)
+				if lErr != nil {
+					return nil, lErr
+				}
+				switch strings.ToLower(bundle.Meta.FilesystemType) {
+				case "erofs":
+					exp, rErr := s.executeErofsRepackLocked(ctx, rep, proj, toolsDir, ErofsRepackOptions{
+						WorkTree:         wtDir,
+						OutputFileName:   pn + ".img",
+						OutputSparseMode: "raw",
+					})
+					unlock()
+					if rErr != nil {
+						return nil, rErr
+					}
+					out[pn] = exp.Outcome.ImagePath
+				case "ext4":
+					exp, rErr := s.executeExt4RepackLocked(ctx, rep, proj, toolsDir, Ext4RepackOptions{
+						WorkTree:         wtDir,
+						OutputFileName:   pn + ".img",
+						SizeMode:         "auto",
+						OutputSparseMode: "raw",
+					})
+					unlock()
+					if rErr != nil {
+						return nil, rErr
+					}
+					out[pn] = exp.ImagePath
+				default:
+					unlock()
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func decodeConfigField(raw any, out any) error {
