@@ -5,7 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.1.1] - 2027-01-02
+
+### Changed
+- 依赖小版本同步升级：`github.com/wailsapp/wails/v2`（`v2.17.4 → v2.17.7`）、前端 `vite`（`8.4.5 → 8.4.6`），并验证 5 份本地 `patches/*.patch` 干净应用。
 
 ### Fixed
 - **源码深度审计 28 项缺陷全量修复**：
