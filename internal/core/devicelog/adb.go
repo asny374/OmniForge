@@ -756,11 +756,3 @@ func formatShellLogcatArgs(args []string) string {
 	}
 	return strings.Join(quoted, " ")
 }
-
-func sanitizeLogcatFilter(s string) string {
-	args, err := parseLogcatFilterArgs(s)
-	if err != nil || len(args) == 0 {
-		return ""
-	}
-	return strings.Join(args, " ")
-}

@@ -1147,8 +1147,7 @@ export class OmniForgeApp {
         this.render();
       } else if (ev.key === 'Escape') {
         if (this.feedbackDraft.open && !this.feedbackDraft.submitting) {
-          this.feedbackDraft.open = false;
-          this.render();
+          this.closeFeedbackModal();
         } else if (this.onboardingState.open && !this.onboardingState.saving) {
           void this.completeOnboarding(true);
         } else if (this.newVersionPromptOpen) {
@@ -1747,6 +1746,13 @@ export class OmniForgeApp {
     }
   }
 
+  public closeFeedbackModal(): void {
+    this.feedbackDraft.open = false;
+    this.feedbackDraft.githubToken = '';
+    this.feedbackDraft.smtpPassword = '';
+    this.render();
+  }
+
   public async submitFeedbackModal(): Promise<void> {
     const d = this.feedbackDraft;
     if (d.submitting) return;
@@ -1793,6 +1799,9 @@ export class OmniForgeApp {
         return;
       }
       d.result = res.data;
+      // Clear ephemeral credentials immediately after successful dispatch (BUG-017).
+      d.githubToken = '';
+      d.smtpPassword = '';
       if (res.data.clipboardText && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         void navigator.clipboard.writeText(res.data.clipboardText).catch(() => {});
       }
@@ -6649,8 +6658,7 @@ export class OmniForgeApp {
       backdrop.addEventListener('mousedown', (ev) => {
         if (ev.target !== backdrop) return;
         if (this.feedbackDraft.open && !this.feedbackDraft.submitting) {
-          this.feedbackDraft.open = false;
-          this.render();
+          this.closeFeedbackModal();
         } else if (this.onboardingState.open && !this.onboardingState.saving) {
           void this.completeOnboarding(true);
         } else if (this.newVersionPromptOpen) {
@@ -6727,8 +6735,7 @@ export class OmniForgeApp {
     root.querySelectorAll('[data-feedback-action="close"]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.feedbackDraft.submitting) return;
-        this.feedbackDraft.open = false;
-        this.render();
+        this.closeFeedbackModal();
       });
     });
 

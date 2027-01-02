@@ -266,17 +266,17 @@ func TestBatch1_2_QueuedCancelReleasesActiveFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	batchOut := t.TempDir()
-	b1 := svc.RunSchemeBatchFolders(schemeID, []string{dummyIn}, batchOut)
+	b1 := svc.RunSchemeBatchFoldersConfirmed(schemeID, []string{dummyIn}, batchOut, true)
 	if !b1.OK {
 		t.Fatalf("RunSchemeBatchFolders #1 failed: %+v", b1.Error)
 	}
-	if bDup := svc.RunSchemeBatchFolders(schemeID, []string{dummyIn}, batchOut); bDup.OK {
+	if bDup := svc.RunSchemeBatchFoldersConfirmed(schemeID, []string{dummyIn}, batchOut, true); bDup.OK {
 		t.Fatal("duplicate RunSchemeBatchFolders while queued should be blocked")
 	}
 	if err := svc.queue.Cancel(b1.Data); err != nil {
 		t.Fatalf("cancel queued batch: %v", err)
 	}
-	b2 := svc.RunSchemeBatchFolders(schemeID, []string{dummyIn}, batchOut)
+	b2 := svc.RunSchemeBatchFoldersConfirmed(schemeID, []string{dummyIn}, batchOut, true)
 	if !b2.OK {
 		t.Fatalf("RunSchemeBatchFolders #2 after queued cancel leaked busy flag: %+v", b2.Error)
 	}
@@ -319,7 +319,7 @@ func TestBatch1_3_NoDeadlockConcurrentBatchSlimAndAVB(t *testing.T) {
 
 	// Combo 1: Batch x Slim concurrently (occupies both workers; neither submits back onto queue).
 	proj := makeDummyPartitionProject(t, svc, "ext4")
-	rBatch := svc.RunSchemeBatchFolders(schemeID, []string{in1}, t.TempDir())
+	rBatch := svc.RunSchemeBatchFoldersConfirmed(schemeID, []string{in1}, t.TempDir(), true)
 	if !rBatch.OK {
 		t.Fatalf("RunSchemeBatchFolders failed: %+v", rBatch.Error)
 	}
@@ -339,8 +339,8 @@ func TestBatch1_3_NoDeadlockConcurrentBatchSlimAndAVB(t *testing.T) {
 	}
 
 	// Combo 2: Batch x Batch concurrently.
-	bA := svc.RunSchemeBatchFolders(schemeID, []string{in1}, t.TempDir())
-	bB := svc.RunSchemeBatchFolders(schemeID, []string{in2}, t.TempDir())
+	bA := svc.RunSchemeBatchFoldersConfirmed(schemeID, []string{in1}, t.TempDir(), true)
+	bB := svc.RunSchemeBatchFoldersConfirmed(schemeID, []string{in2}, t.TempDir(), true)
 	if !bA.OK || !bB.OK {
 		t.Fatalf("two concurrent batches must both submit: A=%+v B=%+v", bA.Error, bB.Error)
 	}
@@ -352,7 +352,7 @@ func TestBatch1_3_NoDeadlockConcurrentBatchSlimAndAVB(t *testing.T) {
 	}
 
 	// Combo 3: Batch x BatchAVB concurrently.
-	bC := svc.RunSchemeBatchFolders(schemeID, []string{in1}, t.TempDir())
+	bC := svc.RunSchemeBatchFoldersConfirmed(schemeID, []string{in1}, t.TempDir(), true)
 	avbR := svc.RunBatchAVBChainSign(
 		filepath.Join(t.TempDir(), "missing-vbmeta.img"),
 		[]BatchAVBPartitionUpdate{{Partition: "boot", ReplacementPath: in2}},

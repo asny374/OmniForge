@@ -72,6 +72,7 @@ type DiagnosticBundlePreview struct {
 type pathReplacement struct {
 	from string
 	to   string
+	re   *regexp.Regexp
 }
 
 type diagnosticRedactor struct {
@@ -116,7 +117,11 @@ func (s *Service) newDiagnosticRedactor() *diagnosticRedactor {
 				return
 			}
 			seen[from] = true
-			r.rules = append(r.rules, pathReplacement{from: from, to: to})
+			var re *regexp.Regexp
+			if runtime.GOOS == "windows" {
+				re, _ = regexp.Compile("(?i)" + regexp.QuoteMeta(from))
+			}
+			r.rules = append(r.rules, pathReplacement{from: from, to: to, re: re})
 		}
 		for _, c := range candidates {
 			addOne(c, replacement)
@@ -171,7 +176,11 @@ func (r *diagnosticRedactor) redactText(input string) string {
 	out := input
 	for _, rule := range r.rules {
 		if runtime.GOOS == "windows" {
-			out = replaceAllFold(out, rule.from, rule.to)
+			if rule.re != nil {
+				out = rule.re.ReplaceAllLiteralString(out, rule.to)
+			} else {
+				out = replaceAllFold(out, rule.from, rule.to)
+			}
 		} else {
 			out = strings.ReplaceAll(out, rule.from, rule.to)
 		}

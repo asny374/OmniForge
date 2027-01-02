@@ -88,8 +88,10 @@ func (s *Service) DownloadUpdate(req updater.DownloadRequest) Response[string] {
 		return errResp[string](s.logger, "updater", preErr)
 	}
 
-	// Clear any previously staged update in memory because DownloadAndStage replaces staging files.
+	// Clear any previously staged update in memory and remove stale update_state.json so a failed
+	// download does not leave an old phase=verified marker blocking staging cleanup (BUG-022).
 	s.stagedUpdate = nil
+	_ = os.Remove(updater.StateFilePath(stagingDir))
 
 	title := "下载并校验 OmniForge 更新包"
 	if req.Tag != "" {

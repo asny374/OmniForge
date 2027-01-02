@@ -1457,6 +1457,7 @@ export interface SchemeRunRequest {
   version?: string;
   partitions?: string[];
   outputRoot?: string;
+  confirmRunCommand?: boolean;
 }
 
 export interface SchemeStepExecution {

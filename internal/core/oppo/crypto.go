@@ -287,10 +287,11 @@ func aesCFBTransform(key, iv, src []byte, encrypt bool) ([]byte, error) {
 		return nil, apperr.New(apperr.CodeCorruptedInput, "AES-CFB IV 长度无效。", fmt.Sprintf("ivLen=%d", len(iv)))
 	}
 	dst := make([]byte, len(src))
+	// OPPO OFP/OPS/OZIP container format mandates AES-CFB; required for firmware compatibility.
 	if encrypt {
-		cipher.NewCFBEncrypter(blk, iv).XORKeyStream(dst, src)
+		cipher.NewCFBEncrypter(blk, iv).XORKeyStream(dst, src) //nolint:staticcheck // OPPO format requires AES-CFB
 	} else {
-		cipher.NewCFBDecrypter(blk, iv).XORKeyStream(dst, src)
+		cipher.NewCFBDecrypter(blk, iv).XORKeyStream(dst, src) //nolint:staticcheck // OPPO format requires AES-CFB
 	}
 	return dst, nil
 }

@@ -18,7 +18,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/applog"
@@ -40,6 +42,11 @@ const (
 	feedbackMaxSMTPAttachmentBytes = 20 << 20
 	feedbackMaxBrowserBodyRunes    = 3600
 	feedbackMaxMailtoBodyRunes     = 1400
+)
+
+var (
+	feedbackSMTPSessionTimeout = 60 * time.Second
+	feedbackZipSeq             atomic.Uint64
 )
 
 // FeedbackPreview summarizes all log files and runtime telemetry that will be packaged for feedback.
@@ -289,7 +296,7 @@ func (s *Service) SubmitFeedback(req FeedbackSubmissionRequest) Response[Feedbac
 		if err := os.MkdirAll(feedbackDir, 0o755); err != nil {
 			return errResp[FeedbackSubmissionResult](s.logger, "feedback", apperr.Wrap(apperr.CodeLogPersistFailed, "无法创建反馈日志目录。", feedbackDir, err))
 		}
-		zipName := fmt.Sprintf("omniforge-feedback-%s.zip", time.Now().Format("20060102-150405"))
+		zipName := fmt.Sprintf("omniforge-feedback-%s-%04x.zip", time.Now().Format("20060102-150405"), feedbackZipSeq.Add(1)&0xffff)
 		zipPath := filepath.Join(feedbackDir, zipName)
 		built, err := s.buildFeedbackBundleZip(zipPath, req)
 		if err != nil {
@@ -419,9 +426,16 @@ func (s *Service) SubmitFeedback(req FeedbackSubmissionRequest) Response[Feedbac
 			_ = s.revealFeedbackFile(bundle.ZipPath)
 		}
 		res.OpenedURL = gmailURL
-		res.Summary = fmt.Sprintf("已打开 Gmail 网页版撰写页（收件人 %s），并定位全量日志压缩包。", FeedbackDeveloperEmail)
-		res.NextSteps = []string{
-			fmt.Sprintf("请在打开的 Gmail 窗口中将 %s 拖入附件并发送。", filepath.Base(bundle.ZipPath)),
+		if bundle.ZipPath != "" {
+			res.Summary = fmt.Sprintf("已打开 Gmail 网页版撰写页（收件人 %s），并定位全量日志压缩包。", FeedbackDeveloperEmail)
+			res.NextSteps = []string{
+				fmt.Sprintf("请在打开的 Gmail 窗口中将 %s 拖入附件并发送。", filepath.Base(bundle.ZipPath)),
+			}
+		} else {
+			res.Summary = fmt.Sprintf("已打开 Gmail 网页版撰写页（收件人 %s）。", FeedbackDeveloperEmail)
+			res.NextSteps = []string{
+				fmt.Sprintf("收件人已自动填入 %s，请核对内容后点击发送。", FeedbackDeveloperEmail),
+			}
 		}
 		return okResp(res)
 
@@ -432,10 +446,17 @@ func (s *Service) SubmitFeedback(req FeedbackSubmissionRequest) Response[Feedbac
 		if err := s.submitFeedbackViaSMTP(*req.SMTPConfig, req, bundle); err != nil {
 			return errResp[FeedbackSubmissionResult](s.logger, "feedback", err)
 		}
-		res.Summary = fmt.Sprintf("已通过 SMTP 直接发送反馈邮件至 %s（已附带全量日志压缩包）。", FeedbackDeveloperEmail)
-		res.NextSteps = []string{
-			fmt.Sprintf("邮件已发送至 %s。", FeedbackDeveloperEmail),
-			fmt.Sprintf("本地备份日志包：%s", bundle.ZipPath),
+		if bundle.ZipPath != "" {
+			res.Summary = fmt.Sprintf("已通过 SMTP 直接发送反馈邮件至 %s（已附带全量日志压缩包）。", FeedbackDeveloperEmail)
+			res.NextSteps = []string{
+				fmt.Sprintf("邮件已发送至 %s。", FeedbackDeveloperEmail),
+				fmt.Sprintf("本地备份日志包：%s", bundle.ZipPath),
+			}
+		} else {
+			res.Summary = fmt.Sprintf("已通过 SMTP 直接发送反馈邮件至 %s。", FeedbackDeveloperEmail)
+			res.NextSteps = []string{
+				fmt.Sprintf("邮件已发送至 %s（未附带日志附件）。", FeedbackDeveloperEmail),
+			}
 		}
 		s.logger.Info("feedback", fmt.Sprintf("已通过 SMTP 直发反馈至 %s", FeedbackDeveloperEmail), fmt.Sprintf("host=%s port=%d bundleSize=%d", req.SMTPConfig.Host, req.SMTPConfig.Port, bundle.ZipSizeBytes))
 		return okResp(res)
@@ -661,12 +682,12 @@ func (s *Service) buildFeedbackBundleZip(destPath string, req FeedbackSubmission
 			return
 		}
 		if len(content) > feedbackMaxGistFileBytes {
-			// Keep the tail (most recent entries) when capping a single large log file for Gist upload.
-			content = "...(earlier lines omitted for Gist size cap; full file is inside local ZIP)\n" + content[len(content)-feedbackMaxGistFileBytes:]
+			// Keep the tail (most recent entries) aligned to a valid UTF-8 rune boundary.
+			content = "...(earlier lines omitted for Gist size cap; full file is inside local ZIP)\n" + tailUTF8Safe(content, feedbackMaxGistFileBytes)
 		}
 		remaining := feedbackMaxGistTotalBytes - gistBytesUsed
 		if len(content) > remaining {
-			content = "...(truncated for Gist total size cap)\n" + content[len(content)-remaining:]
+			content = "...(truncated for Gist total size cap)\n" + tailUTF8Safe(content, remaining)
 		}
 		gistFiles[name] = content
 		gistBytesUsed += len(content)
@@ -924,17 +945,18 @@ func (s *Service) submitFeedbackViaSMTP(cfg FeedbackSMTPConfig, req FeedbackSubm
 	var attachmentName string
 	if req.IncludeAllLogs && bundle.ZipPath != "" {
 		raw, err := os.ReadFile(bundle.ZipPath)
-		if err == nil {
-			if int64(len(raw)) > feedbackMaxSMTPAttachmentBytes {
-				return apperr.New(
-					apperr.CodeBlocked,
-					fmt.Sprintf("全量日志压缩包体积（%.1f MiB）超过邮件附件安全上限（20 MiB），请先清理旧日志或使用浏览器/网盘方式附带：%s", float64(len(raw))/(1024*1024), bundle.ZipPath),
-					fmt.Sprintf("size=%d", len(raw)),
-				)
-			}
-			attachmentBytes = raw
-			attachmentName = filepath.Base(bundle.ZipPath)
+		if err != nil {
+			return apperr.Wrap(apperr.CodeLogPersistFailed, "读取反馈日志压缩包附件失败，已中止发送，避免遗漏日志附件。", bundle.ZipPath, err)
 		}
+		if int64(len(raw)) > feedbackMaxSMTPAttachmentBytes {
+			return apperr.New(
+				apperr.CodeBlocked,
+				fmt.Sprintf("全量日志压缩包体积（%.1f MiB）超过邮件附件安全上限（20 MiB），请先清理旧日志或使用浏览器/网盘方式附带：%s", float64(len(raw))/(1024*1024), bundle.ZipPath),
+				fmt.Sprintf("size=%d", len(raw)),
+			)
+		}
+		attachmentBytes = raw
+		attachmentName = filepath.Base(bundle.ZipPath)
 	}
 
 	rawMsg := buildFeedbackMIMEEmail(cfg.FromAddress, FeedbackDeveloperEmail, formatFeedbackTitle(req.Kind, req.Title), bundle.ReportMarkdown, attachmentName, attachmentBytes)
@@ -991,47 +1013,105 @@ func writeBase64Lines(w *bytes.Buffer, data []byte) {
 	}
 }
 
+func tailUTF8Safe(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
 func sendSMTPSecure(cfg FeedbackSMTPConfig, to string, rawMsg []byte) error {
+	timeout := feedbackSMTPSessionTimeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
 	addr := net.JoinHostPort(cfg.Host, fmt.Sprintf("%d", cfg.Port))
 	tlsCfg := &tls.Config{
 		ServerName: cfg.Host,
 		MinVersion: tls.VersionTLS12,
 	}
 
-	var client *smtp.Client
+	dialTimeout := min(20*time.Second, timeout)
+	var rawConn net.Conn
 	if cfg.UseTLS || cfg.Port == 465 {
-		dialer := &net.Dialer{Timeout: 20 * time.Second}
+		dialer := &net.Dialer{Timeout: dialTimeout}
 		conn, err := tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
 		if err != nil {
 			return apperr.Wrap(apperr.CodeBlocked, "连接 SMTP 服务器失败（TLS），请检查主机、端口和网络。", addr, err)
 		}
-		c, err := smtp.NewClient(conn, cfg.Host)
-		if err != nil {
-			_ = conn.Close()
-			return apperr.Wrap(apperr.CodeBlocked, "初始化 SMTP 会话失败。", addr, err)
-		}
-		client = c
+		rawConn = conn
 	} else {
-		conn, err := net.DialTimeout("tcp", addr, 20*time.Second)
+		conn, err := net.DialTimeout("tcp", addr, dialTimeout)
 		if err != nil {
 			return apperr.Wrap(apperr.CodeBlocked, "连接 SMTP 服务器失败，请检查主机、端口和网络。", addr, err)
 		}
-		c, err := smtp.NewClient(conn, cfg.Host)
-		if err != nil {
-			_ = conn.Close()
-			return apperr.Wrap(apperr.CodeBlocked, "初始化 SMTP 会话失败。", addr, err)
+		rawConn = conn
+	}
+
+	deadline, _ := ctx.Deadline()
+	_ = rawConn.SetDeadline(deadline)
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = rawConn.SetDeadline(time.Now())
+			_ = rawConn.Close()
+		case <-done:
 		}
-		if ok, _ := c.Extension("STARTTLS"); ok {
-			if err := c.StartTLS(tlsCfg); err != nil {
-				_ = c.Close()
+	}()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runSMTPSession(rawConn, cfg, addr, tlsCfg, to, rawMsg)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil && ctx.Err() != nil {
+			return apperr.Wrap(apperr.CodeBlocked, fmt.Sprintf("SMTP 邮件发送超时（超过 %d 秒无响应），请检查服务器端口、TLS 选项或网络代理。", int(timeout.Seconds())), addr, ctx.Err())
+		}
+		return err
+	case <-ctx.Done():
+		_ = rawConn.SetDeadline(time.Now())
+		_ = rawConn.Close()
+		return apperr.Wrap(apperr.CodeBlocked, fmt.Sprintf("SMTP 邮件发送超时（超过 %d 秒无响应），请检查服务器端口、TLS 选项或网络代理。", int(timeout.Seconds())), addr, ctx.Err())
+	}
+}
+
+func runSMTPSession(conn net.Conn, cfg FeedbackSMTPConfig, addr string, tlsCfg *tls.Config, to string, rawMsg []byte) error {
+	defer func() {
+		_ = conn.Close()
+	}()
+
+	client, err := smtp.NewClient(conn, cfg.Host)
+	if err != nil {
+		return apperr.Wrap(apperr.CodeBlocked, "初始化 SMTP 会话失败（服务器未返回有效欢迎响应）。", addr, err)
+	}
+	defer func() {
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		_ = client.Quit()
+		_ = client.Close()
+	}()
+
+	if !(cfg.UseTLS || cfg.Port == 465) {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsCfg); err != nil {
 				return apperr.Wrap(apperr.CodeBlocked, "SMTP STARTTLS 加密握手失败。", addr, err)
 			}
 		}
-		client = c
 	}
-	defer func() {
-		_ = client.Quit()
-	}()
 
 	auth := smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)
 	if err := client.Auth(auth); err != nil {

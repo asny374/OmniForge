@@ -118,6 +118,7 @@ func (s *Service) scanDataCleanupLocked(retentionDays, keepLatest int, _ bool) D
 	}
 	devLogsDir := filepath.Join(s.dataRoot, "device-logs")
 	reportsDir := filepath.Join(s.dataRoot, "fastboot-reports")
+	feedbackDir := filepath.Join(s.dataRoot, "feedback")
 	cpDir := filepath.Join(s.dataRoot, checkpointsDir)
 	updateStageDir := filepath.Join(s.dataRoot, internalDataDir, "update_staging")
 
@@ -127,6 +128,8 @@ func (s *Service) scanDataCleanupLocked(retentionDays, keepLatest int, _ bool) D
 			fmt.Sprintf("保留最近 %d 天或最新 %d 份设备日志", retentionDays, keepLatest), false),
 		s.inspectSimpleDirBucket("reports", "历史任务报告 (fastboot-reports)", reportsDir, cutoff, keepLatest,
 			fmt.Sprintf("保留最近 %d 天或最新 %d 份报告（保留所有工程基线）", retentionDays, keepLatest), true),
+		s.inspectSimpleDirBucket("feedback", "反馈诊断压缩包 (feedback)", feedbackDir, cutoff, keepLatest,
+			fmt.Sprintf("保留最近 %d 天或最新 %d 份反馈日志包", retentionDays, keepLatest), true),
 		s.inspectCheckpointBucket(cpDir, cutoff, retentionDays),
 		s.inspectUpdateStagingBucket(updateStageDir),
 		s.inspectBackupArtifactsBucket(cutoff, retentionDays),
@@ -172,6 +175,7 @@ func (s *Service) executeDataCleanupLocked(retentionDays, keepLatest int) (remov
 	}{
 		{dir: filepath.Join(s.dataRoot, "device-logs"), protectProjectBaselines: false},
 		{dir: filepath.Join(s.dataRoot, "fastboot-reports"), protectProjectBaselines: true},
+		{dir: filepath.Join(s.dataRoot, "feedback"), protectProjectBaselines: true},
 	} {
 		for _, c := range s.collectRetentionCandidates(target.dir, cutoff, keepLatest, target.protectProjectBaselines) {
 			var err error

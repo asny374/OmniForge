@@ -432,6 +432,10 @@ func (s *Service) PickMultipleSchemeInputs() Response[[]string] {
 }
 
 func (s *Service) RunSchemeBatchFolders(schemeID string, inputPaths []string, outputRoot string) Response[string] {
+	return s.RunSchemeBatchFoldersConfirmed(schemeID, inputPaths, outputRoot, false)
+}
+
+func (s *Service) RunSchemeBatchFoldersConfirmed(schemeID string, inputPaths []string, outputRoot string, confirmRunCommand bool) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	if s.schemeStore == nil {
@@ -439,6 +443,17 @@ func (s *Service) RunSchemeBatchFolders(schemeID string, inputPaths []string, ou
 	}
 	if strings.TrimSpace(schemeID) == "" || len(inputPaths) == 0 {
 		return errResp[string](s.logger, "scheme", apperr.New(apperr.CodeInvalidPath, "批量方案执行需要指定方案 ID 与至少 1 个固件输入。", ""))
+	}
+	if !confirmRunCommand {
+		if entry, gErr := s.schemeStore.Get(schemeID); gErr == nil {
+			if runCmds := collectPipelineRunCommands(entry.Document.Pipeline); len(runCmds) > 0 {
+				return errResp[string](s.logger, "scheme", apperr.New(
+					apperr.CodeBlocked,
+					fmt.Sprintf("批量方案包含 %d 条外部命令（run_command）：%s。请先确认命令后再执行。", len(runCmds), strings.Join(runCmds, " ; ")),
+					schemeID,
+				))
+			}
+		}
 	}
 	if strings.TrimSpace(outputRoot) == "" {
 		outputRoot = s.settingsMgr.Get().Paths.ProjectsDir
@@ -493,9 +508,10 @@ func (s *Service) RunSchemeBatchFolders(schemeID string, inputPaths []string, ou
 			var prepErr error
 			if getErr == nil {
 				prep, prepErr = s.prepareSchemePipelineLocked(SchemeRunRequest{
-					SchemeID:    schemeID,
-					PackagePath: inp,
-					OutputRoot:  outputRoot,
+					SchemeID:          schemeID,
+					PackagePath:       inp,
+					OutputRoot:        outputRoot,
+					ConfirmRunCommand: confirmRunCommand,
 				}, "")
 			}
 			s.workspaceMu.RUnlock()

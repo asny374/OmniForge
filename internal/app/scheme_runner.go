@@ -36,17 +36,22 @@ import (
 	"omniforge/internal/core/taskqueue"
 )
 
-const schemeReportsDir = "scheme-reports"
+const (
+	schemeReportsDir      = "scheme-reports"
+	maxSchemeRunCmdArgs   = 64
+	maxSchemeRunCmdArgLen = 4096
+)
 
 // SchemeRunRequest configures a real execution of a YAML scheme pipeline (Spec Section 4).
 type SchemeRunRequest struct {
-	SchemeID    string   `json:"schemeId,omitempty"`
-	RawYAML     string   `json:"rawYaml,omitempty"`
-	PackagePath string   `json:"packagePath"`
-	Model       string   `json:"model,omitempty"`
-	Version     string   `json:"version,omitempty"`
-	Partitions  []string `json:"partitions,omitempty"`
-	OutputRoot  string   `json:"outputRoot,omitempty"`
+	SchemeID          string   `json:"schemeId,omitempty"`
+	RawYAML           string   `json:"rawYaml,omitempty"`
+	PackagePath       string   `json:"packagePath"`
+	Model             string   `json:"model,omitempty"`
+	Version           string   `json:"version,omitempty"`
+	Partitions        []string `json:"partitions,omitempty"`
+	OutputRoot        string   `json:"outputRoot,omitempty"`
+	ConfirmRunCommand bool     `json:"confirmRunCommand,omitempty"`
 }
 
 // SchemeRunExport wraps a completed scheme pipeline execution with persisted JSON & Markdown reports.
@@ -77,10 +82,68 @@ func (s *Service) PickSchemeInputFile() Response[string] {
 }
 
 // RunSchemePipeline executes a saved or inline YAML scheme's pipeline asynchronously via taskqueue,
-// invoking real OmniForge engines (unpack, propedit, debloat, unrestricted run_command,
+// invoking real OmniForge engines (unpack, propedit, debloat, confirmed run_command,
 // ext4/EROFS repack, reunpack verification, and templated export).
 func (s *Service) RunSchemePipeline(req SchemeRunRequest) Response[string] {
 	return s.runSchemePipelineWithCheckpoint(req, "", 0)
+}
+
+// InspectSchemeRunCommands returns all run_command lines declared in a scheme (including nested
+// for_each_partition steps) so the UI can show an explicit security confirmation before execution.
+func (s *Service) InspectSchemeRunCommands(schemeID, rawYAML string) Response[[]string] {
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+
+	var doc scheme.Document
+	if strings.TrimSpace(rawYAML) != "" {
+		parsed, err := scheme.ParseYAML([]byte(rawYAML))
+		if err != nil {
+			return errResp[[]string](s.logger, "scheme", err)
+		}
+		doc = parsed
+	} else if strings.TrimSpace(schemeID) != "" {
+		if s.schemeStore == nil {
+			return errResp[[]string](s.logger, "scheme", apperr.New(apperr.CodeInternalError, "方案仓库未初始化。", ""))
+		}
+		entry, err := s.schemeStore.Get(schemeID)
+		if err != nil {
+			return errResp[[]string](s.logger, "scheme", err)
+		}
+		doc = entry.Document
+	} else {
+		return okResp([]string{})
+	}
+	return okResp(collectPipelineRunCommands(doc.Pipeline))
+}
+
+func collectPipelineRunCommands(steps []scheme.PipelineStep) []string {
+	var cmds []string
+	for _, st := range steps {
+		if strings.TrimSpace(st.Step) == "run_command" {
+			cmdPath := ""
+			var args []string
+			if st.Params != nil {
+				if rawCmd, ok := st.Params["cmd"]; ok && rawCmd != nil {
+					cmdPath = strings.TrimSpace(fmt.Sprint(rawCmd))
+				}
+				if rawArgs, ok := st.Params["args"]; ok && rawArgs != nil {
+					args = toStringSlice(rawArgs, nil)
+				}
+			}
+			line := cmdPath
+			if len(args) > 0 {
+				line = strings.TrimSpace(line + " " + strings.Join(args, " "))
+			}
+			if line == "" {
+				line = "(未指定命令)"
+			}
+			cmds = append(cmds, line)
+		}
+		if len(st.Steps) > 0 {
+			cmds = append(cmds, collectPipelineRunCommands(st.Steps)...)
+		}
+	}
+	return cmds
 }
 
 func validatePartitionName(part string) error {
@@ -201,6 +264,16 @@ func (s *Service) prepareSchemePipelineLocked(req SchemeRunRequest, resumeCPID s
 	}
 	if err := validatePipelineLiteralPartitions(doc.Pipeline); err != nil {
 		return preparedSchemeRun{}, err
+	}
+	if resumeCPID == "" && !req.ConfirmRunCommand {
+		if runCmds := collectPipelineRunCommands(doc.Pipeline); len(runCmds) > 0 {
+			preview := strings.Join(runCmds, " ; ")
+			return preparedSchemeRun{}, apperr.New(
+				apperr.CodeBlocked,
+				fmt.Sprintf("该方案包含 %d 条外部命令（run_command）：%s。为防止不受信任的方案执行任意命令，请先核对命令并在确认后执行。", len(runCmds), preview),
+				schemeID,
+			)
+		}
 	}
 
 	pkgPath := strings.TrimSpace(req.PackagePath)
@@ -993,6 +1066,14 @@ func (s *Service) execSchemeRunCommand(ctx context.Context, sctx *scheme.StepCon
 		return "", nil, apperr.New(apperr.CodeConfigParseFailed, "run_command 步骤缺少 params.cmd。", "")
 	}
 	args := toStringSlice(sctx.RawParams["args"], sctx.Vars)
+	if len(args) > maxSchemeRunCmdArgs {
+		return "", nil, apperr.New(apperr.CodeConfigParseFailed, fmt.Sprintf("run_command 参数数量（%d）超过安全上限（%d）。", len(args), maxSchemeRunCmdArgs), cmdPath)
+	}
+	for i, a := range args {
+		if len(a) > maxSchemeRunCmdArgLen {
+			return "", nil, apperr.New(apperr.CodeConfigParseFailed, fmt.Sprintf("run_command 第 %d 个参数长度超过安全上限（%d 字节）。", i+1, maxSchemeRunCmdArgLen), cmdPath)
+		}
+	}
 	workDir := strings.TrimSpace(sctx.ResolvedParams["workdir"])
 	if workDir == "" {
 		if slot, err := resolveActiveSlot(sctx); err == nil && slot.WorkTree != "" {

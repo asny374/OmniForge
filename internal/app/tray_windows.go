@@ -409,13 +409,14 @@ func (t *systemTray) showContextMenu(hwnd uintptr) {
 	defer procDestroyMenu.Call(hMenu)
 
 	appendItem := func(flags uintptr, id uintptr, label string) {
-		var ptr uintptr
 		if label != "" {
 			if p, err := windows.UTF16PtrFromString(label); err == nil {
-				ptr = uintptr(unsafe.Pointer(p))
+				_, _, _ = procAppendMenuW.Call(hMenu, flags, id, uintptr(unsafe.Pointer(p)))
+				runtime.KeepAlive(p)
+				return
 			}
 		}
-		_, _, _ = procAppendMenuW.Call(hMenu, flags, id, ptr)
+		_, _, _ = procAppendMenuW.Call(hMenu, flags, id, 0)
 	}
 
 	statusText := "OmniForge · 空闲"

@@ -415,8 +415,9 @@ pipeline:
 `
 	for _, badPart := range []string{"../evil", `..\evil`, "a/b", `a\b`, "CON", "NUL", "part:1"} {
 		res := svc.RunSchemePipeline(SchemeRunRequest{
-			RawYAML:    validYAML,
-			Partitions: []string{badPart},
+			RawYAML:           validYAML,
+			Partitions:        []string{badPart},
+			ConfirmRunCommand: true,
 		})
 		if res.OK || res.Error == nil || res.Error.Code != apperr.CodeInvalidPath {
 			t.Fatalf("expected CodeInvalidPath for req.Partitions=%q, got %+v", badPart, res)

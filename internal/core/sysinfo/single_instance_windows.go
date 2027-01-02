@@ -87,7 +87,25 @@ func (l *InstanceLock) Release() {
 type enumWindowSearch struct {
 	title   string
 	pid     uint32
+	exePath string
 	matched uintptr
+}
+
+func queryProcessExePath(pid uint32) string {
+	if pid == 0 {
+		return ""
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &size); err != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:size])
 }
 
 var (
@@ -112,6 +130,12 @@ func getEnumWindowsCallback() uintptr {
 			if st.pid != 0 && winPID != st.pid {
 				return 1 // continue
 			}
+			if st.exePath != "" {
+				procExe := queryProcessExePath(winPID)
+				if procExe == "" || !strings.EqualFold(filepath.Clean(procExe), filepath.Clean(st.exePath)) {
+					return 1
+				}
+			}
 			textLen, _, _ := procGetWindowTextLenW.Call(hwnd)
 			if textLen == 0 || textLen > 512 {
 				return 1
@@ -129,10 +153,14 @@ func getEnumWindowsCallback() uintptr {
 }
 
 func findWindowByTitleAndPID(title string, pid uint32) uintptr {
+	return findWindowByTitle(title, pid, "")
+}
+
+func findWindowByTitle(title string, pid uint32, exePath string) uintptr {
 	if strings.TrimSpace(title) == "" {
 		return 0
 	}
-	st := &enumWindowSearch{title: title, pid: pid}
+	st := &enumWindowSearch{title: title, pid: pid, exePath: exePath}
 	token := enumWindowSeq.Add(1)
 	if token == 0 {
 		token = enumWindowSeq.Add(1)
@@ -166,9 +194,15 @@ func focusHWND(hwnd uintptr) bool {
 }
 
 // FocusExistingWindow restores (including hidden system-tray windows) and brings
-// an existing top-level window matching title to the foreground.
+// an existing top-level window matching title and current executable to the foreground.
 func FocusExistingWindow(title string) bool {
 	if strings.TrimSpace(title) == "" {
+		return false
+	}
+	if curExe, err := os.Executable(); err == nil && strings.TrimSpace(curExe) != "" {
+		if hwnd := findWindowByTitle(title, 0, ExpandLongPath(curExe)); hwnd != 0 {
+			return focusHWND(hwnd)
+		}
 		return false
 	}
 	titlePtr, err := windows.UTF16PtrFromString(title)

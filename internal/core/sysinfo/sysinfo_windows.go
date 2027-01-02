@@ -80,7 +80,7 @@ func ReadSystemTheme() SystemThemeInfo {
 
 // QueryDiskSpace queries available and total disk bytes for targetPath (or its nearest existing ancestor).
 func QueryDiskSpace(targetPath string) (DiskSpaceInfo, error) {
-	cleaned := filepath.Clean(targetPath)
+	cleaned := ExpandLongPath(filepath.Clean(targetPath))
 	abs, err := filepath.Abs(cleaned)
 	if err != nil {
 		return DiskSpaceInfo{}, apperr.Wrap(apperr.CodeInvalidPath, "无法解析目标目录路径。", fmt.Sprintf("path=%s", targetPath), err)
@@ -130,7 +130,7 @@ func openFolderInExplorer(dirPath string, create bool) error {
 	if strings.TrimSpace(dirPath) == "" {
 		return apperr.New(apperr.CodeInvalidPath, "没有可打开的目录路径。", "")
 	}
-	abs, err := filepath.Abs(dirPath)
+	abs, err := filepath.Abs(ExpandLongPath(dirPath))
 	if err != nil {
 		return apperr.Wrap(apperr.CodeInvalidPath, "无法解析目录路径。", fmt.Sprintf("dir=%s", dirPath), err)
 	}
@@ -172,7 +172,7 @@ func RevealFileInExplorer(filePath string) error {
 	if strings.TrimSpace(filePath) == "" {
 		return apperr.New(apperr.CodeInvalidPath, "没有可定位的文件路径。", "")
 	}
-	abs, err := filepath.Abs(filepath.Clean(filePath))
+	abs, err := filepath.Abs(ExpandLongPath(filepath.Clean(filePath)))
 	if err != nil {
 		return apperr.Wrap(apperr.CodeInvalidPath, "无法解析文件路径。", fmt.Sprintf("file=%s", filePath), err)
 	}
@@ -186,7 +186,13 @@ func RevealFileInExplorer(filePath string) error {
 	if info.IsDir() {
 		return OpenExistingFolderInExplorer(abs)
 	}
-	cmd := exec.Command("explorer.exe", "/select,"+abs)
+	if strings.ContainsAny(abs, "\"\r\n\x00") {
+		return OpenExistingFolderInExplorer(filepath.Dir(abs))
+	}
+	cmd := exec.Command("explorer.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine: fmt.Sprintf(`explorer.exe /select,"%s"`, abs),
+	}
 	if err := cmd.Start(); err != nil {
 		return apperr.Wrap(apperr.CodeToolNonZeroExit, "资源管理器无法定位目标文件。", abs, err)
 	}

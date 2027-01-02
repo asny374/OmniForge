@@ -631,7 +631,7 @@ func normalizeUniqueRelPaths(inputs []string) []string {
 		if v == "" {
 			continue
 		}
-		v = filepath.ToSlash(v)
+		v = strings.ReplaceAll(v, "\\", "/")
 		v = strings.TrimLeft(v, "/")
 		if v == "" {
 			continue
@@ -663,7 +663,7 @@ func normalizeUniqueReplacePaths(inputs []string) []string {
 		if v == "" {
 			continue
 		}
-		v = filepath.ToSlash(v)
+		v = strings.ReplaceAll(v, "\\", "/")
 		if !strings.HasPrefix(v, "/") {
 			v = "/" + v
 		}

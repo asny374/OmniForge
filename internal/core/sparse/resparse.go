@@ -44,7 +44,7 @@ func MeasureResparse(ctx context.Context, input io.Reader, maxDownload int64) (u
 		length := uint64(binary.LittleEndian.Uint32(ch[4:8])) * uint64(block)
 		payload := int64(binary.LittleEndian.Uint32(ch[8:12])) - int64(stdChunkHeaderSize)
 		if length > uint64(hdr.UncompressedBytes-offset) || payload < 0 {
-			return 0, 0, fmt.Errorf("Sparse chunk %d exceeds image bounds", n)
+			return 0, 0, fmt.Errorf("sparse chunk %d exceeds image bounds", n)
 		}
 		run := backedRun{start: offset, length: int64(length), kind: kind}
 		offset += run.length
@@ -110,7 +110,7 @@ func MeasureResparse(ctx context.Context, input io.Reader, maxDownload int64) (u
 		runs = append(runs, run)
 	}
 	if offset != hdr.UncompressedBytes {
-		return 0, 0, fmt.Errorf("Sparse chunks do not cover image")
+		return 0, 0, fmt.Errorf("sparse chunks do not cover image")
 	}
 	if n, err := io.ReadFull(input, buffer[:1]); n != 0 || err != io.EOF {
 		return 0, 0, fmt.Errorf("unexpected data after final Sparse chunk")

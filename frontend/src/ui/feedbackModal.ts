@@ -160,7 +160,7 @@ export function renderFeedbackModalHtml(draft: FeedbackDraftState, appVersion: s
                 ${
                   draft.channel === 'github'
                     ? '自动打包全部程序日志与用户操作日志为 .zip 并在资源管理器中高亮定位，同时打开已预填标题和日志摘要的 GitHub Issue 页面（可直接把日志包拖入文本框上传）。'
-                    : '使用您的 GitHub Personal Access Token 自动将全部脱敏日志上传为 Secret Gist，并直接创建 GitHub Issue（Token 仅本次内存使用，绝不写入磁盘或日志）。'
+                    : '使用您的 GitHub Personal Access Token 自动将全部脱敏日志上传为 Secret Gist 并直接创建 Issue（Token 仅本次内存使用，关闭或提交后立即清空，绝不落盘）。注意：Gist 链接会附在公开仓库 Issue 正文中，访问该 Issue 的人均可查看该脱敏日志；若含敏感固件信息建议改用作者邮箱渠道。'
                 }
               </div>
               ${

@@ -168,8 +168,7 @@ func InjectRoot(ctx context.Context, req RootInjectRequest, runner *executil.Run
 		}
 		outName = fmt.Sprintf("%s_%s_patched.img", stem, provider)
 	}
-	outPath, err := resolveSafeOutputPath(cleanOutDir, outName, req.InputImagePath)
-	if err != nil {
+	if _, err := resolveSafeOutputPath(cleanOutDir, outName, req.InputImagePath); err != nil {
 		return nil, err
 	}
 
@@ -219,7 +218,7 @@ func InjectRoot(ctx context.Context, req RootInjectRequest, runner *executil.Run
 	if err := os.MkdirAll(cleanOutDir, 0o755); err != nil {
 		return nil, apperr.Wrap(apperr.CodeImageRepackFailed, "无法创建 Root 注入输出目录。", cleanOutDir, err)
 	}
-	outPath, err = resolveSafeOutputPath(cleanOutDir, outName, req.InputImagePath)
+	outPath, err := resolveSafeOutputPath(cleanOutDir, outName, req.InputImagePath)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.22] - 2027-01-02
+
+### Fixed
+- **代码审计 23 项缺陷全部修复（BUG-001 ~ BUG-023）**：
+  - **P1（BUG-001）**：SMTP 直发反馈增加全会话 60s 超时与连接强制关闭兜底，服务器无响应时不再永久挂起界面。
+  - **P2（BUG-002 / 003 / 004）**：方案管线（单包与批量）包含 `run_command` 时运行前强制展示全部命令行并要求确认，同时限制参数个数与单参数长度（BUG-023）；Windows `.bat/.cmd` 外部工具调用改用 `SysProcAttr.CmdLine` 严格加引号（`cmd.exe /d /s /c`）并拦截 `"` / `%` / 控制字符防止命令注入；非 Windows 平台补齐 `unix.Statfs` 真实磁盘空间查询。
+  - **P3（BUG-005 ~ 013）**：修复未附带日志时 Gmail/SMTP 反馈结果文案错误；迁移包导入新增 Windows 大小写/尾随空格句点/保留设备名冲突校验，原子写入改用先备份再替换且导出改用随机临时文件；GitHub API Secret Gist 渠道界面明确提示公开 Issue 可见性；修复反馈 Gist 与插件日志按字节截断切断 UTF-8 中文的问题；规范托盘菜单 `UTF16Ptr` 生命周期（`runtime.KeepAlive`）；`RevealFileInExplorer` 改用 `SysProcAttr.CmdLine` 支持含逗号/空格文件名；单实例聚焦按进程 exe 路径校验避免误激活他程序；精简方案路径归一化改用平台无关反斜杠替换。
+  - **P4（BUG-014 ~ 023）**：脱敏器在构造时预编译正则消除重复编译开销；反馈日志包加入唯一文件名后缀并纳入 `data_cleanup` 清理桶；SMTP 读取附件失败明确报错；反馈弹窗关闭与提交成功后立即清空内存中的 Token/SMTP 密码；清理冗余调用/死代码/已弃用 `tar.TypeRegA` 与错误字符串规范；Windows 磁盘与资源管理器调用统一 `ExpandLongPath`；重命名 Wails 补丁文件为 `wails-v2-win-dialog-hresult.patch`；重新下载更新前清除残留 `update_state.json`；更新器 HTTP 客户端禁止 HTTPS → HTTP 降级重定向。
+
 ## [2.0.21] - 2027-01-02
 
 ### Added

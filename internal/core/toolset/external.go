@@ -402,8 +402,11 @@ func BuildExternalToolCommand(ctx context.Context, toolPath string, args ...stri
 				fullArgs := append([]string{"-jar", siblingJar}, args...)
 				cmd = exec.CommandContext(ctx, javaExe, fullArgs...)
 			} else {
-				fullArgs := append([]string{"/c", cleanPath}, args...)
-				cmd = exec.CommandContext(ctx, "cmd.exe", fullArgs...)
+				var bErr error
+				cmd, bErr = buildBatchCmd(ctx, cleanPath, args)
+				if bErr != nil {
+					return nil, bErr
+				}
 				if javaExe := ResolveJavaExe(); javaExe != "" {
 					cmd.Env = prependPathEnv(os.Environ(), filepath.Dir(javaExe))
 				}

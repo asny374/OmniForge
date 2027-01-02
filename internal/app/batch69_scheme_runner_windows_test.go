@@ -76,14 +76,27 @@ pipeline:
 		t.Fatalf("ImportSchemeFile failed: %+v", imported.Error)
 	}
 
-	// 2. Run the imported user scheme against a real Android Sparse ext4 image containing build.prop.
+	// 2. Verify unconfirmed run_command scheme is blocked before execution (BUG-002).
 	sparseImg := makePartitionTestImage(t)
-	runTask := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
+	blocked := svc.RunSchemePipeline(SchemeRunRequest{
 		SchemeID:    imported.Data.ID,
 		PackagePath: sparseImg,
 		Model:       "polaris",
 		Version:     "V12.5.1.0",
 		OutputRoot:  outputRoot,
+	})
+	if blocked.OK || blocked.Error == nil {
+		t.Fatalf("expected unconfirmed run_command scheme to be blocked, got: %+v", blocked)
+	}
+
+	// 3. Run the imported user scheme with explicit confirmation against a real Android Sparse ext4 image.
+	runTask := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
+		SchemeID:          imported.Data.ID,
+		PackagePath:       sparseImg,
+		Model:             "polaris",
+		Version:           "V12.5.1.0",
+		OutputRoot:        outputRoot,
+		ConfirmRunCommand: true,
 	}))
 	if runTask.Status != taskqueue.StatusSucceeded {
 		t.Fatalf("RunSchemePipeline failed: %+v", runTask.PublicError)

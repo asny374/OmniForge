@@ -64,12 +64,6 @@ var recognizedContainerParents = map[string]bool{
 	"system/mi_ext/product": true,
 }
 
-var appCategoryNames = map[string]bool{
-	"app":      true,
-	"priv-app": true,
-	"data-app": true,
-}
-
 var highRiskPackages = map[string]bool{
 	"android":                                 true,
 	"com.android.systemui":                    true,

@@ -1,13 +1,8 @@
-//go:build !windows
+//go:build !windows && !unix
 
 package sysinfo
 
-import (
-	"os"
-	"path/filepath"
-
-	"omniforge/internal/core/apperr"
-)
+import "omniforge/internal/core/apperr"
 
 type SystemThemeInfo struct {
 	AccentAvailable bool   `json:"accentAvailable"`
@@ -29,12 +24,7 @@ func ReadSystemTheme() SystemThemeInfo {
 }
 
 func QueryDiskSpace(targetPath string) (DiskSpaceInfo, error) {
-	abs, err := filepath.Abs(filepath.Clean(targetPath))
-	if err != nil {
-		return DiskSpaceInfo{}, apperr.Wrap(apperr.CodeInvalidPath, "无法解析目标目录路径。", targetPath, err)
-	}
-	_ = os.MkdirAll(abs, 0o755)
-	return DiskSpaceInfo{TargetPath: abs, ResolvedAnchor: abs}, nil
+	return DiskSpaceInfo{}, apperr.New(apperr.CodeUnsupportedFormat, "当前平台暂不支持磁盘空间查询。", targetPath)
 }
 
 func OpenFolderInExplorer(_ string) error {

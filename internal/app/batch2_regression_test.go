@@ -156,8 +156,9 @@ pipeline:
 	}
 
 	runRes := svc.RunSchemePipeline(SchemeRunRequest{
-		SchemeID:   sRes.Data.ID,
-		OutputRoot: t.TempDir(),
+		SchemeID:          sRes.Data.ID,
+		OutputRoot:        t.TempDir(),
+		ConfirmRunCommand: true,
 	})
 	if !runRes.OK {
 		t.Fatalf("RunSchemePipeline: %+v", runRes.Error)

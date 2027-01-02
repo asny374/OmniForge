@@ -67,11 +67,12 @@ func ExportMigrationPack(destZipPath, dataRoot, settingsPath, schemesUserDir, re
 		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建迁移包目标目录。", dest, err)
 	}
 
-	tmpPath := dest + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	tmpFile, err := os.CreateTemp(filepath.Dir(dest), ".omniforge-migration-*.zip.tmp")
 	if err != nil {
-		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建迁移包临时文件。", tmpPath, err)
+		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建迁移包临时文件。", dest, err)
 	}
+	tmpPath := tmpFile.Name()
+	f := tmpFile
 	zw := zip.NewWriter(f)
 	cleanupTmp := func() {
 		_ = zw.Close()
@@ -211,7 +212,9 @@ func ImportMigrationPack(
 		manifest      MigrationManifest
 		settingsBytes []byte
 		schemes       = make(map[string][]byte)
+		schemesNorm   = make(map[string]string)
 		recipes       = make(map[string][]byte)
+		recipesNorm   = make(map[string]string)
 		totalRead     int64
 	)
 
@@ -261,12 +264,28 @@ func ImportMigrationPack(
 			if path.Dir(cleaned) != "schemes/user" || (!strings.HasSuffix(strings.ToLower(base), ".yaml") && !strings.HasSuffix(strings.ToLower(base), ".yml")) {
 				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含非法方案文件路径：%s", cleaned), zf.Name)
 			}
+			normKey, kErr := normalizeWindowsFileKey(base)
+			if kErr != nil {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包方案文件名 %q 在 Windows 下不合法：%s", base, kErr.Error()), zf.Name)
+			}
+			if prev, dup := schemesNorm[normKey]; dup {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含 Windows 大小写/别名冲突的方案文件：%q 与 %q。", prev, base), zf.Name)
+			}
+			schemesNorm[normKey] = base
 			schemes[base] = data
 		case strings.HasPrefix(cleaned, "recipes/"):
 			base := path.Base(cleaned)
 			if path.Dir(cleaned) != "recipes" || (!strings.HasSuffix(strings.ToLower(base), ".yaml") && !strings.HasSuffix(strings.ToLower(base), ".yml")) {
 				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含非法配方文件路径：%s", cleaned), zf.Name)
 			}
+			normKey, kErr := normalizeWindowsFileKey(base)
+			if kErr != nil {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包配方文件名 %q 在 Windows 下不合法：%s", base, kErr.Error()), zf.Name)
+			}
+			if prev, dup := recipesNorm[normKey]; dup {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含 Windows 大小写/别名冲突的配方文件：%q 与 %q。", prev, base), zf.Name)
+			}
+			recipesNorm[normKey] = base
 			recipes[base] = data
 		default:
 			return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含非预期条目 %q，已中止导入。", cleaned), zf.Name)
@@ -387,18 +406,48 @@ func ImportMigrationPack(
 		}
 	}
 
-	// Write imported files atomically
+	// Write imported files atomically without losing existing target on failure (BUG-007)
 	writeAtomic := func(dst string, data []byte) error {
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		dir := filepath.Dir(dst)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		tmp := dst + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		tmpFile, err := os.CreateTemp(dir, ".omniforge-mig-*.tmp")
+		if err != nil {
 			return err
 		}
-		if err := os.Rename(tmp, dst); err != nil {
-			_ = os.Remove(dst)
-			return os.Rename(tmp, dst)
+		tmp := tmpFile.Name()
+		if _, wErr := tmpFile.Write(data); wErr != nil {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmp)
+			return wErr
+		}
+		if cErr := tmpFile.Close(); cErr != nil {
+			_ = os.Remove(tmp)
+			return cErr
+		}
+		if err := os.Rename(tmp, dst); err == nil {
+			return nil
+		}
+		// Target may exist on Windows where os.Rename doesn't overwrite: move existing target to a temp backup first and restore if commit fails.
+		bak := fmt.Sprintf("%s.swapbak-%d", dst, time.Now().UnixNano())
+		movedExisting := false
+		if _, statErr := os.Stat(dst); statErr == nil {
+			if mvErr := os.Rename(dst, bak); mvErr != nil {
+				_ = os.Remove(tmp)
+				return mvErr
+			}
+			movedExisting = true
+		}
+		if err2 := os.Rename(tmp, dst); err2 != nil {
+			if movedExisting {
+				_ = os.Rename(bak, dst)
+			}
+			_ = os.Remove(tmp)
+			return err2
+		}
+		if movedExisting {
+			_ = os.Remove(bak)
 		}
 		return nil
 	}
@@ -438,4 +487,31 @@ func ImportMigrationPack(
 		MissingPaths:     missingPaths,
 		ImportedAt:       time.Now().Format("2006-01-02 15:04:05"),
 	}, nil
+}
+
+var windowsReservedNames = map[string]bool{
+	"con": true, "prn": true, "aux": true, "nul": true,
+	"com1": true, "com2": true, "com3": true, "com4": true, "com5": true, "com6": true, "com7": true, "com8": true, "com9": true,
+	"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true, "lpt5": true, "lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
+}
+
+func normalizeWindowsFileKey(name string) (string, error) {
+	if name == "" || name == "." || name == ".." {
+		return "", fmt.Errorf("文件名为空或为相对路径")
+	}
+	if strings.HasSuffix(name, " ") || strings.HasSuffix(name, ".") {
+		return "", fmt.Errorf("文件名不能以空格或句点结尾")
+	}
+	if strings.ContainsAny(name, "<>:\"/\\|?*") {
+		return "", fmt.Errorf("文件名包含 Windows 禁止字符")
+	}
+	lower := strings.ToLower(name)
+	stem := lower
+	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
+		stem = stem[:dot]
+	}
+	if windowsReservedNames[stem] {
+		return "", fmt.Errorf("文件名 %q 为 Windows 保留设备名", name)
+	}
+	return lower, nil
 }

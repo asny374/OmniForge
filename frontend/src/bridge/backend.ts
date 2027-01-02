@@ -411,6 +411,7 @@ interface WailsServiceBinding {
   MatchSchemes(input: SchemeMatchInput): Promise<ApiResponse<SchemeMatchResult>>;
   PickSchemeInputFile(): Promise<ApiResponse<string>>;
   RunSchemePipeline(req: SchemeRunRequest): Promise<ApiResponse<string>>;
+  InspectSchemeRunCommands(schemeID: string, rawYAML: string): Promise<ApiResponse<string[]>>;
   InspectROMIdentifier(input: string): Promise<ApiResponse<ROMInfo>>;
   PreviewOutputNameTemplate(template: string, sampleInput: string, format: string): Promise<ApiResponse<string>>;
   ListWorkspaceStorage(): Promise<ApiResponse<WorkspaceStorageSummary>>;
@@ -674,6 +675,12 @@ interface WailsServiceBinding {
   RecommendForDroppedPath(targetPath: string): Promise<ApiResponse<DropRecommendation>>;
   PickMultipleSchemeInputs(): Promise<ApiResponse<string[]>>;
   RunSchemeBatchFolders(schemeID: string, inputPaths: string[], outputRoot: string): Promise<ApiResponse<string>>;
+  RunSchemeBatchFoldersConfirmed(
+    schemeID: string,
+    inputPaths: string[],
+    outputRoot: string,
+    confirmRunCommand: boolean,
+  ): Promise<ApiResponse<string>>;
   ArchiveWorkspaceWorkTrees(targetPaths: string[]): Promise<ApiResponse<WorkspaceArchiveResult>>;
   ListRecentFiles(): Promise<ApiResponse<RecentFileItem[]>>;
   RecordRecentFile(kind: string, filePath: string): Promise<ApiResponse<RecentFileItem[]>>;
@@ -1060,6 +1067,8 @@ export const Backend = {
   matchSchemes: (input: SchemeMatchInput) => getService().MatchSchemes(input),
   pickSchemeInputFile: () => getService().PickSchemeInputFile(),
   runSchemePipeline: (req: SchemeRunRequest) => getService().RunSchemePipeline(req),
+  inspectSchemeRunCommands: (schemeID: string, rawYAML: string) =>
+    getService().InspectSchemeRunCommands(schemeID, rawYAML),
   inspectROMIdentifier: (input: string) => getService().InspectROMIdentifier(input),
   previewOutputNameTemplate: (template: string, sampleInput = '', format = 'tgz') =>
     getService().PreviewOutputNameTemplate(template, sampleInput, format),
@@ -1381,6 +1390,12 @@ export const Backend = {
   pickMultipleSchemeInputs: () => getService().PickMultipleSchemeInputs(),
   runSchemeBatchFolders: (schemeID: string, inputPaths: string[], outputRoot: string) =>
     getService().RunSchemeBatchFolders(schemeID, inputPaths, outputRoot),
+  runSchemeBatchFoldersConfirmed: (
+    schemeID: string,
+    inputPaths: string[],
+    outputRoot: string,
+    confirmRunCommand: boolean,
+  ) => getService().RunSchemeBatchFoldersConfirmed(schemeID, inputPaths, outputRoot, confirmRunCommand),
   archiveWorkspaceWorkTrees: (targetPaths: string[]) => getService().ArchiveWorkspaceWorkTrees(targetPaths),
   listRecentFiles: () => getService().ListRecentFiles(),
   recordRecentFile: (kind: string, filePath: string) => getService().RecordRecentFile(kind, filePath),

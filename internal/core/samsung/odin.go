@@ -176,7 +176,8 @@ func InspectArchive(ctx context.Context, sourcePath string) (OdinInspection, err
 		if isSparseTarHeader(hdr) {
 			return OdinInspection{}, apperr.New(apperr.CodeUnsupportedFormat, "不支持 GNU/PAX sparse 格式的三星 tar 成员，已拦截潜在膨胀攻击。", hdr.Name)
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		// Accept both standard tar.TypeReg ('0') and legacy NUL ('\x00', formerly tar.TypeRegA).
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != 0 {
 			continue
 		}
 
@@ -313,7 +314,8 @@ func UnpackArchive(
 		if isSparseTarHeader(hdr) {
 			return OdinUnpackResult{}, apperr.New(apperr.CodeUnsupportedFormat, "不支持 GNU/PAX sparse 格式的三星 tar 成员，已拦截潜在膨胀攻击。", hdr.Name)
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		// Accept both standard tar.TypeReg ('0') and legacy NUL ('\x00', formerly tar.TypeRegA).
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != 0 {
 			continue
 		}
 

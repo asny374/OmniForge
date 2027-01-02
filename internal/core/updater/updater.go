@@ -1123,6 +1123,15 @@ func defaultHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: tr,
 		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("redirect limit exceeded")
+			}
+			if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+				return fmt.Errorf("refusing insecure redirect from https to %s", req.URL.Scheme)
+			}
+			return nil
+		},
 	}
 }
 

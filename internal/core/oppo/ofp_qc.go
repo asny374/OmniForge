@@ -524,7 +524,8 @@ func streamDecryptEntry(ctx context.Context, r io.ReaderAt, offset, fileSize, en
 		if cErr != nil {
 			return "", "", apperr.Wrap(apperr.CodeCorruptedInput, "初始化 AES 解密器失败。", "", cErr)
 		}
-		cfbStream = cipher.NewCFBDecrypter(blk, iv)
+		// OPPO QC OFP format mandates AES-CFB decryption for encrypted partition prefixes.
+		cfbStream = cipher.NewCFBDecrypter(blk, iv) //nolint:staticcheck // OPPO format requires AES-CFB
 	}
 
 	hSHA := sha256.New()
@@ -743,7 +744,8 @@ func streamEncryptEntry(ctx context.Context, srcPath string, dstFile *os.File, e
 		if cErr != nil {
 			return 0, 0, "", "", apperr.Wrap(apperr.CodeCorruptedInput, "初始化 AES 加密器失败。", "", cErr)
 		}
-		cfbStream = cipher.NewCFBEncrypter(blk, iv)
+		// OPPO QC OFP format mandates AES-CFB encryption for encrypted partition prefixes.
+		cfbStream = cipher.NewCFBEncrypter(blk, iv) //nolint:staticcheck // OPPO format requires AES-CFB
 	}
 
 	hSHA := sha256.New()
