@@ -4,8 +4,9 @@ import type {
   PublicError,
   StagedUpdate,
   TaskSnapshot,
+  UpdateCheckResult,
 } from '../types/models';
-import { esc, taskStatusLabel } from './format';
+import { esc, formatBytes, taskStatusLabel } from './format';
 
 export function renderAlertsHtml(
   bannerError: PublicError | null,
@@ -196,6 +197,64 @@ export function renderCloseConfirmDialogHtml(req: CloseRequestEvent, rememberCho
           <button type="button" class="md3-btn md3-btn-outlined" data-action="close-prompt-cancel">取消</button>
           <button type="button" class="md3-btn md3-btn-danger" data-action="close-prompt-exit">${isBusy ? '强制中断并退出' : '完全退出程序'}</button>
           <button type="button" class="md3-btn md3-btn-filled" data-action="close-prompt-hide">最小化到托盘后台运行</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+export function renderNewVersionDialogHtml(
+  chk: UpdateCheckResult,
+  staged: StagedUpdate | null,
+  downloading: boolean,
+): string {
+  const publishedShort = chk.publishedAt ? chk.publishedAt.slice(0, 10) : '';
+  const sizeLabel = chk.assetSizeBytes ? formatBytes(chk.assetSizeBytes) : '';
+  const stagedMatches = Boolean(staged && staged.version === chk.latestVersion);
+  const canInPlaceDownload = Boolean(chk.assetName && chk.assetDownloadUrl && chk.checksumsUrl);
+
+  return `
+    <div class="md3-dialog-backdrop" data-update-prompt-backdrop role="dialog" aria-modal="true" aria-labelledby="new-ver-dlg-title">
+      <div class="md3-dialog" style="max-width:560px;">
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;">
+          <div>
+            <span class="of-badge of-badge-project">发现新版本 ${esc(chk.latestTag)}</span>
+            <h3 id="new-ver-dlg-title" style="margin:6px 0 2px;">${esc(chk.releaseName || `OmniForge ${chk.latestTag}`)}</h3>
+            <div class="of-setting-sub">
+              当前版本 <code>v${esc(chk.currentVersion)}</code> → 最新版本 <code>${esc(chk.latestTag)}</code>
+              ${publishedShort ? ` · 发布于 ${esc(publishedShort)}` : ''}
+              ${sizeLabel ? ` · ${esc(sizeLabel)}` : ''}
+            </div>
+          </div>
+          <button type="button" class="of-icon-btn" data-action="dismiss-update-prompt" aria-label="稍后再说" title="关闭 (Esc)">✕</button>
+        </div>
+
+        ${
+          chk.releaseNotes
+            ? `<pre class="md3-mono" style="margin:12px 0; padding:10px 12px; max-height:220px; overflow:auto; white-space:pre-wrap; word-break:break-word; border-radius:10px; background:var(--md-sys-color-surface-container-low); border:1px solid var(--md-sys-color-outline-variant); font-size:12px; line-height:1.55;">${esc(chk.releaseNotes)}</pre>`
+            : `<p style="margin:10px 0;">新版本已发布到 GitHub Releases，支持一键下载校验并原地安全升级。</p>`
+        }
+
+        <div class="of-alert-info" style="margin:8px 0;">
+          原地更新会校验 <code>SHA256SUMS.txt</code>，仅替换 <code>OmniForge.exe</code> 与内置插件，<strong>不会改动 <code>OmniForge_Data/</code> 与工程文件</strong>。
+        </div>
+
+        <div class="md3-dialog-actions" style="justify-content:space-between; flex-wrap:wrap; margin-top:12px;">
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="skip-update-version">跳过此版本</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="dismiss-update-prompt">稍后再说</button>
+            ${
+              chk.releaseUrl
+                ? `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="open-release-url">查看 Release</button>`
+                : ''
+            }
+            ${
+              stagedMatches
+                ? `<button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="prompt-apply-update">立即退出并安装 ${esc(chk.latestTag)}</button>`
+                : canInPlaceDownload
+                  ? `<button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="prompt-download-update" ${downloading ? 'disabled' : ''}>${downloading ? '正在下载校验…' : `立即下载并校验 ${esc(chk.latestTag)}`}</button>`
+                  : ''
+            }
+          </div>
         </div>
       </div>
     </div>`;

@@ -409,7 +409,7 @@ export function renderSettingsZone(app: OmniForgeApp): string {
       <div class="of-setting-row">
         <div>
           <div class="of-setting-label">启动时自动检查更新</div>
-          <div class="of-setting-sub">仅在后台静默查询 GitHub Releases 最新版本；离线或网络不可用时不会弹出报错。</div>
+          <div class="of-setting-sub">打开程序时自动在后台查询 GitHub Releases 最新版本；离线或网络不可用时不会弹出报错。</div>
         </div>
         <label class="md3-switch">
           <input type="checkbox" data-role="check-updates-startup" ${cfg.updates?.checkOnStartup !== false ? 'checked' : ''} />
@@ -417,6 +417,50 @@ export function renderSettingsZone(app: OmniForgeApp): string {
           <span class="md3-switch-thumb"></span>
         </label>
       </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">发现新版本时主动弹出更新提示框</div>
+          <div class="of-setting-sub">后台自动检查发现新版本时弹窗展示更新日志并支持一键下载；关闭后仅在顶栏显示徽章提示。</div>
+        </div>
+        <label class="md3-switch">
+          <input type="checkbox" data-role="update-auto-prompt" ${cfg.updates?.autoPromptOnNewVersion !== false ? 'checked' : ''} />
+          <span class="md3-switch-track"></span>
+          <span class="md3-switch-thumb"></span>
+        </label>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">后台定时检查频率</div>
+          <div class="of-setting-sub">程序驻留系统托盘或长时间运行时，按设定周期在后台检查 GitHub 新版本。</div>
+        </div>
+        <select class="md3-select" data-role="update-periodic-hours">
+          ${[
+            [0, '仅启动时检查（关闭定时）'],
+            [6, '每 6 小时（推荐）'],
+            [12, '每 12 小时'],
+            [24, '每 24 小时'],
+          ]
+            .map(
+              ([h, lbl]) =>
+                `<option value="${h}" ${(cfg.updates?.periodicCheckHours ?? 6) === h ? 'selected' : ''}>${lbl}</option>`,
+            )
+            .join('')}
+        </select>
+      </div>
+
+      ${
+        cfg.updates?.skippedVersion
+          ? `<div class="of-setting-row">
+              <div>
+                <div class="of-setting-label">已跳过自动弹窗的版本</div>
+                <div class="of-setting-sub">当前已忽略 <code>v${esc(cfg.updates.skippedVersion)}</code> 的自动弹窗提醒。</div>
+              </div>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="clear-skipped-version">恢复提醒</button>
+            </div>`
+          : ''
+      }
 
       <div class="of-setting-row">
         <div>
@@ -430,6 +474,35 @@ export function renderSettingsZone(app: OmniForgeApp): string {
       </div>
 
       ${renderUpdateStatusPanelHtml(app)}
+    </div>
+
+    <!-- 5.2 Help, First-Run Guide & One-Click Feedback -->
+    <div class="md3-card of-mod-anchor ${app.highlightedAnchor === 'settings-help-feedback' ? 'of-mod-highlight' : ''}" id="settings-help-feedback">
+      <div class="md3-card-header">
+        <div>
+          <h2 class="md3-card-title">新手引导与问题建议反馈</h2>
+          <p class="md3-card-desc">随时重温 5 步详细介绍引导，或一键将 Bug / 功能建议与全部脱敏日志发送至 GitHub 或作者邮箱 <code>asny374yx@gmail.com</code>。</p>
+        </div>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">首次使用引导与功能详解</div>
+          <div class="of-setting-sub">涵盖 IDE 布局、整包/分区解包、可视化移植看板与 41 条预设库、改包/AVB/ADB 日志及后台托盘机制。</div>
+        </div>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-action="settings-open-onboarding">重新打开使用引导</button>
+      </div>
+
+      <div class="of-setting-row">
+        <div>
+          <div class="of-setting-label">一键反馈问题或建议（附带全部程序与操作日志）</div>
+          <div class="of-setting-sub">自动收集全部程序日志、用户操作轨迹（<code>user_action</code>）、任务快照与运行环境并脱敏，支持 GitHub Issues 与作者邮箱 <code>asny374yx@gmail.com</code>。</div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-action="settings-feedback-github">反馈到 GitHub</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="settings-feedback-email">发送到作者邮箱</button>
+        </div>
+      </div>
     </div>
 
     <!-- 5.5 Window Close & System Tray Behavior -->
@@ -729,13 +802,58 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
 
   root.querySelector<HTMLInputElement>('[data-role="check-updates-startup"]')?.addEventListener('change', (ev) => {
     const checked = (ev.target as HTMLInputElement).checked;
+    void app
+      .saveSettings((d) => {
+        if (!d.updates) {
+          d.updates = { checkOnStartup: checked, autoPromptOnNewVersion: true, periodicCheckHours: 6 };
+        } else {
+          d.updates.checkOnStartup = checked;
+        }
+      })
+      .then(() => app.schedulePeriodicUpdateCheck());
+  });
+
+  root.querySelector<HTMLInputElement>('[data-role="update-auto-prompt"]')?.addEventListener('change', (ev) => {
+    const checked = (ev.target as HTMLInputElement).checked;
     void app.saveSettings((d) => {
       if (!d.updates) {
-        d.updates = { checkOnStartup: checked };
+        d.updates = { checkOnStartup: true, autoPromptOnNewVersion: checked, periodicCheckHours: 6 };
       } else {
-        d.updates.checkOnStartup = checked;
+        d.updates.autoPromptOnNewVersion = checked;
       }
     });
+  });
+
+  root.querySelector<HTMLSelectElement>('[data-role="update-periodic-hours"]')?.addEventListener('change', (ev) => {
+    const hours = Number((ev.target as HTMLSelectElement).value);
+    void app
+      .saveSettings((d) => {
+        if (!d.updates) {
+          d.updates = { checkOnStartup: true, autoPromptOnNewVersion: true, periodicCheckHours: hours };
+        } else {
+          d.updates.periodicCheckHours = hours;
+        }
+      })
+      .then(() => app.schedulePeriodicUpdateCheck());
+  });
+
+  root.querySelector('[data-action="clear-skipped-version"]')?.addEventListener('click', async () => {
+    await app.saveSettings((d) => {
+      if (d.updates) d.updates.skippedVersion = '';
+    });
+    app.showNotice('已恢复新版本自动弹窗提醒。');
+  });
+
+  root.querySelector('[data-action="settings-open-onboarding"]')?.addEventListener('click', () => {
+    app.openOnboardingModal(0);
+  });
+
+  root.querySelector('[data-action="settings-feedback-github"]')?.addEventListener('click', () => {
+    void app.openFeedbackModal('bug', 'github');
+  });
+
+  root.querySelector('[data-action="settings-feedback-email"]')?.addEventListener('click', () => {
+    void app.openFeedbackModal('bug', 'email');
   });
 
   const ensureBehavior = (d: NonNullable<typeof app.state>['settings']) => {

@@ -21,6 +21,7 @@ export interface LogViewerOptions {
   defaultShowTranslation?: boolean;
   onExport?: (filter: LogFilter) => Promise<void>;
   onExportBundle?: (filter: LogFilter) => Promise<void>;
+  onFeedback?: () => void;
   onOpenDir?: () => Promise<void>;
   currentLogLevel?: LogLevel;
   onChangeLogLevel?: (level: LogLevel) => Promise<void>;
@@ -79,6 +80,7 @@ export class ReusableLogViewer {
   private keyword = '';
   private taskIdFilter = '';
   private slowOnly = false;
+  private userActionOnly = false;
   private useRegex = false;
   private bookmarksOnly = false;
   private expandAllDetails = false;
@@ -123,6 +125,7 @@ export class ReusableLogViewer {
     this.tagFilter = '';
     this.useRegex = false;
     this.slowOnly = false;
+    this.userActionOnly = false;
     this.bookmarksOnly = false;
     this.expandAllDetails = true;
     this.detailOverrides.clear();
@@ -143,6 +146,8 @@ export class ReusableLogViewer {
       errChip?.classList.toggle('active', true);
       const slowChip = this.containerEl.querySelector<HTMLButtonElement>('[data-role="slow-only"]');
       slowChip?.classList.toggle('active', false);
+      const userActChip = this.containerEl.querySelector<HTMLButtonElement>('[data-role="user-action-only"]');
+      userActChip?.classList.toggle('active', false);
       const expandChip = this.containerEl.querySelector<HTMLButtonElement>('[data-role="expand-all"]');
       expandChip?.classList.toggle('active', true);
       this.bookmarkChipEl?.classList.toggle('active', false);
@@ -204,7 +209,7 @@ export class ReusableLogViewer {
   public currentFilter(): LogFilter {
     const filter: LogFilter = {
       minLevel: this.minLevel === 'ALL' ? 'DEBUG' : this.minLevel,
-      tag: this.tagFilter.trim(),
+      tag: this.userActionOnly ? 'user_action' : this.tagFilter.trim(),
       keyword: this.keyword.trim(),
       useRegex: this.useRegex,
       afterId: 0,
@@ -244,6 +249,7 @@ export class ReusableLogViewer {
                 .join('')}
             </div>
             <button type="button" class="of-chip ${onlyErrActive ? 'active' : ''}" data-role="only-err" title="快速仅显示 WARN 和 ERROR 异常记录">⚠ 仅异常 (WARN+ERROR)</button>
+            <button type="button" class="of-chip ${this.userActionOnly ? 'active' : ''}" data-role="user-action-only" title="仅显示用户界面操作轨迹日志 (user_action)">👤 仅用户操作</button>
             <button type="button" class="of-chip ${this.slowOnly ? 'active' : ''}" data-role="slow-only" title="仅显示耗时 ≥ 500ms 的慢操作">🐢 慢操作 (>500ms)</button>
             <input type="text" class="md3-input md3-mono" data-role="taskid" placeholder="完整 Task ID" title="精确匹配任务 ID，部分匹配请用关键词搜索" value="${escapeHtml(this.taskIdFilter)}" style="width: 128px; max-width: 100%;" />
             <input type="text" class="md3-input" data-role="tag" placeholder="按模块/标签过滤..." value="${escapeHtml(this.tagFilter)}" style="width: 136px; max-width: 100%;" />
@@ -286,6 +292,11 @@ export class ReusableLogViewer {
                 ? `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-role="export-bundle" title="打包导出包含日志、环境信息与诊断上下文的 .zip">导出诊断包 (.zip)</button>`
                 : ''
             }
+            ${
+              this.opts.onFeedback
+                ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-role="open-feedback" title="一键反馈问题或建议并打包上传全部日志">反馈问题 / 上传日志</button>`
+                : ''
+            }
           </div>
         </div>
         <div class="of-logviewer-list" data-role="list"></div>
@@ -317,6 +328,13 @@ export class ReusableLogViewer {
     onlyErrBtn?.addEventListener('click', () => {
       this.minLevel = this.minLevel === 'WARN' || this.minLevel === 'ERROR' ? 'ALL' : 'WARN';
       syncLevelButtons();
+      this.scheduleRender(false);
+    });
+
+    const userActOnlyBtn = container.querySelector<HTMLButtonElement>('[data-role="user-action-only"]');
+    userActOnlyBtn?.addEventListener('click', () => {
+      this.userActionOnly = !this.userActionOnly;
+      userActOnlyBtn.classList.toggle('active', this.userActionOnly);
       this.scheduleRender(false);
     });
 
@@ -412,6 +430,10 @@ export class ReusableLogViewer {
 
     container.querySelector('[data-role="export-bundle"]')?.addEventListener('click', () => {
       void this.opts.onExportBundle?.(this.currentFilter());
+    });
+
+    container.querySelector('[data-role="open-feedback"]')?.addEventListener('click', () => {
+      this.opts.onFeedback?.();
     });
 
     // Event delegation for row bookmark, detail expand & diagnostic copy
@@ -537,6 +559,7 @@ export class ReusableLogViewer {
       if (this.bookmarksOnly && !this.bookmarks.has(e.id)) continue;
       if (this.translatedOnly && !(e.translation && e.translation.trim())) continue;
       if ((LEVEL_RANK[e.level] ?? 1) < minR) continue;
+      if (this.userActionOnly && e.tag !== 'user_action' && e.source !== 'user') continue;
       if (this.slowOnly && (!e.durationMs || e.durationMs < 500)) continue;
       if (taskLower && (e.taskId || '').toLowerCase() !== taskLower) continue;
       if (tagLower && !e.tag.toLowerCase().includes(tagLower)) continue;

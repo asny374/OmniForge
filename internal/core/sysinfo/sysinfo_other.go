@@ -44,3 +44,11 @@ func OpenFolderInExplorer(_ string) error {
 func OpenExistingFolderInExplorer(dir string) error {
 	return OpenFolderInExplorer(dir)
 }
+
+func RevealFileInExplorer(filePath string) error {
+	return OpenFolderInExplorer(filePath)
+}
+
+func OpenMailtoURL(_ string) error {
+	return apperr.New(apperr.CodeUnsupportedFormat, "当前平台不支持默认邮件客户端调用。", "non-windows platform")
+}

@@ -146,6 +146,14 @@ export function renderIdeTopBarHtml(app: OmniForgeApp): string {
               </button>`
         }
 
+        <button type="button" class="of-icon-btn" data-action="open-feedback"
+          title="问题反馈 / 功能建议（一键提交 GitHub 或作者邮箱并上传全部日志）" aria-label="问题与建议反馈">
+          ${NAV_ICONS.feedback}
+        </button>
+        <button type="button" class="of-icon-btn" data-action="open-onboarding"
+          title="新手引导与功能详解" aria-label="使用引导与介绍">
+          ${NAV_ICONS.help}
+        </button>
         <button type="button" class="of-icon-btn" data-action="quick-hide-tray"
           title="最小化到系统托盘（后台继续运行）" aria-label="最小化到系统托盘">
           ${NAV_ICONS.tray}

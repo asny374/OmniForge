@@ -158,9 +158,13 @@ import {
   renderCloseConfirmDialogHtml,
   renderDiagnosticExportDialogHtml,
   renderFactoryDialogHtml,
+  renderNewVersionDialogHtml,
   renderResetDialogHtml,
   renderUpdateApplyDialogHtml,
 } from './ui/dialogs';
+import { createInitialFeedbackDraft, renderFeedbackModalHtml, type FeedbackDraftState } from './ui/feedbackModal';
+import { ONBOARDING_STEPS, renderOnboardingModalHtml, type OnboardingModalState } from './ui/onboardingModal';
+import { flushUserActionsNow, installGlobalUserActionTracker, recordUserAction } from './utils/userActionLogger';
 import { bindDeviceLogEvents, renderDeviceLogZone } from './zones/deviceLog';
 import { bindPortingEvents, renderPortingZone } from './zones/porting';
 import { bindSchemesEvents, renderSchemesZone } from './zones/schemes';
@@ -429,6 +433,17 @@ export class OmniForgeApp {
   public portingCardSearch = '';
   public portingComboMenuOpen = false;
   public portingLogDrawerOpen = false;
+  public feedbackDraft: FeedbackDraftState = createInitialFeedbackDraft();
+  public onboardingState: OnboardingModalState = {
+    open: false,
+    stepIndex: 0,
+    checkOnStartup: true,
+    autoPromptOnNewVersion: true,
+    saving: false,
+  };
+  public newVersionPromptOpen = false;
+  private pendingUpdatePrompt = false;
+  private periodicUpdateTimer: number | null = null;
   private portingLogs: LogEntry[] = [];
   private readonly portingAutoSaveTimers = new Map<string, number>();
   public tarTool = '';
@@ -743,6 +758,7 @@ export class OmniForgeApp {
         }
       },
       onExportBundle: async (filter) => {
+        await flushUserActionsNow();
         const prev = await Backend.previewDiagnosticBundle(filter);
         if (!prev.ok || !prev.data) {
           if (prev.error) this.showError(prev.error);
@@ -752,6 +768,9 @@ export class OmniForgeApp {
         this.diagExportPreview = prev.data;
         this.diagExporting = false;
         this.render();
+      },
+      onFeedback: () => {
+        void this.openFeedbackModal('bug', 'github');
       },
       onChangeLogLevel: async (level: LogLevel) => {
         const res = await Backend.setLogLevelQuick(level);
@@ -1127,7 +1146,15 @@ export class OmniForgeApp {
         }
         this.render();
       } else if (ev.key === 'Escape') {
-        if (this.closePrompt) {
+        if (this.feedbackDraft.open && !this.feedbackDraft.submitting) {
+          this.feedbackDraft.open = false;
+          this.render();
+        } else if (this.onboardingState.open && !this.onboardingState.saving) {
+          void this.completeOnboarding(true);
+        } else if (this.newVersionPromptOpen) {
+          this.newVersionPromptOpen = false;
+          this.render();
+        } else if (this.closePrompt) {
           this.closePrompt = null;
           this.closePromptRemember = false;
           this.render();
@@ -1583,6 +1610,20 @@ export class OmniForgeApp {
       });
 
       // First paint IMMEDIATELY after Phase 1
+      const appRootEl = document.getElementById('app');
+      if (appRootEl) {
+        installGlobalUserActionTracker(appRootEl);
+      }
+      if (!this.state.settings.onboarding?.completed) {
+        this.onboardingState = {
+          open: true,
+          stepIndex: 0,
+          checkOnStartup: this.state.settings.updates?.checkOnStartup !== false,
+          autoPromptOnNewVersion: this.state.settings.updates?.autoPromptOnNewVersion !== false,
+          saving: false,
+        };
+        recordUserAction('首次启动自动打开新手引导', 'onboarding', `version=${this.state.appVersion || ''}`);
+      }
       this.render();
 
       // Phase 2 (non-blocking background hydration after first paint)
@@ -1601,6 +1642,11 @@ export class OmniForgeApp {
         .then((res) => {
           if (res.ok && res.data) {
             this.stagedUpdate = res.data;
+            if (!this.onboardingState.open) {
+              this.showNotice(
+                `检测到已下载校验的待安装更新 ${res.data.tag || `v${res.data.version}`}，可在「设置 → 检查更新」一键原地安装。`,
+              );
+            }
             if (this.activeZone === 'settings' && !this.isTextEntryElement(document.activeElement)) {
               this.render();
             }
@@ -1608,6 +1654,7 @@ export class OmniForgeApp {
         })
         .catch(() => {});
       void this.reloadDataCleanup(false);
+      this.schedulePeriodicUpdateCheck();
       if (this.state.settings.updates?.checkOnStartup !== false && !this.state.appVersion.startsWith('0.0.0-dev')) {
         void this.checkForUpdates(true);
       }
@@ -1653,6 +1700,154 @@ export class OmniForgeApp {
     }
   }
 
+  public schedulePeriodicUpdateCheck(): void {
+    if (this.periodicUpdateTimer !== null) {
+      window.clearInterval(this.periodicUpdateTimer);
+      this.periodicUpdateTimer = null;
+    }
+    const cfg = this.state?.settings.updates;
+    const hours = cfg?.periodicCheckHours ?? 6;
+    if (!cfg || cfg.checkOnStartup === false || hours <= 0) return;
+    if (this.state?.appVersion?.startsWith('0.0.0-dev')) return;
+    const intervalMs = Math.max(1, hours) * 60 * 60 * 1000;
+    this.periodicUpdateTimer = window.setInterval(() => {
+      void this.checkForUpdates(true);
+    }, intervalMs);
+  }
+
+  public async openFeedbackModal(
+    kind: 'bug' | 'suggestion' = 'bug',
+    targetGroup: 'github' | 'email' = 'github',
+  ): Promise<void> {
+    await flushUserActionsNow();
+    recordUserAction(`打开反馈窗口（${kind === 'suggestion' ? '功能建议' : '问题反馈'}）`, 'feedback', targetGroup);
+    this.feedbackDraft = {
+      ...this.feedbackDraft,
+      open: true,
+      kind,
+      targetGroup,
+      channel: targetGroup === 'email' ? 'email_client' : 'github',
+      errorMsg: '',
+      result: null,
+      loadingPreview: true,
+    };
+    this.render();
+    try {
+      const res = await Backend.previewFeedbackBundle();
+      if (res.ok && res.data) {
+        this.feedbackDraft.preview = res.data;
+      } else if (res.error) {
+        this.feedbackDraft.errorMsg = res.error.userMessage;
+      }
+    } catch (err) {
+      this.feedbackDraft.errorMsg = err instanceof Error ? err.message : '读取日志统计失败。';
+    } finally {
+      this.feedbackDraft.loadingPreview = false;
+      this.render();
+    }
+  }
+
+  public async submitFeedbackModal(): Promise<void> {
+    const d = this.feedbackDraft;
+    if (d.submitting) return;
+    if (!d.title.trim()) {
+      d.errorMsg = '请填写反馈标题。';
+      this.render();
+      return;
+    }
+    if (!d.description.trim()) {
+      d.errorMsg = '请填写问题现象或功能建议详情。';
+      this.render();
+      return;
+    }
+    d.errorMsg = '';
+    d.result = null;
+    d.submitting = true;
+    this.render();
+    try {
+      recordUserAction(`提交反馈（${d.kind} / ${d.channel}）`, 'feedback', `includeAllLogs=${d.includeAllLogs}`);
+      await flushUserActionsNow();
+      const res = await Backend.submitFeedback({
+        kind: d.kind,
+        channel: d.channel,
+        title: d.title.trim(),
+        description: d.description.trim(),
+        stepsToReproduce: d.stepsToReproduce.trim(),
+        contact: d.contact.trim(),
+        includeAllLogs: d.includeAllLogs,
+        githubToken: d.channel === 'github_api' ? d.githubToken.trim() : undefined,
+        smtpConfig:
+          d.channel === 'email_smtp'
+            ? {
+                host: d.smtpHost.trim(),
+                port: Number(d.smtpPort) || (d.smtpUseTls ? 465 : 587),
+                username: d.smtpUsername.trim(),
+                password: d.smtpPassword,
+                fromAddress: d.smtpFrom.trim() || undefined,
+                useTls: d.smtpUseTls,
+              }
+            : undefined,
+      });
+      if (!res.ok || !res.data) {
+        d.errorMsg = res.error?.userMessage || '提交反馈失败。';
+        return;
+      }
+      d.result = res.data;
+      if (res.data.clipboardText && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(res.data.clipboardText).catch(() => {});
+      }
+      this.showNotice(res.data.summary);
+    } catch (err) {
+      d.errorMsg = err instanceof Error ? err.message : '提交反馈时发生异常。';
+    } finally {
+      d.submitting = false;
+      this.render();
+    }
+  }
+
+  public openOnboardingModal(stepIndex = 0): void {
+    recordUserAction('打开新手引导与功能详解', 'onboarding', `step=${stepIndex + 1}`);
+    this.onboardingState = {
+      open: true,
+      stepIndex: Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, stepIndex)),
+      checkOnStartup: this.state?.settings.updates?.checkOnStartup !== false,
+      autoPromptOnNewVersion: this.state?.settings.updates?.autoPromptOnNewVersion !== false,
+      saving: false,
+    };
+    this.render();
+  }
+
+  public async completeOnboarding(skipped: boolean): Promise<void> {
+    if (this.onboardingState.saving) return;
+    this.onboardingState.saving = true;
+    this.render();
+    const checkOnStartup = this.onboardingState.checkOnStartup;
+    const autoPrompt = this.onboardingState.autoPromptOnNewVersion;
+    const appVer = this.state?.appVersion || '0.0.0-dev';
+    try {
+      recordUserAction(skipped ? '跳过首次使用引导' : '完成首次使用引导', 'onboarding', `version=${appVer}`);
+      await this.saveSettings((d) => {
+        d.onboarding = { completed: true, completedVersion: appVer };
+        if (!skipped) {
+          d.updates = {
+            ...(d.updates ?? { checkOnStartup: true }),
+            checkOnStartup,
+            autoPromptOnNewVersion: autoPrompt,
+          };
+        }
+      });
+      this.schedulePeriodicUpdateCheck();
+    } finally {
+      this.onboardingState.saving = false;
+      this.onboardingState.open = false;
+      if (this.pendingUpdatePrompt && this.updateCheck?.updateAvailable) {
+        this.pendingUpdatePrompt = false;
+        this.newVersionPromptOpen = true;
+      }
+      this.render();
+    }
+  }
+
   public async checkForUpdates(silent = false): Promise<void> {
     if (this.updateChecking) return;
     this.updateChecking = true;
@@ -1668,13 +1863,27 @@ export class OmniForgeApp {
         return;
       }
       this.updateCheck = res.data;
+      const updatesCfg = this.state?.settings.updates;
+      const skippedVer = (updatesCfg?.skippedVersion || '').trim();
+      const shouldPrompt =
+        res.data.updateAvailable &&
+        (!silent || (updatesCfg?.autoPromptOnNewVersion !== false && skippedVer !== res.data.latestVersion));
+
+      if (shouldPrompt) {
+        if (this.onboardingState.open) {
+          this.pendingUpdatePrompt = true;
+        } else {
+          this.newVersionPromptOpen = true;
+        }
+      }
+
       if (!silent) {
         if (res.data.skipped && res.data.isDevBuild) {
           this.showNotice(
             `当前为开发构建 (v${res.data.currentVersion})，已跳过自动更新检查；可点击「GitHub Releases」查看正式版。`,
           );
         } else if (res.data.updateAvailable) {
-          this.showNotice(`发现新版本 ${res.data.latestTag}，可在下方下载校验并原地安全更新。`);
+          this.showNotice(`发现新版本 ${res.data.latestTag}，可在弹窗或设置页一键下载校验并原地安全更新。`);
         } else if (res.data.isDevBuild) {
           this.showNotice(`当前为开发构建，GitHub 最新正式版为 ${res.data.latestTag}。`);
         } else {
@@ -1691,7 +1900,7 @@ export class OmniForgeApp {
     } finally {
       this.updateChecking = false;
       const isTyping = this.isTextEntryElement(document.activeElement);
-      if (!this.shouldPreserveEmbeddedViewer() && !this.imeComposing && !isTyping) {
+      if (this.newVersionPromptOpen || (!this.shouldPreserveEmbeddedViewer() && !this.imeComposing && !isTyping)) {
         this.render();
       }
     }
@@ -1888,7 +2097,11 @@ export class OmniForgeApp {
     }
     this.featureSearchQuery = '';
     this.featureSearchActiveIdx = 0;
+    const prevZone = this.activeZone;
     this.activeZone = zone;
+    if (prevZone !== zone) {
+      recordUserAction(`切换工作区：${zone}`, 'nav:zone', `from=${prevZone} to=${zone}`);
+    }
     this.render();
     if (zone === 'settings') {
       void this.reloadDataCleanup(true);
@@ -2439,6 +2652,19 @@ export class OmniForgeApp {
       ${this.showFactoryConfirm ? renderFactoryDialogHtml(this.factoryError, this.factoryResetting, this.factoryConfirmText) : ''}
       ${this.diagExportPreview ? renderDiagnosticExportDialogHtml(this.diagExportPreview, this.diagExporting) : ''}
       ${this.showUpdateApplyConfirm && this.stagedUpdate ? renderUpdateApplyDialogHtml(this.stagedUpdate, this.state.installDir || '', this.state.dataRoot, this.updateApplying) : ''}
+      ${
+        this.newVersionPromptOpen && this.updateCheck?.updateAvailable
+          ? renderNewVersionDialogHtml(
+              this.updateCheck,
+              this.stagedUpdate,
+              this.state.tasks.some(
+                (t) => t.kind === 'app_update' && (t.status === 'running' || t.status === 'queued'),
+              ),
+            )
+          : ''
+      }
+      ${this.feedbackDraft.open ? renderFeedbackModalHtml(this.feedbackDraft, this.state.appVersion || '0.0.0-dev') : ''}
+      ${this.onboardingState.open ? renderOnboardingModalHtml(this.onboardingState, this.state.appVersion || '0.0.0-dev') : ''}
       ${this.closePrompt ? renderCloseConfirmDialogHtml(this.closePrompt, this.closePromptRemember) : ''}
       ${this.droppedAnalysis ? this.renderDroppedFileModalHtml(this.droppedAnalysis) : ''}
     `;
@@ -2633,6 +2859,16 @@ export class OmniForgeApp {
   }
 
   public async jumpToFeatureById(featureId: string): Promise<boolean> {
+    if (featureId === 'feedback') {
+      this.closeQuickSearchInPlace();
+      void this.openFeedbackModal('bug', 'github');
+      return true;
+    }
+    if (featureId === 'onboarding') {
+      this.closeQuickSearchInPlace();
+      this.openOnboardingModal(0);
+      return true;
+    }
     if (featureId.startsWith('dyn:')) {
       this.featureSearchQuery = '';
       this.featureSearchActiveIdx = 0;
@@ -6412,7 +6648,15 @@ export class OmniForgeApp {
     root.querySelectorAll<HTMLElement>('.md3-dialog-backdrop').forEach((backdrop) => {
       backdrop.addEventListener('mousedown', (ev) => {
         if (ev.target !== backdrop) return;
-        if (this.closePrompt) {
+        if (this.feedbackDraft.open && !this.feedbackDraft.submitting) {
+          this.feedbackDraft.open = false;
+          this.render();
+        } else if (this.onboardingState.open && !this.onboardingState.saving) {
+          void this.completeOnboarding(true);
+        } else if (this.newVersionPromptOpen) {
+          this.newVersionPromptOpen = false;
+          this.render();
+        } else if (this.closePrompt) {
           this.closePrompt = null;
           this.closePromptRemember = false;
           this.render();
@@ -6433,6 +6677,202 @@ export class OmniForgeApp {
         } else if (this.droppedAnalysis) {
           this.droppedAnalysis = null;
           this.render();
+        }
+      });
+    });
+
+    root.querySelector('[data-action="open-feedback"]')?.addEventListener('click', () => {
+      void this.openFeedbackModal('bug', 'github');
+    });
+
+    root.querySelector('[data-action="open-onboarding"]')?.addEventListener('click', () => {
+      this.openOnboardingModal(0);
+    });
+
+    // New Version Prompt Dialog events
+    root.querySelectorAll('[data-action="dismiss-update-prompt"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.newVersionPromptOpen = false;
+        this.render();
+      });
+    });
+
+    root.querySelector('[data-action="skip-update-version"]')?.addEventListener('click', async () => {
+      const latest = this.updateCheck?.latestVersion || '';
+      this.newVersionPromptOpen = false;
+      if (latest) {
+        await this.saveSettings((d) => {
+          d.updates = { ...(d.updates ?? { checkOnStartup: true }), skippedVersion: latest };
+        });
+        this.showNotice(`已跳过 v${latest} 的自动弹窗提醒（您仍可在「设置 → 检查更新」手动更新）。`);
+      }
+      this.render();
+    });
+
+    root.querySelector('[data-action="prompt-download-update"]')?.addEventListener('click', () => {
+      this.newVersionPromptOpen = false;
+      void this.jumpToFeatureById('updates');
+      void this.downloadStagedUpdate();
+    });
+
+    root.querySelector('[data-action="prompt-apply-update"]')?.addEventListener('click', () => {
+      this.newVersionPromptOpen = false;
+      if (this.stagedUpdate) {
+        this.showUpdateApplyConfirm = true;
+      }
+      this.render();
+    });
+
+    // Feedback Modal events
+    root.querySelectorAll('[data-feedback-action="close"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.feedbackDraft.submitting) return;
+        this.feedbackDraft.open = false;
+        this.render();
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-feedback-kind]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.feedbackDraft.kind = btn.dataset.feedbackKind === 'suggestion' ? 'suggestion' : 'bug';
+        this.feedbackDraft.errorMsg = '';
+        this.render();
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-feedback-group]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const grp = btn.dataset.feedbackGroup === 'email' ? 'email' : 'github';
+        this.feedbackDraft.targetGroup = grp;
+        this.feedbackDraft.channel = grp === 'email' ? 'email_client' : 'github';
+        this.feedbackDraft.errorMsg = '';
+        this.render();
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-feedback-channel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ch = btn.dataset.feedbackChannel as FeedbackDraftState['channel'];
+        if (ch) {
+          this.feedbackDraft.channel = ch;
+          this.feedbackDraft.errorMsg = '';
+          this.render();
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-feedback-field]').forEach((el) => {
+      const field = el.dataset.feedbackField!;
+      const evtName = el instanceof HTMLInputElement && el.type === 'checkbox' ? 'change' : 'input';
+      el.addEventListener(evtName, () => {
+        if (field === 'includeAllLogs' && el instanceof HTMLInputElement) {
+          this.feedbackDraft.includeAllLogs = el.checked;
+        } else if (field === 'smtpUseTls' && el instanceof HTMLInputElement) {
+          this.feedbackDraft.smtpUseTls = el.checked;
+        } else if (field === 'title') {
+          this.feedbackDraft.title = el.value;
+        } else if (field === 'description') {
+          this.feedbackDraft.description = el.value;
+        } else if (field === 'stepsToReproduce') {
+          this.feedbackDraft.stepsToReproduce = el.value;
+        } else if (field === 'contact') {
+          this.feedbackDraft.contact = el.value;
+        } else if (field === 'githubToken') {
+          this.feedbackDraft.githubToken = el.value;
+        } else if (field === 'smtpHost') {
+          this.feedbackDraft.smtpHost = el.value;
+        } else if (field === 'smtpPort') {
+          this.feedbackDraft.smtpPort = el.value;
+        } else if (field === 'smtpUsername') {
+          this.feedbackDraft.smtpUsername = el.value;
+        } else if (field === 'smtpPassword') {
+          this.feedbackDraft.smtpPassword = el.value;
+        }
+      });
+    });
+
+    root.querySelector('[data-feedback-action="submit"]')?.addEventListener('click', () => {
+      void this.submitFeedbackModal();
+    });
+
+    root.querySelector('[data-feedback-action="reveal-bundle"]')?.addEventListener('click', async () => {
+      const zipPath = this.feedbackDraft.result?.bundleZipPath;
+      if (!zipPath) return;
+      const res = await Backend.revealFileInExplorer(zipPath);
+      if (!res.ok && res.error) this.showError(res.error);
+    });
+
+    root.querySelector('[data-feedback-action="copy-report"]')?.addEventListener('click', () => {
+      const text = this.feedbackDraft.result?.clipboardText;
+      if (!text) return;
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(text).then(() => {
+          this.showNotice('已复制完整反馈与脱敏日志摘要到剪贴板。');
+        });
+      }
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-feedback-open-url]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const u = btn.dataset.feedbackOpenUrl;
+        if (!u) return;
+        const res = await Backend.openExternalURL(u);
+        if (!res.ok && res.error) this.showError(res.error);
+      });
+    });
+
+    // First-Run Onboarding Guide Modal events
+    root.querySelectorAll('[data-onboarding-action="skip"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void this.completeOnboarding(true);
+      });
+    });
+
+    root.querySelector('[data-onboarding-action="prev"]')?.addEventListener('click', () => {
+      this.onboardingState.stepIndex = Math.max(0, this.onboardingState.stepIndex - 1);
+      this.render();
+    });
+
+    root.querySelector('[data-onboarding-action="next"]')?.addEventListener('click', () => {
+      this.onboardingState.stepIndex = Math.min(ONBOARDING_STEPS.length - 1, this.onboardingState.stepIndex + 1);
+      this.render();
+    });
+
+    root.querySelector('[data-onboarding-action="finish"]')?.addEventListener('click', () => {
+      void this.completeOnboarding(false);
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-onboarding-goto]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.onboardingGoto);
+        if (Number.isFinite(idx)) {
+          this.onboardingState.stepIndex = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, idx));
+          this.render();
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLInputElement>('[data-onboarding-pref]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        if (chk.dataset.onboardingPref === 'checkOnStartup') {
+          this.onboardingState.checkOnStartup = chk.checked;
+        } else if (chk.dataset.onboardingPref === 'autoPromptOnNewVersion') {
+          this.onboardingState.autoPromptOnNewVersion = chk.checked;
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-onboarding-jump-zone]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const zone = btn.dataset.onboardingJumpZone as NavZone;
+        const tab = btn.dataset.onboardingJumpTab as ProjectSubTab | '';
+        await this.completeOnboarding(true);
+        if (zone) {
+          await this.switchZone(zone);
+          if (zone === 'projects' && tab) {
+            this.projectTab = tab;
+            this.render();
+          }
         }
       });
     });

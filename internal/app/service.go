@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -152,6 +153,11 @@ type Service struct {
 	updateDownloadOpts *updater.DownloadOptions
 	updateLauncher     func(updater.ApplyPlan) error
 	urlOpener          func(string) error
+	mailtoOpener       func(string) error
+	fileRevealer       func(string) error
+	feedbackAPIBase    string
+	feedbackHTTPClient *http.Client
+	feedbackSMTPSender func(cfg FeedbackSMTPConfig, to string, rawMsg []byte) error
 	appQuitFn          func()
 	devLogStreamFn     func(ctx context.Context, serial, filterSpec string, onLine func(string)) error
 

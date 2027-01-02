@@ -47,6 +47,14 @@ export interface PathsConfig {
 
 export interface UpdatesConfig {
   checkOnStartup: boolean;
+  autoPromptOnNewVersion?: boolean;
+  periodicCheckHours?: number;
+  skippedVersion?: string;
+}
+
+export interface OnboardingConfig {
+  completed: boolean;
+  completedVersion?: string;
 }
 
 export type CloseAction = 'minimize_to_tray' | 'ask' | 'exit';
@@ -73,6 +81,68 @@ export interface GlobalSettings {
   paths: PathsConfig;
   updates: UpdatesConfig;
   behavior?: BehaviorConfig;
+  onboarding?: OnboardingConfig;
+}
+
+export interface UserActionEvent {
+  action: string;
+  target?: string;
+  detail?: string;
+}
+
+export interface FeedbackPreview {
+  appLogFileCount: number;
+  appLogTotalBytes: number;
+  ringEntryCount: number;
+  userActionCount: number;
+  deviceLogFileCount: number;
+  deviceLogTotalBytes: number;
+  taskCount: number;
+  estimatedBundleFiles: string[];
+  targetGitHubUrl: string;
+  targetEmail: string;
+  redactionNote: string;
+}
+
+export interface FeedbackSMTPConfig {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  fromAddress?: string;
+  useTls: boolean;
+}
+
+export type FeedbackKind = 'bug' | 'suggestion';
+export type FeedbackChannel = 'github' | 'github_api' | 'email_client' | 'email_gmail' | 'email_smtp';
+
+export interface FeedbackSubmissionRequest {
+  kind: FeedbackKind;
+  channel: FeedbackChannel;
+  title: string;
+  description: string;
+  stepsToReproduce?: string;
+  contact?: string;
+  includeAllLogs: boolean;
+  githubToken?: string;
+  smtpConfig?: FeedbackSMTPConfig;
+}
+
+export interface FeedbackSubmissionResult {
+  channel: FeedbackChannel;
+  kind: FeedbackKind;
+  success: boolean;
+  summary: string;
+  bundleZipPath?: string;
+  bundleSizeBytes?: number;
+  includedLogFiles: number;
+  includedEntries: number;
+  userActionEntries: number;
+  createdIssueUrl?: string;
+  uploadedGistUrl?: string;
+  openedUrl?: string;
+  clipboardText: string;
+  nextSteps?: string[];
 }
 
 export interface UpdateCheckResult {
@@ -305,7 +375,7 @@ export interface LogEntry {
   message: string;
   translation?: string;
   detail?: string;
-  source: 'app' | 'device' | 'audit';
+  source: 'app' | 'device' | 'audit' | 'user';
   caller?: string;
   goroutineId?: number;
   taskId?: string;

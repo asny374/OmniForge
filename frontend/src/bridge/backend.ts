@@ -50,6 +50,9 @@ import type {
   FastbootProject,
   FastbootProjectBaseline,
   FastbootProjectSummary,
+  FeedbackPreview,
+  FeedbackSubmissionRequest,
+  FeedbackSubmissionResult,
   FileContentDiff,
   ForceADBApplyRequest,
   ForceADBApplyResult,
@@ -130,6 +133,7 @@ import type {
   TransferListInfo,
   UniversalModuleRequest,
   UpdateCheckResult,
+  UserActionEvent,
   VendorBootInfo,
   VendorBootRepackOptions,
   VendorBootWorkDirSummary,
@@ -734,6 +738,11 @@ interface WailsServiceBinding {
     specificRelPaths: string[],
   ): Promise<ApiResponse<PortingDependencyAutofillPlan>>;
   VerifySELinuxPolicyWithSecilc(workTreeRoot: string, targetRelPath: string): Promise<ApiResponse<SELinuxSecilcResult>>;
+  LogUserAction(action: string, target: string, detail: string): Promise<ApiResponse<boolean>>;
+  LogUserActionBatch(events: UserActionEvent[]): Promise<ApiResponse<number>>;
+  PreviewFeedbackBundle(): Promise<ApiResponse<FeedbackPreview>>;
+  SubmitFeedback(req: FeedbackSubmissionRequest): Promise<ApiResponse<FeedbackSubmissionResult>>;
+  RevealFileInExplorer(filePath: string): Promise<ApiResponse<string>>;
 }
 
 interface WailsRuntime {
@@ -754,7 +763,13 @@ declare global {
 const TELEMETRY_SLOW_MS = 800;
 
 function shouldSkipTelemetry(method: string): boolean {
-  if (method === 'LogFrontendDiagnostic' || method === 'LogFrontendRPC' || method === 'QueryAppLogs') {
+  if (
+    method === 'LogFrontendDiagnostic' ||
+    method === 'LogFrontendRPC' ||
+    method === 'LogUserAction' ||
+    method === 'LogUserActionBatch' ||
+    method === 'QueryAppLogs'
+  ) {
     return true;
   }
   if (method.startsWith('Pick')) return true;
@@ -1434,6 +1449,11 @@ export const Backend = {
   hideToTray: () => getService().HideToTray(),
   showMainWindow: () => getService().ShowMainWindow(),
   quitApp: (force = false) => getService().QuitApp(force),
+  logUserAction: (action: string, target = 'ui', detail = '') => getService().LogUserAction(action, target, detail),
+  logUserActionBatch: (events: UserActionEvent[]) => getService().LogUserActionBatch(events),
+  previewFeedbackBundle: () => getService().PreviewFeedbackBundle(),
+  submitFeedback: (req: FeedbackSubmissionRequest) => getService().SubmitFeedback(req),
+  revealFileInExplorer: (filePath: string) => getService().RevealFileInExplorer(filePath),
 
   onCloseRequested(cb: (ev: CloseRequestEvent) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};

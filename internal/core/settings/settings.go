@@ -98,7 +98,16 @@ type PathsConfig struct {
 
 // UpdatesConfig stores application update checking preferences.
 type UpdatesConfig struct {
-	CheckOnStartup bool `yaml:"check_on_startup" json:"checkOnStartup"`
+	CheckOnStartup         bool   `yaml:"check_on_startup" json:"checkOnStartup"`
+	AutoPromptOnNewVersion bool   `yaml:"auto_prompt_on_new_version" json:"autoPromptOnNewVersion"`
+	PeriodicCheckHours     int    `yaml:"periodic_check_hours" json:"periodicCheckHours"`
+	SkippedVersion         string `yaml:"skipped_version,omitempty" json:"skippedVersion,omitempty"`
+}
+
+// OnboardingConfig stores first-run onboarding guide completion status.
+type OnboardingConfig struct {
+	Completed        bool   `yaml:"completed" json:"completed"`
+	CompletedVersion string `yaml:"completed_version,omitempty" json:"completedVersion,omitempty"`
 }
 
 // CloseAction defines what happens when the user clicks the window close button (X).
@@ -137,6 +146,7 @@ type GlobalSettings struct {
 	Paths          PathsConfig      `yaml:"paths" json:"paths"`
 	Updates        UpdatesConfig    `yaml:"updates" json:"updates"`
 	Behavior       BehaviorConfig   `yaml:"behavior" json:"behavior"`
+	Onboarding     OnboardingConfig `yaml:"onboarding" json:"onboarding"`
 }
 
 var hexColorRegex = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
@@ -167,9 +177,12 @@ func DefaultSettings(baseDataDir string) GlobalSettings {
 			OutputNameTemplate: "{model}_{version}_{date}",
 		},
 		Updates: UpdatesConfig{
-			CheckOnStartup: true,
+			CheckOnStartup:         true,
+			AutoPromptOnNewVersion: true,
+			PeriodicCheckHours:     6,
 		},
-		Behavior: DefaultBehaviorConfig(),
+		Behavior:   DefaultBehaviorConfig(),
+		Onboarding: OnboardingConfig{},
 	}
 }
 
@@ -269,6 +282,14 @@ func ValidateAndNormalize(s *GlobalSettings, baseDataDir string) error {
 	} else {
 		s.Paths.ZipalignPath = ""
 	}
+
+	if s.Updates.PeriodicCheckHours < 0 {
+		s.Updates.PeriodicCheckHours = 0
+	} else if s.Updates.PeriodicCheckHours > 168 {
+		s.Updates.PeriodicCheckHours = 168
+	}
+	s.Updates.SkippedVersion = strings.TrimSpace(s.Updates.SkippedVersion)
+	s.Onboarding.CompletedVersion = strings.TrimSpace(s.Onboarding.CompletedVersion)
 
 	switch s.Behavior.CloseAction {
 	case CloseActionMinimizeToTray, CloseActionAsk, CloseActionExit:
@@ -399,7 +420,9 @@ func LoadOrCreate(configPath, baseDataDir string) (*Manager, error) {
 
 	parsed := GlobalSettings{
 		Updates: UpdatesConfig{
-			CheckOnStartup: true,
+			CheckOnStartup:         true,
+			AutoPromptOnNewVersion: true,
+			PeriodicCheckHours:     6,
 		},
 		Behavior: DefaultBehaviorConfig(),
 	}

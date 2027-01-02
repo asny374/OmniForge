@@ -250,6 +250,68 @@ func trimAndCapRunes(raw string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "...(truncated)"
 }
 
+// UserActionEvent represents a single UI interaction / navigation action recorded from the frontend.
+type UserActionEvent struct {
+	Action string `json:"action"`
+	Target string `json:"target,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// LogUserAction records a structured user interaction entry into the unified Go applog ring and disk log.
+func (s *Service) LogUserAction(action, target, detail string) Response[bool] {
+	cleanAction := trimAndCapRunes(action, 512)
+	if cleanAction == "" {
+		return okResp(false)
+	}
+	cleanTarget := trimAndCapRunes(target, diagMaxCallerRunes)
+	cleanDetail := trimAndCapRunes(detail, 2048)
+	s.logger.LogWithMeta(
+		applog.EntryMeta{
+			Caller: cleanTarget,
+			Source: "user",
+		},
+		applog.LevelInfo,
+		"user_action",
+		"",
+		"[操作] "+cleanAction,
+		cleanDetail,
+	)
+	return okResp(true)
+}
+
+// LogUserActionBatch records a batch of frontend user interaction events in chronological order.
+func (s *Service) LogUserActionBatch(events []UserActionEvent) Response[int] {
+	if len(events) == 0 {
+		return okResp(0)
+	}
+	const maxBatch = 100
+	if len(events) > maxBatch {
+		events = events[len(events)-maxBatch:]
+	}
+	recorded := 0
+	for _, ev := range events {
+		cleanAction := trimAndCapRunes(ev.Action, 512)
+		if cleanAction == "" {
+			continue
+		}
+		cleanTarget := trimAndCapRunes(ev.Target, diagMaxCallerRunes)
+		cleanDetail := trimAndCapRunes(ev.Detail, 2048)
+		s.logger.LogWithMeta(
+			applog.EntryMeta{
+				Caller: cleanTarget,
+				Source: "user",
+			},
+			applog.LevelInfo,
+			"user_action",
+			"",
+			"[操作] "+cleanAction,
+			cleanDetail,
+		)
+		recorded++
+	}
+	return okResp(recorded)
+}
+
 // LogFrontendDiagnostic records a structured frontend diagnostic log entry into the unified Go applog ring and disk log.
 func (s *Service) LogFrontendDiagnostic(level, tag, caller, message, detail string, durationMs int64) Response[bool] {
 	cleanMsg := trimAndCapRunes(message, diagMaxMessageRunes)

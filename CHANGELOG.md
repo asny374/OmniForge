@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.21] - 2027-01-02
+
+### Added
+- **问题反馈与功能建议一键提交（GitHub Issues & 作者邮箱 `asny374yx@gmail.com`）**：
+  - 顶栏、运行日志工具栏、设置页与 `Ctrl+K` 均新增一键反馈入口，提交前实时预览脱敏日志统计（全部程序日志、用户操作记录、设备日志与任务快照）。
+  - **全量日志打包与上传**：自动打包 `LogDir` 内全部历史/当前 `.log` 文件、`user-actions.log`、`ring-entries.json`、`tasks-snapshot.json`、`runtime-env.json` 与近期设备日志至 `OmniForge_Data/feedback/omniforge-feedback-*.zip`（自动脱敏 `%USERPROFILE%` 与密码/Token）。
+  - 支持 **GitHub Issues**（浏览器预填 + 资源管理器高亮定位全量日志包；或填个人 GitHub Token 一键 API 直传 Secret Gist 全量日志并创建 Issue）与 **作者邮箱 `asny374yx@gmail.com`**（本机邮件客户端 `mailto:`、Gmail 网页版撰写、或自备发件 SMTP 直发全量日志 `.zip` 附件；Token 与 SMTP 密码绝不落盘或写入日志）。
+- **程序日志记录用户操作轨迹（`user_action`）**：
+  - 新增后端 `LogUserAction` / `LogUserActionBatch` 与前端全局交互日志采集器，自动记录工作区切换、按钮点击、开关与下拉选项操作（跳过密码/Token 输入框），并在日志查看器新增「👤 仅用户操作」快捷筛选。
+- **启动自动检查更新增强**：
+  - 新增「发现新版本时主动弹出更新提示框」「后台定时检查频率（关闭 / 6 / 12 / 24 小时）」「跳过此版本」及启动检测待安装更新提醒，支持弹窗一键下载校验并原地安全升级。
+- **首次使用 5 步详细介绍引导**：
+  - 首次启动自动弹出 5 步交互式新手引导（认识 IDE 四区布局与快捷键 → 整包/OTA/分区导入解包 → 可视化移植看板与 41 条预设库 → 改包/AVB/外部工具链/ADB 日志 → 托盘后台/自动更新/操作日志与一键反馈），支持随时从顶栏「？」按钮或设置页重新打开。
+
 ## [2.0.20] - 2027-01-02
 
 ### Added

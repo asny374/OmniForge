@@ -434,10 +434,26 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
   },
   {
     id: 'app-logs',
-    title: '程序运行日志',
+    title: '程序运行日志（含用户操作轨迹）',
     groupLabel: '独立模块',
     zone: 'app_logs',
-    keywords: 'applog 运行日志 报错 诊断',
+    keywords: 'applog user action 运行日志 操作日志 报错 诊断',
+  },
+  {
+    id: 'feedback',
+    title: '问题反馈与功能建议（GitHub / 作者邮箱 + 上传全部日志）',
+    groupLabel: '帮助与反馈',
+    zone: 'settings',
+    anchor: 'settings-help-feedback',
+    keywords: 'feedback bug issue suggestion email gmail github 反馈 建议 邮箱 上传日志 问题',
+  },
+  {
+    id: 'onboarding',
+    title: '首次使用引导与功能详解',
+    groupLabel: '帮助与反馈',
+    zone: 'settings',
+    anchor: 'settings-help-feedback',
+    keywords: 'guide onboarding help tutorial 新手 引导 帮助 介绍 教程',
   },
 ];
 

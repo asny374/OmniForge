@@ -8,7 +8,9 @@ package sysinfo
 
 import (
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -161,6 +163,62 @@ func openFolderInExplorer(dirPath string, create bool) error {
 	}
 	if err := windows.ShellExecute(0, nil, target, nil, nil, windows.SW_SHOWNORMAL); err != nil {
 		return apperr.Wrap(apperr.CodeToolNonZeroExit, "资源管理器无法打开指定目录。", abs, err)
+	}
+	return nil
+}
+
+// RevealFileInExplorer opens Windows Explorer with the given existing file highlighted.
+func RevealFileInExplorer(filePath string) error {
+	if strings.TrimSpace(filePath) == "" {
+		return apperr.New(apperr.CodeInvalidPath, "没有可定位的文件路径。", "")
+	}
+	abs, err := filepath.Abs(filepath.Clean(filePath))
+	if err != nil {
+		return apperr.Wrap(apperr.CodeInvalidPath, "无法解析文件路径。", fmt.Sprintf("file=%s", filePath), err)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return apperr.Wrap(apperr.CodeInvalidPath, "目标文件不存在，无法在资源管理器中定位。", abs, err)
+		}
+		return apperr.Wrap(apperr.CodeInvalidPath, "无法访问目标文件。", abs, err)
+	}
+	if info.IsDir() {
+		return OpenExistingFolderInExplorer(abs)
+	}
+	cmd := exec.Command("explorer.exe", "/select,"+abs)
+	if err := cmd.Start(); err != nil {
+		return apperr.Wrap(apperr.CodeToolNonZeroExit, "资源管理器无法定位目标文件。", abs, err)
+	}
+	return nil
+}
+
+// OpenMailtoURL validates a mailto: URI and launches the user's default mail client safely.
+func OpenMailtoURL(rawMailto string) error {
+	trimmed := strings.TrimSpace(rawMailto)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00") {
+		return apperr.New(apperr.CodeInvalidPath, "邮件链接格式无效。", "empty or control char")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "mailto") || strings.TrimSpace(parsed.Opaque) == "" {
+		return apperr.New(apperr.CodeInvalidPath, "仅支持有效的 mailto: 邮件链接。", trimmed)
+	}
+	target, err := windows.UTF16PtrFromString(trimmed)
+	if err != nil {
+		return apperr.Wrap(apperr.CodeInvalidPath, "邮件链接包含 Windows 不支持的字符。", "", err)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	switch err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE); err {
+	case nil, syscall.Errno(windows.S_FALSE):
+		defer windows.CoUninitialize()
+	case syscall.Errno(windows.RPC_E_CHANGED_MODE):
+		// Already initialized
+	default:
+		return apperr.Wrap(apperr.CodeInternalError, "无法初始化默认邮件客户端调用。", "", err)
+	}
+	if err := windows.ShellExecute(0, nil, target, nil, nil, windows.SW_SHOWNORMAL); err != nil {
+		return apperr.Wrap(apperr.CodeToolNonZeroExit, "未能打开本机默认邮件客户端，您可改用「Gmail 网页版」或手动发送邮件。", "", err)
 	}
 	return nil
 }
