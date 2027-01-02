@@ -33,6 +33,7 @@ export const SECTION_TOOLS: Record<Exclude<ProjectSubTab, 'overview'>, SectionTo
     { id: 'mod-payload', label: 'OTA payload.bin' },
     { id: 'mod-sdat', label: 'sdat2img / .dat.br' },
     { id: 'mod-compare', label: '双包差异对比' },
+    { id: 'mod-compat', label: '兼容性预检' },
   ],
   partitions: [
     { id: 'mod-unpack', label: '批量解包' },
@@ -104,6 +105,24 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     tab: 'packages',
     anchor: 'mod-compare',
     keywords: 'diff compare 双包 对比 差异 导出模块 移植规则 prop unified',
+  },
+  {
+    id: 'compat-preflight',
+    title: '底包 / 供体兼容性预检 (A/B · Super Group · Payload · EROFS · Boot)',
+    groupLabel: '整包与 OTA',
+    zone: 'projects',
+    tab: 'packages',
+    anchor: 'mod-compat',
+    keywords: 'compat preflight donor base ab super group erofs gki 兼容性 预检 底包 供体',
+  },
+  {
+    id: 'prop-override-chain',
+    title: 'Prop 覆盖链与跨分区机型一致性对齐',
+    groupLabel: '改包与注入',
+    zone: 'projects',
+    tab: 'edit',
+    anchor: 'mod-prop',
+    keywords: 'prop override chain consistency model mod_device sdk 覆盖链 一致性 冲突 对齐',
   },
   {
     id: 'dtbo-inspect',

@@ -25,6 +25,16 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      - name: Prepare vendor and verify patches (E2)
+        shell: pwsh
+        run: |
+          .\scripts\deps.ps1
+          $patches = Get-ChildItem -Path "patches" -Filter "*.patch" | Sort-Object Name
+          foreach ($p in $patches) {
+            git apply --reverse --check --ignore-whitespace $p.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Vendor patch not cleanly applied: $($p.Name)" }
+          }
+
       - name: Test
         shell: pwsh
         run: .\scripts\test.ps1
@@ -51,6 +61,18 @@ jobs:
           go vet -mod=vendor ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Cross-OS sysinfo compile check (E1)
+        shell: pwsh
+        run: |
+          foreach ($os in @("linux", "darwin", "freebsd", "dragonfly", "openbsd", "netbsd", "solaris")) {
+            $env:GOOS = $os
+            $env:GOARCH = "amd64"
+            go build -mod=vendor ./internal/core/sysinfo
+            if ($LASTEXITCODE -ne 0) { throw "sysinfo cross-build failed for GOOS=$os" }
+          }
+          Remove-Item Env:GOOS -ErrorAction SilentlyContinue
+          Remove-Item Env:GOARCH -ErrorAction SilentlyContinue
+
       - name: Vulnerability check (govulncheck)
         shell: pwsh
         run: |
@@ -66,3 +88,34 @@ jobs:
         with:
           name: OmniForge-win-x64
           path: ${{ runner.temp }}\OmniForge-win-x64.zip
+
+  linux-cross-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vendor and verify patches on Linux (E2)
+        run: |
+          go mod vendor
+          for p in patches/*.patch; do
+            echo "[deps] verifying & applying $p"
+            git apply --check --ignore-whitespace "$p"
+            git apply --ignore-whitespace "$p"
+          done
+
+      - name: Cross-compile sysinfo matrix (E1)
+        run: |
+          for os in linux darwin freebsd dragonfly openbsd netbsd solaris windows; do
+            echo "Building sysinfo for GOOS=$os"
+            GOOS=$os GOARCH=amd64 go build -mod=vendor ./internal/core/sysinfo
+          done
+
+      - name: Run cross-platform Go unit tests on Linux (E1)
+        run: |
+          PKGS=$(go list -mod=vendor ./internal/core/... | grep -Ev '/(cygsymlink|erofslab|imgengine)$')
+          go test -mod=vendor -count=1 $PKGS
+          go vet -mod=vendor ./internal/core/...

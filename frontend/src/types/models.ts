@@ -124,6 +124,7 @@ export interface FeedbackSubmissionRequest {
   stepsToReproduce?: string;
   contact?: string;
   includeAllLogs: boolean;
+  uploadGist?: boolean;
   githubToken?: string;
   smtpConfig?: FeedbackSMTPConfig;
 }
@@ -143,6 +144,135 @@ export interface FeedbackSubmissionResult {
   openedUrl?: string;
   clipboardText: string;
   nextSteps?: string[];
+}
+
+export interface CompatSuperGroup {
+  name: string;
+  maxBytes: number;
+  usedBytes: number;
+  partitions: string[];
+}
+
+export interface CompatSourceProfile {
+  role: 'donor' | 'base';
+  sourcePath: string;
+  kind: string;
+  model?: string;
+  device?: string;
+  brand?: string;
+  manufacturer?: string;
+  androidRelease?: string;
+  sdkVersion?: number;
+  incremental?: string;
+  securityPatch?: string;
+  fingerprint?: string;
+  kernelVersion?: string;
+  isGki: boolean;
+  bootHeaderVersion?: number;
+  bootAvbProps?: Record<string, string>;
+  abType: string;
+  dynamicPartitions: boolean;
+  superPhysicalBytes?: number;
+  superGroups?: CompatSuperGroup[];
+  payloadKind: string;
+  payloadPartialUpdate?: boolean;
+  payloadReasons?: string[];
+  erofsAlgos?: string[];
+  erofsAlgoSource?: string;
+  hasVendorRamdisk: boolean;
+  vendorBootVersion?: number;
+  fstabLocations?: string[];
+  fstabFormats?: string[];
+  partitionCount: number;
+  fieldSources?: Record<string, string>;
+}
+
+export interface CompatCheckItem {
+  id: string;
+  category: string;
+  title: string;
+  status: 'pass' | 'warn' | 'fail';
+  evidence: string;
+  sourceField?: string;
+  actionHint?: string;
+}
+
+export interface CompatPreflightReport {
+  generatedAt: string;
+  donor?: CompatSourceProfile;
+  base?: CompatSourceProfile;
+  summary: { passCount: number; warnCount: number; failCount: number };
+  checks: CompatCheckItem[];
+  markdown: string;
+}
+
+export interface PropSourceEntry {
+  partition: string;
+  relFile: string;
+  line: number;
+  value: string;
+  rank: number;
+}
+
+export interface PropChainItem {
+  key: string;
+  effectiveValue: string;
+  effectivePartition: string;
+  effectiveFile: string;
+  effectiveLine: number;
+  sources: PropSourceEntry[];
+  hasConflict: boolean;
+  ruleTag?: string;
+}
+
+export interface ModelConsistencyItem {
+  key: string;
+  valuesByPartition: Record<string, string>;
+  consistent: boolean;
+  uniqueValues: string[];
+  ruleTag?: string;
+}
+
+export interface PropOverrideChainReport {
+  rootDir: string;
+  filesScanned: string[];
+  totalKeys: number;
+  conflictCount: number;
+  items: PropChainItem[];
+  modelConsistency: ModelConsistencyItem[];
+  consistentAll: boolean;
+  markdown: string;
+}
+
+export interface PropAlignRequest {
+  targetRoot: string;
+  donorRoot?: string;
+  baseRoot?: string;
+  mode: 'base' | 'donor' | 'manual';
+  manualValues?: Record<string, string>;
+  keys?: string[];
+  dryRun?: boolean;
+}
+
+export interface PropAlignLineChange {
+  key: string;
+  line: number;
+  oldValue: string;
+  newValue: string;
+}
+
+export interface PropAlignFileDiff {
+  relFile: string;
+  changes: PropAlignLineChange[];
+  unifiedDiff: string;
+}
+
+export interface PropAlignResult {
+  dryRun: boolean;
+  touchedFiles: number;
+  changedKeys: number;
+  diffs: PropAlignFileDiff[];
+  snapshotDir?: string;
 }
 
 export interface UpdateCheckResult {

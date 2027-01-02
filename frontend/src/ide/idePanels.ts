@@ -151,7 +151,7 @@ export function renderIdeTopBarHtml(app: OmniForgeApp): string {
           ${NAV_ICONS.feedback}
         </button>
         <button type="button" class="of-icon-btn" data-action="open-onboarding"
-          title="新手引导与功能详解" aria-label="使用引导与介绍">
+          title="帮助 → 快速上手" aria-label="快速上手">
           ${NAV_ICONS.help}
         </button>
         <button type="button" class="of-icon-btn" data-action="quick-hide-tray"

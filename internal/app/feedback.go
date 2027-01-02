@@ -84,6 +84,7 @@ type FeedbackSubmissionRequest struct {
 	StepsToReproduce string              `json:"stepsToReproduce,omitempty"`
 	Contact          string              `json:"contact,omitempty"`
 	IncludeAllLogs   bool                `json:"includeAllLogs"`
+	UploadGist       bool                `json:"uploadGist,omitempty"` // Explicit opt-in for uploading logs as Secret Gist on github_api
 	GitHubToken      string              `json:"githubToken,omitempty"`
 	SMTPConfig       *FeedbackSMTPConfig `json:"smtpConfig,omitempty"`
 }
@@ -832,8 +833,8 @@ func (s *Service) submitFeedbackViaGitHubAPI(token string, req FeedbackSubmissio
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	// Step 1: If logs are included, upload all redacted logs to a GitHub Secret Gist first.
-	if req.IncludeAllLogs && len(bundle.GistFiles) > 0 {
+	// Step 1: Only upload a GitHub Secret Gist when explicitly opted in by the user (§1 / REQ-11).
+	if req.IncludeAllLogs && req.UploadGist && len(bundle.GistFiles) > 0 {
 		filesPayload := make(map[string]map[string]string, len(bundle.GistFiles))
 		for name, content := range bundle.GistFiles {
 			if strings.TrimSpace(content) == "" {

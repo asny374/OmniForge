@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"omniforge/internal/core/checkpoint"
 	"omniforge/internal/core/updater"
 )
 
@@ -233,5 +234,54 @@ pipeline:
 	// Stale verified state file must have been cleared synchronously at submit time.
 	if raw, rErr := os.ReadFile(statePath); rErr == nil && strings.Contains(string(raw), `"verified"`) {
 		t.Fatalf("stale verified update_state.json was not cleared before re-download")
+	}
+}
+
+func TestBug026RunCommandTemplateHintAndLegacyCheckpointBlocked(t *testing.T) {
+	dataRoot := filepath.Join(t.TempDir(), "OmniForge_Data")
+	svc, err := NewService(dataRoot)
+	if err != nil {
+		t.Fatalf("NewService failed: %v", err)
+	}
+	defer svc.Shutdown(nil)
+
+	rawYAML := `schema_version: 1
+meta:
+  name: "模板变量命令方案"
+  author: "tester"
+  version: "1.0.0"
+pipeline:
+  - step: run_command
+    params:
+      cmd: cmd.exe
+      args: ["/c", "echo", "${model}"]
+`
+	insp := svc.InspectSchemeRunCommands("", rawYAML)
+	if !insp.OK || len(insp.Data) != 1 || !strings.Contains(insp.Data[0], "含模板变量") {
+		t.Fatalf("expected template variable hint in InspectSchemeRunCommands, got %+v", insp)
+	}
+
+	// Simulate a legacy v2.0.21 checkpoint saved WITHOUT confirmRunCommand=true.
+	outDir := filepath.Join(t.TempDir(), "legacy-run")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyCP := &checkpoint.TaskCheckpoint{
+		SchemaVersion: checkpoint.SchemaVersion,
+		ID:            "cp-legacy-unconfirmed",
+		Kind:          checkpoint.KindSchemeRun,
+		Title:         "Legacy Scheme Run",
+		OutputDir:     outDir,
+		Params: map[string]any{
+			"rawYaml": rawYAML,
+		},
+		Status: checkpoint.StatusInterrupted,
+	}
+	if err := svc.checkpoints.Save(legacyCP); err != nil {
+		t.Fatalf("save legacy checkpoint failed: %v", err)
+	}
+	res := svc.ResumeTaskCheckpoint(legacyCP.ID)
+	if res.OK || res.Error == nil {
+		t.Fatalf("expected legacy unconfirmed run_command checkpoint to be blocked on resume, got %+v", res)
 	}
 }

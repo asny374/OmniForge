@@ -206,12 +206,30 @@ func TestFeedbackGitHubAPIDirectUploadWithSecretGist(t *testing.T) {
 	svc.feedbackHTTPClient = srv.Client()
 
 	secretToken := "ghp_mockTokenNeverLogged987654"
+	// First verify default UploadGist=false does NOT call /gists.
+	resNoGist := svc.SubmitFeedback(FeedbackSubmissionRequest{
+		Kind:           "suggestion",
+		Channel:        "github_api",
+		Title:          "不传 Gist 测试",
+		Description:    "默认不上传 Secret Gist",
+		IncludeAllLogs: true,
+		UploadGist:     false,
+		GitHubToken:    secretToken,
+	})
+	if !resNoGist.OK || !resNoGist.Data.Success {
+		t.Fatalf("SubmitFeedback github_api without gist failed: %+v", resNoGist)
+	}
+	if gistReceived != nil || resNoGist.Data.UploadedGistURL != "" {
+		t.Fatalf("expected no gist upload when UploadGist=false, got url=%q payload=%+v", resNoGist.Data.UploadedGistURL, gistReceived)
+	}
+
 	res := svc.SubmitFeedback(FeedbackSubmissionRequest{
 		Kind:           "suggestion",
 		Channel:        "github_api",
 		Title:          "希望支持批量导出配方",
 		Description:    "一次导出全部移植配方很方便",
 		IncludeAllLogs: true,
+		UploadGist:     true,
 		GitHubToken:    secretToken,
 	})
 	if !res.OK || !res.Data.Success {

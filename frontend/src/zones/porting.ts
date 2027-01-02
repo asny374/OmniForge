@@ -444,6 +444,7 @@ export function renderPortingZone(app: OmniForgeApp, externalInspector = false):
       </div>
       <div class="of-kanban-toolbar-right">
         <button type="button" class="of-kanban-act-btn" data-porting-action="open-presets-modal">方案预设库</button>
+        <button type="button" class="of-kanban-act-btn" data-porting-action="run-compat-preflight">兼容性预检</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-snapshots">快照时间轴</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="validate-board">配置检查</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="open-share-modal">分享配方</button>
@@ -821,6 +822,31 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
       }
       app.portingPresetsOpen = true;
       app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="run-compat-preflight"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const board = app.getActivePortingBoard();
+      if (!board) return;
+      app.compatPreflightBusy = true;
+      await app.jumpToFeatureById('compat-preflight');
+      try {
+        const res = await Backend.runBoardCompatPreflight(board.id);
+        if (!res.ok) {
+          if (res.error) app.showError(res.error);
+          return;
+        }
+        app.compatPreflightReport = res.data;
+        if (res.data.donor?.sourcePath) app.compatPreflightDonor = res.data.donor.sourcePath;
+        if (res.data.base?.sourcePath) app.compatPreflightBase = res.data.base.sourcePath;
+        app.showNotice(
+          `预检完成：PASS ${res.data.summary.passCount} / WARN ${res.data.summary.warnCount} / FAIL ${res.data.summary.failCount}`,
+        );
+      } finally {
+        app.compatPreflightBusy = false;
+        app.render();
+      }
     });
   });
 

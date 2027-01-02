@@ -453,14 +453,16 @@ func (s *Service) resumeSchemeCheckpoint(cp *checkpoint.TaskCheckpoint, tok uint
 		}
 	}
 	outRoot := filepath.Dir(cp.OutputDir)
+	confirmed, _ := cp.Params["confirmRunCommand"].(bool)
 
 	return s.runSchemePipelineWithCheckpoint(SchemeRunRequest{
-		SchemeID:    schemeID,
-		RawYAML:     rawYAML,
-		PackagePath: cp.InputPath,
-		Model:       model,
-		Version:     version,
-		Partitions:  partitions,
-		OutputRoot:  outRoot,
+		SchemeID:          schemeID,
+		RawYAML:           rawYAML,
+		PackagePath:       cp.InputPath,
+		Model:             model,
+		Version:           version,
+		Partitions:        partitions,
+		OutputRoot:        outRoot,
+		ConfirmRunCommand: confirmed,
 	}, cp.ID, tok)
 }

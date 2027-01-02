@@ -136,6 +136,8 @@ func collectPipelineRunCommands(steps []scheme.PipelineStep) []string {
 			}
 			if line == "" {
 				line = "(未指定命令)"
+			} else if strings.Contains(line, "${") {
+				line += "（含模板变量，运行时将按实际参数展开）"
 			}
 			cmds = append(cmds, line)
 		}
@@ -265,7 +267,7 @@ func (s *Service) prepareSchemePipelineLocked(req SchemeRunRequest, resumeCPID s
 	if err := validatePipelineLiteralPartitions(doc.Pipeline); err != nil {
 		return preparedSchemeRun{}, err
 	}
-	if resumeCPID == "" && !req.ConfirmRunCommand {
+	if !req.ConfirmRunCommand {
 		if runCmds := collectPipelineRunCommands(doc.Pipeline); len(runCmds) > 0 {
 			preview := strings.Join(runCmds, " ; ")
 			return preparedSchemeRun{}, apperr.New(
@@ -440,11 +442,12 @@ func (s *Service) executeSchemePipelineInline(ctx context.Context, rep taskqueue
 				InputPath:     pkgPath,
 				OutputDir:     runOutDir,
 				Params: map[string]any{
-					"schemeId":   schemeID,
-					"rawYaml":    prep.req.RawYAML,
-					"model":      model,
-					"version":    version,
-					"partitions": partitions,
+					"schemeId":          schemeID,
+					"rawYaml":           prep.req.RawYAML,
+					"model":             model,
+					"version":           version,
+					"partitions":        partitions,
+					"confirmRunCommand": prep.req.ConfirmRunCommand,
 				},
 				Status: checkpoint.StatusInProgress,
 				Steps:  initSteps,

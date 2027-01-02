@@ -19,6 +19,7 @@ import type {
   CloseRequestEvent,
   CompareModuleExportResult,
   ComparePortingRuleBundle,
+  CompatPreflightReport,
   CrossFSFstabFixResult,
   DataCleanupResult,
   DataCleanupSummary,
@@ -93,7 +94,10 @@ import type {
   PortingVintfDiffReport,
   PreFlashAuditReport,
   PreFlashAuditRequest,
+  PropAlignRequest,
+  PropAlignResult,
   PropEdit,
+  PropOverrideChainReport,
   PropQuickPreset,
   PropSnapshot,
   QuickImageSummary,
@@ -750,6 +754,11 @@ interface WailsServiceBinding {
   PreviewFeedbackBundle(): Promise<ApiResponse<FeedbackPreview>>;
   SubmitFeedback(req: FeedbackSubmissionRequest): Promise<ApiResponse<FeedbackSubmissionResult>>;
   RevealFileInExplorer(filePath: string): Promise<ApiResponse<string>>;
+  RunPortingCompatPreflight(donorPath: string, basePath: string): Promise<ApiResponse<CompatPreflightReport>>;
+  RunBoardCompatPreflight(boardID: string): Promise<ApiResponse<CompatPreflightReport>>;
+  AnalyzePropOverrideChain(rootDir: string): Promise<ApiResponse<PropOverrideChainReport>>;
+  PreviewPropConsistencyAlign(req: PropAlignRequest): Promise<ApiResponse<PropAlignResult>>;
+  ApplyPropConsistencyAlign(req: PropAlignRequest): Promise<ApiResponse<PropAlignResult>>;
 }
 
 interface WailsRuntime {
@@ -1469,6 +1478,12 @@ export const Backend = {
   previewFeedbackBundle: () => getService().PreviewFeedbackBundle(),
   submitFeedback: (req: FeedbackSubmissionRequest) => getService().SubmitFeedback(req),
   revealFileInExplorer: (filePath: string) => getService().RevealFileInExplorer(filePath),
+  runPortingCompatPreflight: (donorPath: string, basePath: string) =>
+    getService().RunPortingCompatPreflight(donorPath, basePath),
+  runBoardCompatPreflight: (boardID: string) => getService().RunBoardCompatPreflight(boardID),
+  analyzePropOverrideChain: (rootDir: string) => getService().AnalyzePropOverrideChain(rootDir),
+  previewPropConsistencyAlign: (req: PropAlignRequest) => getService().PreviewPropConsistencyAlign(req),
+  applyPropConsistencyAlign: (req: PropAlignRequest) => getService().ApplyPropConsistencyAlign(req),
 
   onCloseRequested(cb: (ev: CloseRequestEvent) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};

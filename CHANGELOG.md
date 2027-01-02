@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **第 1 阶段专业功能落地（REQ-02 / REQ-04 / E1 / E2 / §1 减法）**：
+  - **REQ-02（底包 / 供体兼容性预检）**：只读提取供体与底包元信息（型号/SDK/安全补丁/Fingerprint/内核/GKI/Boot Header/AVB Boot Props/A/B/Super Group 预算/Payload Full vs Incremental/EROFS 压缩/Fstab），输出 `pass/warn/fail` 依据表与一键复制 Markdown，支持看板输入卡直读。
+  - **REQ-04（Prop 覆盖链与机型一致性）**：按 Android 加载顺序（`default` → `vendor` → `system` → `product` → `system_ext` → `odm`）解析全分区 `.prop` 生效值与冲突链，标注 `5G 开关` / `GSI 兼容` / `功能/版本对齐` 规则标签，提供「取底包/取供体/手动」逐文件 unified diff 预览与快照对齐写入。
+  - **§1 减法与隐私默认**：首次启动不再自动弹出新手引导（保留顶栏与设置手动入口）；反馈弹窗压缩为行为条目与折叠文件清单；GitHub API 模式新增显式「附带日志上传 Secret Gist」复选框（默认不勾选）；保留启动自动检查更新默认开启。
+  - **E1 / E2（CI 强化）**：`.github/workflows/build.yml` 新增 `linux-cross-test` job（Linux 跨平台核心测试 + 8 平台 `sysinfo` 交叉编译矩阵 + 独立 `patches/*.patch` 校验）。
+
+### Fixed
+- **复审遗留 4 项修复（BUG-024 ~ BUG-027）**：
+  - **BUG-024**：收窄 `sysinfo_unix.go` 构建标签至 `linux || darwin || freebsd || dragonfly`，使 `openbsd` / `netbsd` / `solaris` 回退到 `sysinfo_other.go` 正常编译，并在 CI 中新增 6 平台交叉编译检查。
+  - **BUG-025**：迁移包导出改用与导入侧一致的 `replaceFileAtomic`（先移目标至临时备份、替换失败自动还原），避免 rename 失败时丢失旧迁移包。
+  - **BUG-026**：`run_command` 确认列表中含 `${...}` 的条目显式标注「含模板变量，运行时将按实际参数展开」；方案断点持久化 `confirmRunCommand`，旧版未确认断点续做时同样受安全确认拦截。
+  - **BUG-027**：移除 `internal/core/bootimg/rootinject.go` 中多余的第一次 `resolveSafeOutputPath` 重复调用。
+
 ## [2.0.22] - 2027-01-02
 
 ### Fixed

@@ -37,6 +37,7 @@ import type {
   BootstrapState,
   CloseRequestEvent,
   CompareModuleExportResult,
+  CompatPreflightReport,
   CompositeBatchExport,
   CompositeExport,
   CompositeReplaceExport,
@@ -96,7 +97,9 @@ import type {
   PortingSnapshotManifest,
   PortingType,
   PreFlashAuditReport,
+  PropAlignResult,
   PropOverride,
+  PropOverrideChainReport,
   PublicError,
   QuickImageSummary,
   RecentFileItem,
@@ -162,11 +165,22 @@ import {
   renderResetDialogHtml,
   renderUpdateApplyDialogHtml,
 } from './ui/dialogs';
-import { createInitialFeedbackDraft, renderFeedbackModalHtml, type FeedbackDraftState } from './ui/feedbackModal';
+import {
+  createInitialFeedbackDraft,
+  renderFeedbackModalHtml,
+  saveIncludeLogsPref,
+  type FeedbackDraftState,
+} from './ui/feedbackModal';
 import { ONBOARDING_STEPS, renderOnboardingModalHtml, type OnboardingModalState } from './ui/onboardingModal';
 import { flushUserActionsNow, installGlobalUserActionTracker, recordUserAction } from './utils/userActionLogger';
 import { bindDeviceLogEvents, renderDeviceLogZone } from './zones/deviceLog';
 import { bindPortingEvents, renderPortingZone } from './zones/porting';
+import {
+  bindCompatPreflightEvents,
+  bindPropOverrideChainEvents,
+  renderCompatPreflightCard,
+  renderPropOverrideChainCard,
+} from './zones/proPanels';
 import { bindSchemesEvents, renderSchemesZone } from './zones/schemes';
 import { bindSettingsEvents, renderSettingsZone } from './zones/settings';
 import {
@@ -444,6 +458,19 @@ export class OmniForgeApp {
   public newVersionPromptOpen = false;
   private pendingUpdatePrompt = false;
   private periodicUpdateTimer: number | null = null;
+  private readonly shownSessionNotices = new Set<string>();
+  public compatPreflightReport: CompatPreflightReport | null = null;
+  public compatPreflightDonor = '';
+  public compatPreflightBase = '';
+  public compatPreflightBusy = false;
+  public propChainReport: PropOverrideChainReport | null = null;
+  public propChainRoot = '';
+  public propChainFilter = '';
+  public propChainConflictsOnly = true;
+  public propChainAlignMode: 'base' | 'donor' | 'manual' = 'base';
+  public propChainDonorRoot = '';
+  public propChainAlignPreview: PropAlignResult | null = null;
+  public propChainBusy = false;
   private portingLogs: LogEntry[] = [];
   private readonly portingAutoSaveTimers = new Map<string, number>();
   public tarTool = '';
@@ -1613,16 +1640,7 @@ export class OmniForgeApp {
       if (appRootEl) {
         installGlobalUserActionTracker(appRootEl);
       }
-      if (!this.state.settings.onboarding?.completed) {
-        this.onboardingState = {
-          open: true,
-          stepIndex: 0,
-          checkOnStartup: this.state.settings.updates?.checkOnStartup !== false,
-          autoPromptOnNewVersion: this.state.settings.updates?.autoPromptOnNewVersion !== false,
-          saving: false,
-        };
-        recordUserAction('首次启动自动打开新手引导', 'onboarding', `version=${this.state.appVersion || ''}`);
-      }
+      // §1: Onboarding guide no longer auto-pops on first run; accessible manually via Help (?).
       this.render();
 
       // Phase 2 (non-blocking background hydration after first paint)
@@ -1641,11 +1659,10 @@ export class OmniForgeApp {
         .then((res) => {
           if (res.ok && res.data) {
             this.stagedUpdate = res.data;
-            if (!this.onboardingState.open) {
-              this.showNotice(
-                `检测到已下载校验的待安装更新 ${res.data.tag || `v${res.data.version}`}，可在「设置 → 检查更新」一键原地安装。`,
-              );
-            }
+            this.showSessionNoticeOnce(
+              `staged-update:${res.data.version}`,
+              `待安装更新已就绪：${res.data.tag || `v${res.data.version}`}（SHA-256 已校验），可在设置页安装。`,
+            );
             if (this.activeZone === 'settings' && !this.isTextEntryElement(document.activeElement)) {
               this.render();
             }
@@ -1697,6 +1714,12 @@ export class OmniForgeApp {
     } catch {
       // Ignore transient IPC errors
     }
+  }
+
+  public showSessionNoticeOnce(key: string, msg: string): void {
+    if (this.shownSessionNotices.has(key)) return;
+    this.shownSessionNotices.add(key);
+    this.showNotice(msg);
   }
 
   public schedulePeriodicUpdateCheck(): void {
@@ -1781,6 +1804,7 @@ export class OmniForgeApp {
         stepsToReproduce: d.stepsToReproduce.trim(),
         contact: d.contact.trim(),
         includeAllLogs: d.includeAllLogs,
+        uploadGist: d.channel === 'github_api' ? d.uploadGist : false,
         githubToken: d.channel === 'github_api' ? d.githubToken.trim() : undefined,
         smtpConfig:
           d.channel === 'email_smtp'
@@ -3198,6 +3222,7 @@ export class OmniForgeApp {
         return `${liveBanner}${this.wrapMod('mod-sdat', renderSdatCard(this, st.tasks, outRoot))}`;
       if (tool === 'mod-compare')
         return `${liveBanner}${this.wrapMod('mod-compare', renderComparison(this, st.tasks))}`;
+      if (tool === 'mod-compat') return `${liveBanner}${this.wrapMod('mod-compat', renderCompatPreflightCard(this))}`;
       return `${liveBanner}${this.wrapMod('mod-fastboot', this.renderFastbootCard(st.tasks, outRoot))}`;
     }
 
@@ -3245,7 +3270,7 @@ export class OmniForgeApp {
         return `${liveBanner}${this.wrapMod('mod-apk-tools', renderAPKToolsCard(this, st.tasks, outRoot))}`;
       if (tool === 'mod-recipe')
         return `${liveBanner}${this.wrapMod('mod-recipe', renderRecipeCard(this, st.tasks, activeEditTree, outRoot))}`;
-      return `${liveBanner}${this.wrapMod('mod-prop', '<div class="md3-card" data-role="prop-editor"></div>')}`;
+      return `${liveBanner}${this.wrapMod('mod-prop', `<div class="md3-card" data-role="prop-editor"></div>${renderPropOverrideChainCard(this)}`)}`;
     }
 
     if (this.projectTab === 'verify') {
@@ -6774,6 +6799,12 @@ export class OmniForgeApp {
       el.addEventListener(evtName, () => {
         if (field === 'includeAllLogs' && el instanceof HTMLInputElement) {
           this.feedbackDraft.includeAllLogs = el.checked;
+          saveIncludeLogsPref(el.checked);
+          if (!el.checked) this.feedbackDraft.uploadGist = false;
+          this.render();
+        } else if (field === 'uploadGist' && el instanceof HTMLInputElement) {
+          this.feedbackDraft.uploadGist = el.checked;
+          this.render();
         } else if (field === 'smtpUseTls' && el instanceof HTMLInputElement) {
           this.feedbackDraft.smtpUseTls = el.checked;
         } else if (field === 'title') {
@@ -7291,6 +7322,8 @@ export class OmniForgeApp {
     });
 
     this.bindFooterEvents(root);
+    bindCompatPreflightEvents(this, root);
+    bindPropOverrideChainEvents(this, root);
   }
 }
 

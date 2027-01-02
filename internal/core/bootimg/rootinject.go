@@ -168,9 +168,6 @@ func InjectRoot(ctx context.Context, req RootInjectRequest, runner *executil.Run
 		}
 		outName = fmt.Sprintf("%s_%s_patched.img", stem, provider)
 	}
-	if _, err := resolveSafeOutputPath(cleanOutDir, outName, req.InputImagePath); err != nil {
-		return nil, err
-	}
 
 	parsed, err := ParseFile(req.InputImagePath)
 	if err != nil {

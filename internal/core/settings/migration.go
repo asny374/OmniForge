@@ -172,12 +172,8 @@ func ExportMigrationPack(destZipPath, dataRoot, settingsPath, schemesUserDir, re
 		_ = os.Remove(tmpPath)
 		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "关闭迁移包文件失败。", dest, err)
 	}
-	if err := os.Rename(tmpPath, dest); err != nil {
-		_ = os.Remove(dest)
-		if err2 := os.Rename(tmpPath, dest); err2 != nil {
-			_ = os.Remove(tmpPath)
-			return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "保存迁移包到目标位置失败。", dest, err2)
-		}
+	if err := replaceFileAtomic(tmpPath, dest); err != nil {
+		return MigrationExportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "保存迁移包到目标位置失败。", dest, err)
 	}
 
 	return MigrationExportResult{
@@ -406,7 +402,7 @@ func ImportMigrationPack(
 		}
 	}
 
-	// Write imported files atomically without losing existing target on failure (BUG-007)
+	// Write imported files atomically without losing existing target on failure (BUG-007 / BUG-025)
 	writeAtomic := func(dst string, data []byte) error {
 		dir := filepath.Dir(dst)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -426,30 +422,7 @@ func ImportMigrationPack(
 			_ = os.Remove(tmp)
 			return cErr
 		}
-		if err := os.Rename(tmp, dst); err == nil {
-			return nil
-		}
-		// Target may exist on Windows where os.Rename doesn't overwrite: move existing target to a temp backup first and restore if commit fails.
-		bak := fmt.Sprintf("%s.swapbak-%d", dst, time.Now().UnixNano())
-		movedExisting := false
-		if _, statErr := os.Stat(dst); statErr == nil {
-			if mvErr := os.Rename(dst, bak); mvErr != nil {
-				_ = os.Remove(tmp)
-				return mvErr
-			}
-			movedExisting = true
-		}
-		if err2 := os.Rename(tmp, dst); err2 != nil {
-			if movedExisting {
-				_ = os.Rename(bak, dst)
-			}
-			_ = os.Remove(tmp)
-			return err2
-		}
-		if movedExisting {
-			_ = os.Remove(bak)
-		}
-		return nil
+		return replaceFileAtomic(tmp, dst)
 	}
 
 	if parsedSettings != nil {
@@ -514,4 +487,32 @@ func normalizeWindowsFileKey(name string) (string, error) {
 		return "", fmt.Errorf("文件名 %q 为 Windows 保留设备名", name)
 	}
 	return lower, nil
+}
+
+// replaceFileAtomic moves tmpPath onto dst safely. If dst already exists and direct os.Rename
+// fails (e.g. on Windows), dst is moved to a temporary backup first and restored on commit failure.
+func replaceFileAtomic(tmpPath, dst string) error {
+	if err := os.Rename(tmpPath, dst); err == nil {
+		return nil
+	}
+	bak := fmt.Sprintf("%s.swapbak-%d", dst, time.Now().UnixNano())
+	movedExisting := false
+	if _, statErr := os.Stat(dst); statErr == nil {
+		if mvErr := os.Rename(dst, bak); mvErr != nil {
+			_ = os.Remove(tmpPath)
+			return mvErr
+		}
+		movedExisting = true
+	}
+	if err2 := os.Rename(tmpPath, dst); err2 != nil {
+		if movedExisting {
+			_ = os.Rename(bak, dst)
+		}
+		_ = os.Remove(tmpPath)
+		return err2
+	}
+	if movedExisting {
+		_ = os.Remove(bak)
+	}
+	return nil
 }
