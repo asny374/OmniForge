@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2027-01-02
+
 ### Added
 - **第 4 阶段专业功能与工程化落地（REQ-10 / REQ-12 / E3 / E4）**：
   - **REQ-10（导出 / 刷法模板）**：按 A/B、动态分区与平台（通用 / MTK / 高通）生成纯命令与占位符（`${super}`、`${vbmeta_system}` 等）的 fastboot/fastbootd 脚本（`.bat`/`.sh`）及 TWRP 卡刷骨架 ZIP（`META-INF/com/google/android/update-binary` + `updater-script`），不含教学文案。
