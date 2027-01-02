@@ -57,6 +57,8 @@ import type {
   FeedbackSubmissionRequest,
   FeedbackSubmissionResult,
   FileContentDiff,
+  FlashTemplateBundle,
+  FlashTemplateOptions,
   ForceADBApplyRequest,
   ForceADBApplyResult,
   ForceADBLayerDiagnosis,
@@ -813,6 +815,8 @@ interface WailsServiceBinding {
     rawYAML: string,
   ): Promise<ApiResponse<SchemeRunCommandsInspection>>;
   ResumeTaskWithCommandConfirmation(cpID: string, approvedCommandHashes: string[]): Promise<ApiResponse<string>>;
+  GenerateFlashTemplates(opts: FlashTemplateOptions): Promise<ApiResponse<FlashTemplateBundle>>;
+  ExportTwrpSkeletonZip(opts: FlashTemplateOptions, destZipPath: string): Promise<ApiResponse<string>>;
 }
 
 interface WailsRuntime {
@@ -1569,6 +1573,9 @@ export const Backend = {
     getService().InspectSchemeRunCommandsDetailed(schemeID, rawYAML),
   resumeTaskWithCommandConfirmation: (cpID: string, approvedCommandHashes: string[]) =>
     getService().ResumeTaskWithCommandConfirmation(cpID, approvedCommandHashes),
+  generateFlashTemplates: (opts: FlashTemplateOptions) => getService().GenerateFlashTemplates(opts),
+  exportTwrpSkeletonZip: (opts: FlashTemplateOptions, destZipPath: string) =>
+    getService().ExportTwrpSkeletonZip(opts, destZipPath),
 
   onCloseRequested(cb: (ev: CloseRequestEvent) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};

@@ -19,9 +19,11 @@ import {
 } from './portingShare';
 import { bindPortingPresetsEvents, renderPortingPresetsModalHtml } from './portingPresets';
 import {
+  bindFlashTemplatesEvents,
   bindKnowledgeBaseEvents,
   bindStructuredReleaseNotesEvents,
   bindVintfAlignEvents,
+  renderFlashTemplatesCard,
   renderKnowledgeBaseCollapsible,
   renderStructuredReleaseNotesCard,
   renderVintfAlignCard,
@@ -455,6 +457,7 @@ export function renderPortingZone(app: OmniForgeApp, externalInspector = false):
         <button type="button" class="of-kanban-act-btn" data-porting-action="run-compat-preflight">兼容性预检</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-vintf-align">VINTF 对齐</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-release-notes-pro">发布说明</button>
+        <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-flash-templates">刷法模板</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-snapshots">快照时间轴</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="validate-board">配置检查</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="open-share-modal">分享配方</button>
@@ -789,6 +792,7 @@ export function renderPortingZone(app: OmniForgeApp, externalInspector = false):
       ${logDrawerHtml}
       ${renderVintfAlignCard(app)}
       ${renderStructuredReleaseNotesCard(app)}
+      ${renderFlashTemplatesCard(app)}
       ${renderKnowledgeBaseCollapsible(app)}
       ${bottomBarHtml}
       ${renderPortingShareModalHtml(app)}
@@ -865,8 +869,16 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
     });
   });
 
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="toggle-flash-templates"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.flashTemplatesOpen = !app.flashTemplatesOpen;
+      app.render();
+    });
+  });
+
   bindVintfAlignEvents(app, root);
   bindStructuredReleaseNotesEvents(app, root);
+  bindFlashTemplatesEvents(app, root);
   bindKnowledgeBaseEvents(app, root);
 
   root.querySelectorAll<HTMLButtonElement>('[data-porting-action="run-compat-preflight"]').forEach((btn) => {

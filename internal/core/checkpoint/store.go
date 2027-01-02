@@ -44,10 +44,11 @@ type StepRecord struct {
 	Key          string `json:"key"`
 	Label        string `json:"label"`
 	Status       string `json:"status"` // pending | completed | failed | skipped
-	OutputPath   string `json:"outputPath,omitempty"`
-	SHA256       string `json:"sha256,omitempty"`
-	BytesWritten int64  `json:"bytesWritten,omitempty"`
-	ElapsedMs    int64  `json:"elapsedMs,omitempty"`
+	OutputPath      string `json:"outputPath,omitempty"`
+	SHA256          string `json:"sha256,omitempty"`
+	BytesWritten    int64  `json:"bytesWritten,omitempty"`
+	ProcessedOffset int64  `json:"processedOffset,omitempty"`
+	ElapsedMs       int64  `json:"elapsedMs,omitempty"`
 	CompletedAt  string `json:"completedAt,omitempty"`
 	ErrorMessage string `json:"errorMessage,omitempty"`
 }

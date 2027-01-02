@@ -40,10 +40,15 @@ type TaskSnapshot struct {
 	StageText   string              `json:"stageText"`
 	CreatedAt   string              `json:"createdAt"`
 	StartedAt   string              `json:"startedAt,omitempty"`
-	FinishedAt  string              `json:"finishedAt,omitempty"`
-	ElapsedMs   int64               `json:"elapsedMs"`
-	ResultData  any                 `json:"resultData,omitempty"`
-	PublicError *apperr.PublicError `json:"error,omitempty"`
+	FinishedAt     string              `json:"finishedAt,omitempty"`
+	ElapsedMs      int64               `json:"elapsedMs"`
+	ProcessedBytes int64               `json:"processedBytes,omitempty"`
+	TotalBytes     int64               `json:"totalBytes,omitempty"`
+	BytesPerSec    float64             `json:"bytesPerSec,omitempty"`
+	ETASeconds     float64             `json:"etaSeconds,omitempty"`
+	PeakRSSBytes   uint64              `json:"peakRssBytes,omitempty"`
+	ResultData     any                 `json:"resultData,omitempty"`
+	PublicError    *apperr.PublicError `json:"error,omitempty"`
 }
 
 // Reporter allows a running TaskFunc to report incremental progress without blocking.
@@ -113,9 +118,29 @@ func (mt *managedTask) snapshot() TaskSnapshot {
 type taskReporter struct {
 	q            *Queue
 	mt           *managedTask
+	tracker      *SlidingThroughputTracker
 	lastLogStage string
 	lastLogPct   int
 	lastEmitAt   time.Time
+}
+
+func (r *taskReporter) ReportBytes(processedBytes, totalBytes int64, stageText string) {
+	if r.tracker == nil {
+		r.tracker = NewSlidingThroughputTracker(10 * time.Second)
+	}
+	pct, bps, eta, peakRSS := r.tracker.Record(processedBytes, totalBytes)
+	r.mt.mu.Lock()
+	if r.mt.snap.Status == StatusRunning {
+		r.mt.snap.ProcessedBytes = processedBytes
+		r.mt.snap.TotalBytes = totalBytes
+		r.mt.snap.BytesPerSec = bps
+		r.mt.snap.ETASeconds = eta
+		if peakRSS > r.mt.snap.PeakRSSBytes {
+			r.mt.snap.PeakRSSBytes = peakRSS
+		}
+	}
+	r.mt.mu.Unlock()
+	r.Report(pct, stageText)
 }
 
 func (r *taskReporter) Report(percent float64, stageText string) {
@@ -516,7 +541,7 @@ func (q *Queue) executeTask(mt *managedTask) {
 	}
 	q.emitTask(mt, startSeq, startSnap)
 
-	rep := &taskReporter{q: q, mt: mt}
+	rep := &taskReporter{q: q, mt: mt, tracker: NewSlidingThroughputTracker(10 * time.Second)}
 	var result any
 	var runErr error
 	execCtx := applog.WithTaskID(context.Background(), startSnap.ID)
@@ -543,6 +568,10 @@ func (q *Queue) executeTask(mt *managedTask) {
 	mt.snap.ElapsedMs = elapsed
 
 	if runErr == nil {
+		peakRSS := rep.tracker.PeakRSSBytes()
+		if peakRSS > mt.snap.PeakRSSBytes {
+			mt.snap.PeakRSSBytes = peakRSS
+		}
 		mt.snap.Status = StatusSucceeded
 		mt.snap.Percent = 100
 		mt.snap.StageText = "已完成"
@@ -556,7 +585,8 @@ func (q *Queue) executeTask(mt *managedTask) {
 			q.logger.Info(
 				"taskqueue",
 				fmt.Sprintf("任务完成: %s (%s, %d ms)", finalSnap.Title, finalSnap.ID, elapsed),
-				fmt.Sprintf("task_id=%s kind=%s last_stage=%q elapsed_ms=%d finished_at=%s\n%s", finalSnap.ID, finalSnap.Kind, lastStage, elapsed, finalSnap.FinishedAt, runtimeTelemetryLine()),
+				fmt.Sprintf("task_id=%s kind=%s last_stage=%q elapsed_ms=%d peak_rss_mb=%.1f processed_bytes=%d finished_at=%s\n%s",
+					finalSnap.ID, finalSnap.Kind, lastStage, elapsed, float64(finalSnap.PeakRSSBytes)/(1024*1024), finalSnap.ProcessedBytes, finalSnap.FinishedAt, runtimeTelemetryLine()),
 			)
 		}
 		mt.fireDone(finalSnap.Status)

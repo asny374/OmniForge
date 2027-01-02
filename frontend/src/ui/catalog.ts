@@ -149,6 +149,14 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     keywords: 'release notes changelog sha256 selinux wipe flash 发布说明 导出',
   },
   {
+    id: 'flash-templates',
+    title: '刷法命令模板与 TWRP 卡刷骨架（fastboot / fastbootd / TWRP）',
+    groupLabel: '移植看板',
+    zone: 'porting',
+    anchor: 'mod-flash-templates',
+    keywords: 'flash template fastboot fastbootd twrp update-binary updater-script mtk qualcomm ab 刷法 模板 骨架',
+  },
+  {
     id: 'dtbo-inspect',
     title: 'DTBO 设备树叠加表只读体检',
     groupLabel: '分区与镜像',

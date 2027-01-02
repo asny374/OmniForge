@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **第 4 阶段专业功能与工程化落地（REQ-10 / REQ-12 / E3 / E4）**：
+  - **REQ-10（导出 / 刷法模板）**：按 A/B、动态分区与平台（通用 / MTK / 高通）生成纯命令与占位符（`${super}`、`${vbmeta_system}` 等）的 fastboot/fastbootd 脚本（`.bat`/`.sh`）及 TWRP 卡刷骨架 ZIP（`META-INF/com/google/android/update-binary` + `updater-script`），不含教学文案。
+  - **REQ-12（大任务可观测性）**：为 `taskqueue` 新增 10 秒滑动窗口速率/ETA 跟踪器（`ProcessedBytes`、`TotalBytes`、`BytesPerSec`、`ETASeconds`、`PeakRSSBytes`），任务结束日志自动记录峰值内存与耗时；检查点支持 `processedOffset` 偏移持久化与 `CopyStreamResumable` 断点续读，并完成 4 GiB 模拟流单测验收。
+  - **E3（Wails 绑定一致性守护）**：新增 `internal/app/bindings_parity_test.go`，利用 Go AST 自动核对 `internal/app` 全部导出 RPC 方法与 `frontend/src/bridge/backend.ts` 中 `WailsServiceBinding` 的方法名与参数个数，消除 300+ 绑定手工维护漂移风险。
+  - **E4（巨型源文件拆分）**：按职责零改动拆分 `internal/core/porting/ops.go`（→ `ops.go` / `ops_patch.go` / `ops_vintf.go` / `ops_export.go`）、`internal/app/scheme_runner.go`（→ `scheme_runner.go` / `scheme_exec_steps.go` / `scheme_helpers.go`）与 `internal/app/porting_runner.go`（→ `porting_runner.go` / `porting_card_exec.go` / `porting_runner_helpers.go`）。
 - **第 3 阶段专业功能落地（REQ-05 / REQ-06 / REQ-08 / REQ-09 / REQ-11）**：
   - **REQ-05（VINTF / HAL 对齐 Diff）**：按 `(interface, instance, version, format)` 对齐供体与底包的 `manifest*.xml` / `compatibility_matrix*.xml`，标记 framework matrix 必需但目标缺失项、版本差异、仅供体/仅底包项；支持文件名/interface 过滤与最小 XML 文本 Diff（保留命名空间与属性顺序），写入前自动创建快照。
   - **REQ-06（症状-修法只读检索库）**：内置 13 条可检索移植经验索引（涵盖 `ro.product.mod_device`/5G-A、FOD 偏移、自动亮度曲线、`audio_policy_configuration.xml` 重复、HyperOS 强开 ADB、`/proc/bootprof` 触摸延迟、AOD/通知等），区分 `verified` / `unverified` / `存疑` 置信度，默认折叠且不主动弹窗，支持一键复制 Markdown 及点击检查项直达。

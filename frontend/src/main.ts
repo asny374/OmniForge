@@ -50,6 +50,8 @@ import type {
   DeviceLogAnalysis,
   EnforcingSwitchDiffPlan,
   ErofsAlgoReport,
+  FlashTemplateBundle,
+  FlashTemplateOptions,
   FstabConsistencyReport,
   KnowledgeSearchResult,
   DeviceLogStatus,
@@ -528,6 +530,15 @@ export class OmniForgeApp {
   public releaseNotesProOpen = false;
   public releaseNotesDraft: StructuredReleaseNotes | null = null;
   public releaseNotesBundle: ReleaseNotesExportBundle | null = null;
+  // Phase 4 state (REQ-10)
+  public flashTemplatesOpen = false;
+  public flashTemplateOpts: FlashTemplateOptions = {
+    ab: true,
+    dynamicPartitions: true,
+    vendor: 'generic',
+    includeWipe: false,
+  };
+  public flashTemplateBundle: FlashTemplateBundle | null = null;
   private portingLogs: LogEntry[] = [];
   private readonly portingAutoSaveTimers = new Map<string, number>();
   public tarTool = '';
@@ -2967,6 +2978,8 @@ export class OmniForgeApp {
       this.kbOpen = true;
     } else if (featureId === 'structured-release-notes') {
       this.releaseNotesProOpen = true;
+    } else if (featureId === 'flash-templates') {
+      this.flashTemplatesOpen = true;
     }
     if (featureId.startsWith('dyn:')) {
       this.featureSearchQuery = '';

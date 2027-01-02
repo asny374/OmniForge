@@ -130,7 +130,13 @@ export function renderLiveTaskBanner(tasks: TaskSnapshot[], kinds?: ReadonlySet<
               <span class="of-badge of-badge-global md3-mono">${t.percent.toFixed(0)}%</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:12px; opacity:0.9;">${esc(t.stageText)} · ${t.elapsedMs} ms</span>
+              <span style="font-size:12px; opacity:0.9;">${esc(t.stageText)}${
+                t.totalBytes && t.totalBytes > 0
+                  ? ` · ${formatBytes(t.processedBytes ?? 0)} / ${formatBytes(t.totalBytes)}${
+                      t.bytesPerSec && t.bytesPerSec > 0 ? ` · ${formatBytes(t.bytesPerSec)}/s` : ''
+                    }${t.etaSeconds && t.etaSeconds > 0 ? ` · ETA ${Math.ceil(t.etaSeconds)}s` : ''}`
+                  : ''
+              } · ${t.elapsedMs} ms</span>
               <button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-cancel-task="${esc(t.id)}">取消</button>
             </div>
           </div>

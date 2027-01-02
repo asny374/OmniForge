@@ -555,6 +555,21 @@ export interface ReleaseNotesExportBundle {
   json: string;
 }
 
+export interface FlashTemplateOptions {
+  ab: boolean;
+  dynamicPartitions: boolean;
+  vendor: 'generic' | 'mtk' | 'qualcomm';
+  includeWipe: boolean;
+}
+
+export interface FlashTemplateBundle {
+  options: FlashTemplateOptions;
+  fastbootBat: string;
+  fastbootSh: string;
+  twrpUpdateBinary: string;
+  twrpUpdaterScript: string;
+}
+
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
@@ -771,6 +786,11 @@ export interface TaskSnapshot {
   startedAt?: string;
   finishedAt?: string;
   elapsedMs: number;
+  processedBytes?: number;
+  totalBytes?: number;
+  bytesPerSec?: number;
+  etaSeconds?: number;
+  peakRssBytes?: number;
   resultData?: unknown;
   error?: PublicError;
 }

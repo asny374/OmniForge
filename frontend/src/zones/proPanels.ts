@@ -1320,3 +1320,127 @@ export function bindSchemeCommandConfirmModalEvents(app: OmniForgeApp, root: HTM
     await active.onConfirm(hashes);
   });
 }
+
+// REQ-10: Pure-command Flash Script & TWRP Skeleton Templates Card
+export function renderFlashTemplatesCard(app: OmniForgeApp): string {
+  if (!app.flashTemplatesOpen) return '';
+  const opts = app.flashTemplateOpts;
+  const bundle = app.flashTemplateBundle;
+  return `
+    <div class="md3-card" id="mod-flash-templates" style="margin:10px 0;">
+      <div class="md3-card-header">
+        <div>
+          <h3 class="md3-card-title">导出 / 刷法模板（纯命令与占位符）</h3>
+          <p class="md3-card-desc">按 A/B、动态分区与平台（通用 / MTK / 高通）生成 fastboot / fastbootd (.bat/.sh) 及 TWRP 卡刷骨架。</p>
+        </div>
+        <div class="of-super-controls">
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-flashtpl-action="generate">生成模板</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-flashtpl-action="export-twrp">导出 TWRP 骨架 ZIP</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-flashtpl-action="close">收起</button>
+        </div>
+      </div>
+
+      <div class="of-super-controls" style="margin-bottom:8px; flex-wrap:wrap;">
+        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer;">
+          <input type="checkbox" data-flashtpl-field="ab" ${opts.ab ? 'checked' : ''} /> A/B 分区
+        </label>
+        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer;">
+          <input type="checkbox" data-flashtpl-field="dynamicPartitions" ${opts.dynamicPartitions ? 'checked' : ''} /> 动态分区 (super / fastbootd)
+        </label>
+        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; cursor:pointer;">
+          <input type="checkbox" data-flashtpl-field="includeWipe" ${opts.includeWipe ? 'checked' : ''} /> 包含 fastboot -w
+        </label>
+        <select class="md3-input" style="width:140px; height:30px;" data-flashtpl-field="vendor">
+          <option value="generic" ${opts.vendor === 'generic' ? 'selected' : ''}>通用平台</option>
+          <option value="qualcomm" ${opts.vendor === 'qualcomm' ? 'selected' : ''}>高通 (Qualcomm)</option>
+          <option value="mtk" ${opts.vendor === 'mtk' ? 'selected' : ''}>联发科 (MTK)</option>
+        </select>
+      </div>
+
+      ${
+        bundle
+          ? `
+        <div class="of-grid-2" style="gap:8px;">
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <strong style="font-size:12px;">Windows fastboot (.bat)</strong>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-flashtpl-copy="bat">复制</button>
+            </div>
+            <textarea class="md3-input md3-mono" rows="7" readonly style="font-size:11px;">${esc(bundle.fastbootBat)}</textarea>
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <strong style="font-size:12px;">POSIX fastboot (.sh)</strong>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-flashtpl-copy="sh">复制</button>
+            </div>
+            <textarea class="md3-input md3-mono" rows="7" readonly style="font-size:11px;">${esc(bundle.fastbootSh)}</textarea>
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <strong style="font-size:12px;">TWRP update-binary</strong>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-flashtpl-copy="ub">复制</button>
+            </div>
+            <textarea class="md3-input md3-mono" rows="6" readonly style="font-size:11px;">${esc(bundle.twrpUpdateBinary)}</textarea>
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <strong style="font-size:12px;">TWRP updater-script</strong>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-flashtpl-copy="us">复制</button>
+            </div>
+            <textarea class="md3-input md3-mono" rows="6" readonly style="font-size:11px;">${esc(bundle.twrpUpdaterScript)}</textarea>
+          </div>
+        </div>`
+          : `<div class="of-setting-sub">勾选分区布局与平台后点击「生成模板」。</div>`
+      }
+    </div>
+  `;
+}
+
+export function bindFlashTemplatesEvents(app: OmniForgeApp, root: HTMLElement): void {
+  root.querySelector('[data-flashtpl-action="close"]')?.addEventListener('click', () => {
+    app.flashTemplatesOpen = false;
+    app.render();
+  });
+  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-flashtpl-field]').forEach((el) => {
+    el.addEventListener('change', () => {
+      const k = el.dataset.flashtplField;
+      if (k === 'ab') app.flashTemplateOpts.ab = (el as HTMLInputElement).checked;
+      else if (k === 'dynamicPartitions') app.flashTemplateOpts.dynamicPartitions = (el as HTMLInputElement).checked;
+      else if (k === 'includeWipe') app.flashTemplateOpts.includeWipe = (el as HTMLInputElement).checked;
+      else if (k === 'vendor') {
+        app.flashTemplateOpts.vendor = el.value === 'mtk' || el.value === 'qualcomm' ? el.value : 'generic';
+      }
+    });
+  });
+  root.querySelector('[data-flashtpl-action="generate"]')?.addEventListener('click', async () => {
+    const res = await Backend.generateFlashTemplates(app.flashTemplateOpts);
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    app.flashTemplateBundle = res.data;
+    app.render();
+  });
+  root.querySelector('[data-flashtpl-action="export-twrp"]')?.addEventListener('click', async () => {
+    const dir = await Backend.pickDirectoryDialog('选择 TWRP 骨架 ZIP 导出目录', app.unpackOutputRoot || '');
+    if (!dir.ok || !dir.data) return;
+    const dest = `${dir.data.replace(/[\\/]+$/, '')}/omniforge-twrp-skeleton.zip`;
+    const res = await Backend.exportTwrpSkeletonZip(app.flashTemplateOpts, dest);
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    app.showNotice(`已导出 TWRP 骨架 ZIP：${res.data}`);
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-flashtpl-copy]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const b = app.flashTemplateBundle;
+      if (!b) return;
+      const which = btn.dataset.flashtplCopy;
+      if (which === 'bat') copyText(app, b.fastbootBat, 'fastboot.bat');
+      else if (which === 'sh') copyText(app, b.fastbootSh, 'fastboot.sh');
+      else if (which === 'ub') copyText(app, b.twrpUpdateBinary, 'update-binary');
+      else if (which === 'us') copyText(app, b.twrpUpdaterScript, 'updater-script');
+    });
+  });
+}
