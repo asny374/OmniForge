@@ -22,6 +22,7 @@ const (
 	ToolAapt2      ExternalToolName = "aapt2"
 	ToolApksigner  ExternalToolName = "apksigner"
 	ToolZipalign   ExternalToolName = "zipalign"
+	ToolSecilc     ExternalToolName = "secilc"
 )
 
 // ExternalToolPaths mirrors the configured external tool paths from settings.PathsConfig.
@@ -31,6 +32,7 @@ type ExternalToolPaths struct {
 	Aapt2Path      string
 	ApksignerPath  string
 	ZipalignPath   string
+	SecilcPath     string
 }
 
 // ExternalToolStatus describes discovery status for one external binary.
@@ -87,6 +89,14 @@ var externalToolDefs = map[ExternalToolName]externalToolDef{
 		winNames:    []string{"zipalign.exe", "zipalign"},
 		unixNames:   []string{"zipalign"},
 		androidSDK:  true,
+	},
+	ToolSecilc: {
+		name:        ToolSecilc,
+		displayName: "secilc",
+		role:        "SELinux CIL 策略编译验证（Enforcing 闭环检查）",
+		winNames:    []string{"secilc.exe", "secilc"},
+		unixNames:   []string{"secilc"},
+		androidSDK:  false,
 	},
 }
 
@@ -213,6 +223,7 @@ func InspectExternalTools(paths ExternalToolPaths) []ExternalToolStatus {
 		{ToolAapt2, paths.Aapt2Path},
 		{ToolApksigner, paths.ApksignerPath},
 		{ToolZipalign, paths.ZipalignPath},
+		{ToolSecilc, paths.SecilcPath},
 	}
 	out := make([]ExternalToolStatus, 0, len(order))
 	for _, item := range order {

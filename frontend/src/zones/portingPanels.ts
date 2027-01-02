@@ -418,6 +418,35 @@ function renderPropMergePanel(app: OmniForgeApp, board: PortingBoard, card: Port
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-prop-dir="donor">选供体目录</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-prop-dir="base">选目标目录</button>
       </div>
+      ${(() => {
+        const presetRules = Array.isArray(cfg.presetRules)
+          ? (cfg.presetRules as Array<{
+              key?: string;
+              choice?: string;
+              customValue?: string;
+              requireValue?: boolean;
+              hint?: string;
+            }>)
+          : [];
+        if (presetRules.length === 0) return '';
+        return `<div style="margin-top:8px; padding:8px; border-radius:8px; background:var(--md-sys-color-surface-container-low); border:1px solid var(--of-border-subtle);">
+            <div style="font-size:12px; font-weight:600; margin-bottom:6px;">预填 Prop 规则（N13 · 同步修改工作树所有 .prop 中同名定义）</div>
+            ${presetRules
+              .map(
+                (pr, idx) => `
+              <div style="margin-bottom:6px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                  <code class="of-kanban-prop-key">${esc(pr.key || '')}</code>
+                  <span class="of-badge of-badge-project" style="font-size:10px;">${pr.requireValue ? '必填（留空报错）' : '可选'}</span>
+                </div>
+                ${pr.hint ? `<div class="of-setting-sub" style="font-size:11px; margin-top:2px;">${esc(pr.hint)}</div>` : ''}
+                <input type="text" class="md3-input md3-mono" style="width:100%; height:28px; margin-top:4px; font-size:12px;"
+                  data-porting-prop-preset-val="${idx}" value="${esc(pr.customValue || '')}" placeholder="输入目标自定义值…" />
+              </div>`,
+              )
+              .join('')}
+          </div>`;
+      })()}
       ${
         items.length > 0
           ? `<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:6px;">
@@ -1007,6 +1036,22 @@ export function bindPortingPanelEvents(app: OmniForgeApp, root: HTMLElement): vo
         items[idx] = { ...items[idx], choice: ch };
         card.config = { ...card.config, items };
       });
+    });
+  });
+
+  root.querySelectorAll<HTMLInputElement>('[data-porting-prop-preset-val]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const idx = Number(inp.dataset.portingPropPresetVal);
+      const cardId = app.portingSelectedCardId;
+      const active = app.getActivePortingBoard();
+      const card = active?.cards.find((c) => c.id === cardId);
+      if (!active || !card || !Array.isArray(card.config.presetRules)) return;
+      const rules = [...(card.config.presetRules as Array<Record<string, unknown>>)];
+      if (!rules[idx]) return;
+      rules[idx] = { ...rules[idx], customValue: inp.value };
+      card.config = { ...card.config, presetRules: rules };
+      app.markPortingBoardDirty(active.id);
+      app.schedulePortingAutoSave(active.id);
     });
   });
 

@@ -51,14 +51,22 @@ function renderFilePatchPanel(board: PortingBoard, card: PortingCard): string {
 
   return `
     <div class="of-kanban-panel">
-      <div class="of-kanban-panel-title">文件补丁规则（支持从供体复制 / 外部文件 / 文本替换 / 删除）</div>
+      <div class="of-kanban-panel-title">文件与目录补丁规则（供体复制 / 外部文件 / 文本替换 / 删文件 / 删目录 / 复制目录 / 跨区移动）</div>
       <div class="of-setting-sub" style="margin-top:4px;">默认目标工作树：<code>${esc(String(cfg.targetRoot || resolved.baseUnpacked || resolved.donorUnpacked || '未指定'))}</code></div>
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
         <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-add-patch="copy_from_donor">+ 供体复制</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-add-patch="copy_dir">+ 复制目录</button>
         <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-add-patch="copy_external">+ 外部替换</button>
         <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-add-patch="text_replace">+ 文本替换</button>
-        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-add-patch="delete_file">+ 删除文件</button>
-        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-insert-aon-tpl>+ 单功能移植模板 (AON 套路)</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-add-patch="delete_file">+ 删文件</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-add-patch="delete_dir">+ 删目录</button>
+        <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-add-patch="move">+ 移动</button>
+        <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-insert-aon-tpl>+ 单功能模板</button>
+        ${
+          cfg.searchHintFile
+            ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-search-worktree="${esc(String(cfg.searchHintFile))}">搜索 ${esc(String(cfg.searchHintFile))}</button>`
+            : ''
+        }
       </div>
       <div class="of-kanban-ext-list">
         ${
@@ -74,13 +82,19 @@ function renderFilePatchPanel(board: PortingBoard, card: PortingCard): string {
                 </div>
                 <input type="text" class="md3-input" style="width:100%; height:28px; margin-top:5px; font-size:12px;"
                   data-porting-patch-field="targetRel" data-porting-patch-idx="${idx}"
-                  placeholder="目标相对路径（如 etc/overlay/foo.apk）" value="${esc(r.targetRel || '')}" />
+                  placeholder="目标相对路径（如 etc/overlay/foo.apk 或 product/etc/displayconfig）" value="${esc(r.targetRel || '')}" />
                 ${
-                  r.op === 'copy_from_donor' || r.op === 'copy_external'
+                  r.op === 'copy_from_donor' || r.op === 'copy_external' || r.op === 'copy_dir' || r.op === 'move'
                     ? `<div style="display:flex; gap:5px; margin-top:4px;">
                         <input type="text" class="md3-input" style="flex:1; height:28px; font-size:12px;"
                           data-porting-patch-field="sourcePath" data-porting-patch-idx="${idx}"
-                          placeholder="${r.op === 'copy_from_donor' ? '供体相对路径（留空同目标）' : '外部文件绝对路径'}"
+                          placeholder="${
+                            r.op === 'copy_external'
+                              ? '外部文件绝对路径'
+                              : r.op === 'move'
+                                ? '工作树内源相对路径（如 system/bin/fbo）'
+                                : '供体相对路径（留空同目标）'
+                          }"
                           value="${esc(r.sourcePath || '')}" />
                         ${r.op === 'copy_external' ? `<button type="button" class="md3-btn md3-btn-outlined md3-btn-sm of-kanban-mini-btn" data-porting-patch-pick="${idx}">选文件</button>` : ''}
                       </div>`
@@ -351,13 +365,20 @@ function renderSELinuxPanel(app: OmniForgeApp, board: PortingBoard, card: Portin
           <input type="checkbox" data-porting-cfg-bool="permissive" ${permissive ? 'checked' : ''} />
           启用 Permissive（写入 permissive 标记与 cmdline 提示）
         </label>
+        <label style="display:flex; align-items:center; gap:6px; font-size:12px; margin-top:6px;">
+          <input type="checkbox" data-porting-cfg-bool="verifySecilc" ${Boolean(cfg.verifySecilc) ? 'checked' : ''} />
+          运行卡片时调用外部 <code>secilc</code> 编译验证 <code>plat_sepolicy.cil</code>（缺工具明说未验证）
+        </label>
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
-          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="policyPatchPath">附加导入外部策略文件 (.cil / .te)</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-selinux-verify-secilc>立即 secilc 编译验证</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-pick-cfg-file="policyPatchPath">附加导入外部策略文件 (.cil)</button>
         </div>
         ${policyPatchPath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px; word-break:break-all;">补丁文件：${esc(policyPatchPath)}</div>` : ''}
-        <label class="of-setting-sub" style="display:block; margin-top:6px;">自定义内联规则 (.te)：</label>
-        <textarea class="md3-input md3-mono" style="width:100%; height:64px; padding:6px 8px; margin-top:4px; font-size:11.5px;"
-          data-porting-cfg-text="inlineRules" placeholder="allow system_server vendor_file:file { read open };">${esc(inlineRules)}</textarea>
+        ${
+          inlineRules
+            ? `<div class="of-alert-warn" style="margin:6px 0 0; padding:6px 8px; font-size:11.5px;">旧版内联 .te 规则已停用（Android 开机仅加载编译后的 .cil），请清空或改用上方 avc denied 勾选写入 .cil。</div>`
+            : ''
+        }
       </div>
     </div>`;
 }
@@ -765,6 +786,54 @@ export function bindModifyOrOutputPanelEvents(app: OmniForgeApp, root: HTMLEleme
       card.subtitle = `${rules.length} 条文件补丁规则（含单功能移植套路）`;
     });
     app.showNotice('已插入单功能移植模板（APK + HAL 服务 + .so + init.rc + VINTF + 权限 XML），请按实际路径修改。');
+  });
+
+  root.querySelector<HTMLButtonElement>('[data-porting-search-worktree]')?.addEventListener('click', async (ev) => {
+    const fileName = (ev.currentTarget as HTMLButtonElement).dataset.portingSearchWorktree || '';
+    const active = app.getActivePortingBoard();
+    const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+    if (!active || !card || !fileName) return;
+    const resolved = resolveBoardInputPaths(active);
+    const workRoot = String(card.config?.targetRoot || resolved.baseUnpacked || resolved.donorUnpacked || '');
+    if (!workRoot) {
+      app.showError({ code: 'OF-1001', userMessage: '请先在输入列指定已解包工作树目录后再搜索同名文件。' });
+      return;
+    }
+    const res = await Backend.searchPortingWorkTreeFiles(workRoot, fileName);
+    if (res.error) return app.showError(res.error);
+    const hits = res.data ?? [];
+    if (hits.length === 0) {
+      app.showNotice(`在 ${workRoot} 中未找到同名文件 ${fileName}（请确认工作树目录或手动填写路径）。`);
+      return;
+    }
+    patchCardCfg((cfg) => {
+      const rules = [...((Array.isArray(cfg.rules) ? cfg.rules : []) as PortingFilePatchRule[])];
+      if (rules.length > 0) {
+        rules[0] = { ...rules[0], targetRel: hits[0] };
+      } else {
+        rules.push({ op: 'delete_file', targetRel: hits[0] });
+      }
+      cfg.rules = rules;
+    });
+    app.showNotice(`在工作树中找到 ${hits.length} 处 ${fileName}，已填入首条：${hits[0]}`);
+  });
+
+  root.querySelector('[data-selinux-verify-secilc]')?.addEventListener('click', async () => {
+    const active = app.getActivePortingBoard();
+    const card = active?.cards.find((c) => c.id === app.portingSelectedCardId);
+    if (!active || !card) return;
+    const resolved = resolveBoardInputPaths(active);
+    const workRoot = String(card.config?.targetRoot || resolved.baseUnpacked || resolved.donorUnpacked || '');
+    const relPath = String(card.config?.targetPolicyRelPath || 'etc/selinux/plat_sepolicy.cil');
+    const res = await Backend.verifySELinuxPolicyWithSecilc(workRoot, relPath);
+    if (res.error) return app.showError(res.error);
+    if (res.data) {
+      if (res.data.verified) {
+        app.showNotice(res.data.message);
+      } else {
+        app.showError({ code: res.data.toolFound ? 'OF-5002' : 'OF-5001', userMessage: res.data.message });
+      }
+    }
   });
 
   root.querySelectorAll<HTMLButtonElement>('[data-porting-patch-remove]').forEach((btn) => {

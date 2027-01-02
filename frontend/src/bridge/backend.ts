@@ -80,6 +80,9 @@ import type {
   PortingInputInspection,
   PortingPartitionDecisionPlan,
   PortingPropMergeReport,
+  PortingPreset,
+  PortingPresetApplyResult,
+  PortingDependencyAutofillPlan,
   PortingRecipeDiffPreview,
   PortingRecipeExportResult,
   PortingSnapshotManifest,
@@ -115,6 +118,7 @@ import type {
   SELinuxPatchApplyResult,
   SELinuxPatchPreview,
   SELinuxPatchRequest,
+  SELinuxSecilcResult,
   SELinuxPolicyExtract,
   SemanticReplaceResult,
   StagedUpdate,
@@ -714,6 +718,22 @@ interface WailsServiceBinding {
     autoUnpack: boolean,
     outputRoot: string,
   ): Promise<ApiResponse<string>>;
+  ListPortingPresets(): Promise<ApiResponse<PortingPreset[]>>;
+  ApplyPortingPresetsToBoard(boardID: string, presetIDs: string[]): Promise<ApiResponse<PortingPresetApplyResult>>;
+  SearchPortingWorkTreeFiles(rootDir: string, fileName: string): Promise<ApiResponse<string[]>>;
+  InspectPartitionSharedBlocks(imagePath: string): Promise<ApiResponse<QuickImageSummary>>;
+  BuildPortingDependencyAutofill(
+    targetRoot: string,
+    donorRoot: string,
+    specificRelPaths: string[],
+  ): Promise<ApiResponse<PortingDependencyAutofillPlan>>;
+  ApplyPortingDependencyAutofillToBoard(
+    boardID: string,
+    targetRoot: string,
+    donorRoot: string,
+    specificRelPaths: string[],
+  ): Promise<ApiResponse<PortingDependencyAutofillPlan>>;
+  VerifySELinuxPolicyWithSecilc(workTreeRoot: string, targetRelPath: string): Promise<ApiResponse<SELinuxSecilcResult>>;
 }
 
 interface WailsRuntime {
@@ -1359,6 +1379,22 @@ export const Backend = {
   discoverSELinuxPolicyFiles: (workTreeRoot: string) => getService().DiscoverSELinuxPolicyFiles(workTreeRoot),
   previewSELinuxPolicyPatch: (req: SELinuxPatchRequest) => getService().PreviewSELinuxPolicyPatch(req),
   applySELinuxPolicyPatch: (req: SELinuxPatchRequest) => getService().ApplySELinuxPolicyPatch(req),
+  verifySELinuxPolicyWithSecilc: (workTreeRoot: string, targetRelPath: string) =>
+    getService().VerifySELinuxPolicyWithSecilc(workTreeRoot, targetRelPath),
+  listPortingPresets: () => getService().ListPortingPresets(),
+  applyPortingPresetsToBoard: (boardID: string, presetIDs: string[]) =>
+    getService().ApplyPortingPresetsToBoard(boardID, presetIDs),
+  searchPortingWorkTreeFiles: (rootDir: string, fileName: string) =>
+    getService().SearchPortingWorkTreeFiles(rootDir, fileName),
+  inspectPartitionSharedBlocks: (imagePath: string) => getService().InspectPartitionSharedBlocks(imagePath),
+  buildPortingDependencyAutofill: (targetRoot: string, donorRoot: string, specificRelPaths: string[]) =>
+    getService().BuildPortingDependencyAutofill(targetRoot, donorRoot, specificRelPaths),
+  applyPortingDependencyAutofillToBoard: (
+    boardID: string,
+    targetRoot: string,
+    donorRoot: string,
+    specificRelPaths: string[],
+  ) => getService().ApplyPortingDependencyAutofillToBoard(boardID, targetRoot, donorRoot, specificRelPaths),
 
   onFileDropped(cb: (data: DroppedFileAnalysis) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};

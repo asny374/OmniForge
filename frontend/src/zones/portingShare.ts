@@ -411,20 +411,22 @@ export function renderPortingShareModalHtml(app: OmniForgeApp): string {
 
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                   <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-recipe-preview>解析并预览差异</button>
-                  ${
-                    preview
-                      ? preview.kind === 'card'
-                        ? `<select class="md3-select" style="height:32px;" data-porting-import-target-col>
+                  ${(() => {
+                    const enabledScripts = (preview?.scriptWarnings ?? []).filter((s) => s.enabled);
+                    const needsScriptConfirm = enabledScripts.length > 0 && !app.portingImportScriptConfirmed;
+                    if (!preview) return '';
+                    if (preview.kind === 'card') {
+                      return `<select class="md3-select" style="height:32px;" data-porting-import-target-col>
                             ${PORTING_COLUMNS.map(
                               (col) =>
                                 `<option value="${col.id}" ${col.id === app.portingImportTargetCol ? 'selected' : ''}>插入到：${esc(col.label)}列</option>`,
                             ).join('')}
                           </select>
-                          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-recipe-confirm-card ${active ? '' : 'disabled'}>确认导入单卡到当前看板</button>
-                          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-recipe-confirm-board>或作为新看板打开</button>`
-                        : `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-recipe-confirm-board>确认导入为新看板（Fork 副本）</button>`
-                      : ''
-                  }
+                          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-recipe-confirm-card ${active && !needsScriptConfirm ? '' : 'disabled'}>确认导入单卡到当前看板</button>
+                          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-recipe-confirm-board ${needsScriptConfirm ? 'disabled' : ''}>或作为新看板打开</button>`;
+                    }
+                    return `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-porting-recipe-confirm-board ${needsScriptConfirm ? 'disabled' : ''}>确认导入为新看板（Fork 副本）</button>`;
+                  })()}
                 </div>
 
                 ${
@@ -444,6 +446,30 @@ export function renderPortingShareModalHtml(app: OmniForgeApp): string {
                           <div><strong>配置变更 (${preview.modifiedCards.length})</strong><div>${preview.modifiedCards.length ? preview.modifiedCards.map((x) => `<div>~ ${esc(x)}</div>`).join('') : '<span class="of-setting-sub">无</span>'}</div></div>
                           <div><strong>相对当前减少 (${preview.removedCards.length})</strong><div>${preview.removedCards.length ? preview.removedCards.map((x) => `<div>- ${esc(x)}</div>`).join('') : '<span class="of-setting-sub">无</span>'}</div></div>
                         </div>
+                        ${
+                          (preview.scriptWarnings?.length ?? 0) > 0
+                            ? `<div class="of-alert-error" style="margin:0; padding:10px;">
+                                <strong>安全警告（N9）：该配方包含 ${preview.scriptWarnings!.length} 张自定义脚本卡片，请逐字审阅命令内容！</strong>
+                                ${preview
+                                  .scriptWarnings!.map(
+                                    (sw) => `
+                                  <div style="margin-top:6px;">
+                                    <div><strong>${esc(sw.cardTitle)}</strong>（${sw.enabled ? '已启用' : '默认禁用'}）</div>
+                                    <pre class="md3-mono" style="margin:4px 0 0; padding:6px 8px; border-radius:6px; background:rgba(0,0,0,0.25); font-size:11px; white-space:pre-wrap; word-break:break-all;">${esc(sw.command || '(空命令)')}</pre>
+                                  </div>`,
+                                  )
+                                  .join('')}
+                                ${
+                                  preview.scriptWarnings!.some((s) => s.enabled)
+                                    ? `<label style="display:flex; align-items:center; gap:6px; margin-top:8px; cursor:pointer; font-weight:600;">
+                                        <input type="checkbox" data-porting-recipe-confirm-script ${app.portingImportScriptConfirmed ? 'checked' : ''} />
+                                        我已逐字审阅上述已启用自定义脚本的命令内容，确认导入
+                                      </label>`
+                                    : ''
+                                }
+                              </div>`
+                            : ''
+                        }
                         ${
                           preview.pathsToReselect.length > 0
                             ? `<div class="of-alert-info" style="margin:0;">
@@ -754,8 +780,14 @@ export function bindPortingShareModalEvents(app: OmniForgeApp, root: HTMLElement
     }
     app.portingImportPreview = res.data;
     app.portingImportPreviewRawText = requestedRaw;
+    app.portingImportScriptConfirmed = false;
     app.render();
   };
+
+  root.querySelector<HTMLInputElement>('[data-porting-recipe-confirm-script]')?.addEventListener('change', (ev) => {
+    app.portingImportScriptConfirmed = (ev.currentTarget as HTMLInputElement).checked;
+    app.render();
+  });
 
   root.querySelector('[data-porting-recipe-pick-file]')?.addEventListener('click', async () => {
     const res = await Backend.pickPortingRecipeFile();

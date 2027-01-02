@@ -354,3 +354,196 @@ func encodeFooter(footer Footer) [footerSize]byte {
 func roundAVBBlock(size int64) int64 {
 	return (size + avbRawBlockBytes - 1) &^ (avbRawBlockBytes - 1)
 }
+
+// AddHashFooterRequest configures `avbtool add_hash_footer`-style signing for a raw partition image
+// (such as MTK custom boot.img) without requiring a pre-existing signed footer template.
+type AddHashFooterRequest struct {
+	ImagePath     string
+	PartitionName string
+	PartitionSize int64 // Must match target device partition size in bytes (>0, multiple of 4096)
+	KeyPath       string
+	KeySHA256     string
+	OutputPath    string
+	Props         map[string]string // Optional AVB prop descriptors, e.g. com.android.build.boot.*
+}
+
+func buildPropDescriptorBytes(key, value string) []byte {
+	kBytes := []byte(key)
+	vBytes := []byte(value)
+	bodyLen := 16 + len(kBytes) + 1 + len(vBytes) + 1
+	padded := (bodyLen + 7) &^ 7
+	desc := make([]byte, 16+padded)
+	binary.BigEndian.PutUint64(desc[0:], 0) // AVB_DESCRIPTOR_TAG_PROPERTY
+	binary.BigEndian.PutUint64(desc[8:], uint64(padded))
+	binary.BigEndian.PutUint64(desc[16:], uint64(len(kBytes)))
+	binary.BigEndian.PutUint64(desc[24:], uint64(len(vBytes)))
+	pos := 32
+	pos += copy(desc[pos:], kBytes)
+	pos++ // NUL terminator
+	copy(desc[pos:], vBytes)
+	return desc
+}
+
+func buildHashDescriptorBytes(partition string, imageSize uint64, salt, digest []byte) []byte {
+	bodyLen := 116 + len(partition) + len(salt) + len(digest)
+	padded := (bodyLen + 7) &^ 7
+	desc := make([]byte, 16+padded)
+	binary.BigEndian.PutUint64(desc[0:], 2) // AVB_DESCRIPTOR_TAG_HASH
+	binary.BigEndian.PutUint64(desc[8:], uint64(padded))
+	binary.BigEndian.PutUint64(desc[16:], imageSize)
+	copy(desc[24:], "sha256")
+	binary.BigEndian.PutUint32(desc[56:], uint32(len(partition)))
+	binary.BigEndian.PutUint32(desc[60:], uint32(len(salt)))
+	binary.BigEndian.PutUint32(desc[64:], uint32(len(digest)))
+	pos := 132
+	pos += copy(desc[pos:], partition)
+	pos += copy(desc[pos:], salt)
+	copy(desc[pos:], digest)
+	return desc
+}
+
+// AddHashFooter builds and signs an AVB2 hash footer for a raw boot/partition image with the
+// exact caller-specified PartitionSize and optional AVB property descriptors.
+func AddHashFooter(ctx context.Context, req AddHashFooterRequest, progress func(float64, string)) (SignResult, error) {
+	if progress == nil {
+		progress = func(float64, string) {}
+	}
+	if req.PartitionName == "" {
+		return SignResult{}, apperr.New(apperr.CodeInvalidPath, "请指定 AVB hash footer 分区名称（如 boot）。", "")
+	}
+	if req.PartitionSize <= 0 || req.PartitionSize%avbRawBlockBytes != 0 {
+		return SignResult{}, apperr.New(apperr.CodeInvalidPath, "boot AVB hash footer 必须指定目标机原厂分区精确大小（大于 0 且为 4096 字节整数倍）。", fmt.Sprintf("partitionSize=%d", req.PartitionSize))
+	}
+	key, err := selectedSigningKey(req.KeyPath, req.KeySHA256)
+	if err != nil {
+		return SignResult{}, err
+	}
+	defer clearPrivateKey(key.private)
+
+	payloadData, err := os.ReadFile(req.ImagePath)
+	if err != nil {
+		return SignResult{}, apperr.Wrap(apperr.CodeFileNotFound, "无法读取待签名的分区镜像。", req.ImagePath, err)
+	}
+	if len(payloadData) == 0 {
+		return SignResult{}, apperr.New(apperr.CodeInvalidPath, "待签名的分区镜像为空。", req.ImagePath)
+	}
+	origSize := int64(len(payloadData))
+	vbOffset := roundAVBBlock(origSize)
+	if vbOffset+2*avbRawBlockBytes > req.PartitionSize {
+		return SignResult{}, apperr.New(apperr.CodeAVBSignFailed, fmt.Sprintf("镜像大小（%d 字节）加上 AVB Footer 超过指定分区大小（%d 字节）。", origSize, req.PartitionSize), req.ImagePath)
+	}
+
+	progress(20, "正在计算分区内容 SHA-256 与构建 AVB 描述符")
+	// Deterministic 32-byte salt derived from partition name + payload digest so signing is reproducible.
+	pSum := sha256.Sum256(payloadData)
+	saltSum := sha256.Sum256(append([]byte(req.PartitionName+":"), pSum[:]...))
+	salt := saltSum[:16]
+
+	h := sha256.New()
+	h.Write(salt)
+	h.Write(payloadData)
+	digest := h.Sum(nil)
+
+	var descs []byte
+	descs = append(descs, buildHashDescriptorBytes(req.PartitionName, uint64(origSize), salt, digest)...)
+	if len(req.Props) > 0 {
+		keys := make([]string, 0, len(req.Props))
+		for k := range req.Props {
+			if k != "" && req.Props[k] != "" {
+				keys = append(keys, k)
+			}
+		}
+		for i := 0; i < len(keys); i++ {
+			for j := i + 1; j < len(keys); j++ {
+				if keys[j] < keys[i] {
+					keys[i], keys[j] = keys[j], keys[i]
+				}
+			}
+		}
+		for _, k := range keys {
+			descs = append(descs, buildPropDescriptorBytes(k, req.Props[k])...)
+		}
+	}
+
+	auxLen := (len(descs) + 63) &^ 63
+	unsigned := make([]byte, 256+auxLen)
+	copy(unsigned[0:4], "AVB0")
+	binary.BigEndian.PutUint32(unsigned[4:8], 1)
+	binary.BigEndian.PutUint64(unsigned[20:28], uint64(auxLen))
+	binary.BigEndian.PutUint64(unsigned[104:112], uint64(len(descs)))
+	copy(unsigned[256:], descs)
+
+	tmpUnsigned := req.OutputPath + ".vbmeta.unsigned"
+	tmpSigned := req.OutputPath + ".vbmeta.signed"
+	defer os.Remove(tmpUnsigned)
+	defer os.Remove(tmpSigned)
+	if err := os.WriteFile(tmpUnsigned, unsigned, 0o600); err != nil {
+		return SignResult{}, apperr.Wrap(apperr.CodeAVBSignFailed, "无法写入临时未签名 VBMeta。", tmpUnsigned, err)
+	}
+	progress(45, "正在使用自备密钥签名 AVB VBMeta 块")
+	signRes, err := SignStandalone(ctx, tmpUnsigned, req.KeyPath, req.KeySHA256, tmpSigned, nil)
+	if err != nil {
+		return SignResult{}, err
+	}
+	vbBytes, err := os.ReadFile(tmpSigned)
+	if err != nil {
+		return SignResult{}, err
+	}
+	vbBlockLen := roundAVBBlock(int64(len(vbBytes)))
+	if vbOffset+vbBlockLen+avbRawBlockBytes > req.PartitionSize {
+		return SignResult{}, apperr.New(apperr.CodeAVBSignFailed, fmt.Sprintf("签名后总大小（%d 字节）超过指定分区容量（%d 字节）。", vbOffset+vbBlockLen+avbRawBlockBytes, req.PartitionSize), req.OutputPath)
+	}
+
+	progress(75, "正在组装带 AVB Hash Footer 的分区镜像")
+	outF, err := os.OpenFile(req.OutputPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
+	if err != nil {
+		return SignResult{}, apperr.Wrap(apperr.CodeAVBSignFailed, "无法创建带 Footer 的输出镜像。", req.OutputPath, err)
+	}
+	success := false
+	defer func() {
+		_ = outF.Close()
+		if !success {
+			_ = os.Remove(req.OutputPath)
+		}
+	}()
+	if err := outF.Truncate(req.PartitionSize); err != nil {
+		return SignResult{}, err
+	}
+	if _, err := outF.WriteAt(payloadData, 0); err != nil {
+		return SignResult{}, err
+	}
+	if _, err := outF.WriteAt(vbBytes, vbOffset); err != nil {
+		return SignResult{}, err
+	}
+	footer := Footer{
+		OriginalBytes: uint64(origSize),
+		VBMetaOffset:  uint64(vbOffset),
+		VBMetaBytes:   uint64(len(vbBytes)),
+	}
+	encFooter := encodeFooter(footer)
+	if _, err := outF.WriteAt(encFooter[:], req.PartitionSize-footerSize); err != nil {
+		return SignResult{}, err
+	}
+	if err := outF.Sync(); err != nil {
+		return SignResult{}, err
+	}
+	if err := outF.Close(); err != nil {
+		return SignResult{}, err
+	}
+	success = true
+
+	progress(95, "正在回读校验已签名的 AVB Hash Footer")
+	insp, err := InspectImage(ctx, req.OutputPath)
+	if err != nil || insp.Metadata == nil || insp.Metadata.SignatureStatus != "valid" {
+		_ = os.Remove(req.OutputPath)
+		return SignResult{}, apperr.Wrap(apperr.CodeAVBSignFailed, "已生成的 AVB Hash Footer 回读校验未通过。", req.OutputPath, err)
+	}
+	signRes.ImageBytes = req.PartitionSize
+	if finalBytes, rErr := os.ReadFile(req.OutputPath); rErr == nil {
+		fSum := sha256.Sum256(finalBytes)
+		signRes.ImageSHA256 = fmt.Sprintf("%x", fSum[:])
+	}
+	signRes.After = *insp.Metadata
+	progress(100, "boot AVB Hash Footer 签名完成")
+	return signRes, nil
+}

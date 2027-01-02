@@ -18,10 +18,10 @@ func TestBatch1ExternalToolConfigAndMissingToolGuards(t *testing.T) {
 	}
 	defer svc.Shutdown(context.Background())
 
-	// 1. InspectExternalTools returns all 4 tools cleanly.
+	// 1. InspectExternalTools returns all 5 tools cleanly (magiskboot, aapt2, apksigner, zipalign, secilc).
 	insp := svc.InspectExternalTools()
-	if !insp.OK || len(insp.Data) != 4 {
-		t.Fatalf("expected 4 external tools, got %+v", insp)
+	if !insp.OK || len(insp.Data) != 5 {
+		t.Fatalf("expected 5 external tools, got %+v", insp)
 	}
 
 	// 2. Explicit broken magiskboot path in Settings must cause UnpackBootImageWithEngine("magiskboot")

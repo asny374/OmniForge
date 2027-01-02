@@ -1,6 +1,8 @@
 package devicelog
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 
 	"omniforge/internal/core/apperr"
 	"omniforge/internal/core/safepath"
+	"omniforge/internal/core/toolset"
 )
 
 // SELinuxPatchPreview summarizes a dry-run diff preview before modifying a policy file.
@@ -283,4 +286,79 @@ func splitNonEmptyTrailing(s string) []string {
 	}
 	s = strings.TrimSuffix(s, "\n")
 	return strings.Split(s, "\n")
+}
+
+// SELinuxSecilcResult reports the outcome of running external `secilc` to compile-verify a .cil policy file.
+// When `secilc` is missing, ToolFound=false and Verified=false (NEVER reports verified when unverified).
+type SELinuxSecilcResult struct {
+	ToolFound  bool   `json:"toolFound"`
+	ToolPath   string `json:"toolPath,omitempty"`
+	Verified   bool   `json:"verified"`
+	PolicyPath string `json:"policyPath"`
+	Message    string `json:"message"`
+	Output     string `json:"output,omitempty"`
+}
+
+// VerifySELinuxWithSecilc compiles cilFilePath with external `secilc` into a temporary policy binary.
+// If secilc is absent, it returns ToolFound=false, Verified=false with an explicit placement hint (never fake success).
+// If secilc fails, it returns ToolFound=true, Verified=false with compiler stderr output identifying the failing rule/line.
+func VerifySELinuxWithSecilc(ctx context.Context, configuredSecilcPath, toolsWorkDir, cilFilePath string) (SELinuxSecilcResult, error) {
+	cleanCIL := filepath.Clean(strings.TrimSpace(cilFilePath))
+	if cleanCIL == "" || cleanCIL == "." {
+		return SELinuxSecilcResult{}, apperr.New(apperr.CodeInvalidPath, "未指定待验证的 .cil 策略文件路径。", "")
+	}
+	if st, err := os.Stat(cleanCIL); err != nil || st.IsDir() {
+		return SELinuxSecilcResult{}, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("待验证的 SELinux 策略文件不存在：%s", cleanCIL), cleanCIL, err)
+	}
+	status, resolveErr := toolset.ResolveExternalTool(toolset.ToolSecilc, configuredSecilcPath, toolsWorkDir)
+	if resolveErr != nil || !status.Found {
+		msg := "未找到外部 secilc 工具，未执行编译验证（不代表策略语法正确）。"
+		if status.Hint != "" {
+			msg += status.Hint
+		}
+		return SELinuxSecilcResult{
+			ToolFound:  false,
+			Verified:   false,
+			PolicyPath: cleanCIL,
+			Message:    msg,
+		}, nil
+	}
+
+	tmpDir, err := os.MkdirTemp("", "omniforge-secilc-*")
+	if err != nil {
+		return SELinuxSecilcResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "创建 secilc 临时输出目录失败。", "", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	outPolicy := filepath.Join(tmpDir, "sepolicy.bin")
+
+	cmd, err := toolset.BuildExternalToolCommand(ctx, status.Path, "-o", outPolicy, cleanCIL)
+	if err != nil {
+		return SELinuxSecilcResult{}, err
+	}
+	cmd.Dir = filepath.Dir(cleanCIL)
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	if runErr := cmd.Run(); runErr != nil {
+		outStr := strings.TrimSpace(buf.String())
+		if outStr == "" {
+			outStr = runErr.Error()
+		}
+		return SELinuxSecilcResult{
+			ToolFound:  true,
+			ToolPath:   status.Path,
+			Verified:   false,
+			PolicyPath: cleanCIL,
+			Message:    fmt.Sprintf("secilc 编译失败，请检查报错规则与行号：%s", outStr),
+			Output:     outStr,
+		}, nil
+	}
+	return SELinuxSecilcResult{
+		ToolFound:  true,
+		ToolPath:   status.Path,
+		Verified:   true,
+		PolicyPath: cleanCIL,
+		Message:    fmt.Sprintf("secilc 编译验证通过：%s", filepath.Base(cleanCIL)),
+		Output:     strings.TrimSpace(buf.String()),
+	}, nil
 }

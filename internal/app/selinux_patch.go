@@ -155,13 +155,19 @@ func (s *Service) ApplySELinuxPolicyPatch(req SELinuxPatchRequest) Response[SELi
 		return errResp[SELinuxPatchApplyResult](s.logger, "selinux", apperr.Wrap(apperr.CodeStateSaveFailed, "创建 SELinux 策略目录失败。", prev.TargetAbsPath, err))
 	}
 	if err := safepath.WriteFileInRoot(cleanRoot, prev.TargetAbsPath, []byte(prev.PatchedContent), 0o644); err != nil {
-		_ = s.portingSnaps.RevertPending(snap, []string{prev.TargetAbsPath})
-		return errResp[SELinuxPatchApplyResult](s.logger, "selinux", apperr.Wrap(apperr.CodeStateSaveFailed, "写入 SELinux 策略文件失败。", prev.TargetAbsPath, err))
+		if undoErr := s.portingSnaps.RevertPending(snap, []string{cleanRoot}); undoErr != nil {
+			return errResp[SELinuxPatchApplyResult](s.logger, "selinux", apperr.Wrap(apperr.CodeStateSaveFailed,
+				"写入 SELinux 策略文件失败，且自动回滚也未成功，请立即检查目标文件与快照目录。", prev.TargetAbsPath, fmt.Errorf("%w; rollback: %v", err, undoErr)))
+		}
+		return errResp[SELinuxPatchApplyResult](s.logger, "selinux", apperr.Wrap(apperr.CodeStateSaveFailed, "写入 SELinux 策略文件失败，已自动回滚到写入前状态。", prev.TargetAbsPath, err))
 	}
 	snap.Summary = fmt.Sprintf("写入 %d 条 SELinux (%s) 规则到 %s", prev.AddedCount, prev.Format, prev.TargetRelPath)
 	if cErr := s.portingSnaps.Commit(snap); cErr != nil {
-		_ = s.portingSnaps.RevertPending(snap, []string{prev.TargetAbsPath})
-		return errResp[SELinuxPatchApplyResult](s.logger, "selinux", apperr.Wrap(apperr.CodeStateSaveFailed, "提交 SELinux 策略快照失败，已自动回滚。", prev.TargetAbsPath, cErr))
+		if undoErr := s.portingSnaps.RevertPending(snap, []string{cleanRoot}); undoErr != nil {
+			return errResp[SELinuxPatchApplyResult](s.logger, "selinux", apperr.Wrap(apperr.CodeStateSaveFailed,
+				"提交 SELinux 策略快照失败，且自动回滚未完成，请立即检查目标文件。", prev.TargetAbsPath, fmt.Errorf("%w; rollback: %v", cErr, undoErr)))
+		}
+		return errResp[SELinuxPatchApplyResult](s.logger, "selinux", apperr.Wrap(apperr.CodeStateSaveFailed, "提交 SELinux 策略快照失败，已自动回滚并还原原策略文件。", prev.TargetAbsPath, cErr))
 	}
 
 	s.logger.Info("selinux", fmt.Sprintf("已写入 %d 条 SELinux %s 规则到 %s（快照 %s）", prev.AddedCount, prev.Format, prev.TargetRelPath, snap.ID), prev.TargetAbsPath)
@@ -176,4 +182,31 @@ func (s *Service) ApplySELinuxPolicyPatch(req SELinuxPatchRequest) Response[SELi
 		DiffText:              prev.DiffText,
 		Disclaimer:            prev.Disclaimer,
 	})
+}
+
+// VerifySELinuxPolicyWithSecilc runs external secilc to compile-verify a target .cil policy inside workTreeRoot.
+// Never reports verified when secilc is absent.
+func (s *Service) VerifySELinuxPolicyWithSecilc(workTreeRoot, targetRelPath string) Response[devicelog.SELinuxSecilcResult] {
+	cleanRoot := filepath.Clean(strings.TrimSpace(workTreeRoot))
+	if cleanRoot == "" || cleanRoot == "." {
+		return errResp[devicelog.SELinuxSecilcResult](s.logger, "selinux", apperr.New(apperr.CodeInvalidPath, "请先选择目标已解包工作树目录。", ""))
+	}
+	rel := strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(targetRelPath), "\\", "/"), "/")
+	if rel == "" {
+		rel = "etc/selinux/plat_sepolicy.cil"
+	}
+	relOS := filepath.FromSlash(rel)
+	if strings.Contains(rel, "..") || strings.Contains(rel, ":") || !filepath.IsLocal(relOS) {
+		return errResp[devicelog.SELinuxSecilcResult](s.logger, "selinux", apperr.New(apperr.CodeInvalidPath, "目标策略文件相对路径非法。", targetRelPath))
+	}
+	absPath := filepath.Join(cleanRoot, relOS)
+	if err := safepath.EnsureSafeTarget(cleanRoot, absPath); err != nil {
+		return errResp[devicelog.SELinuxSecilcResult](s.logger, "selinux", err)
+	}
+	ext := s.externalToolPaths()
+	res, err := devicelog.VerifySELinuxWithSecilc(context.Background(), ext.SecilcPath, ext.ToolsWorkDir, absPath)
+	if err != nil {
+		return errResp[devicelog.SELinuxSecilcResult](s.logger, "selinux", err)
+	}
+	return okResp(res)
 }

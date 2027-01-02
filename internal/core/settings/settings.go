@@ -93,6 +93,7 @@ type PathsConfig struct {
 	Aapt2Path          string `yaml:"aapt2_path,omitempty" json:"aapt2Path,omitempty"`
 	ApksignerPath      string `yaml:"apksigner_path,omitempty" json:"apksignerPath,omitempty"`
 	ZipalignPath       string `yaml:"zipalign_path,omitempty" json:"zipalignPath,omitempty"`
+	SecilcPath         string `yaml:"secilc_path,omitempty" json:"secilcPath,omitempty"`
 }
 
 // UpdatesConfig stores application update checking preferences.

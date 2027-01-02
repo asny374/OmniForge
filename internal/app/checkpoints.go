@@ -234,6 +234,7 @@ func (s *Service) resumePayloadExtractCheckpoint(cp *checkpoint.TaskCheckpoint, 
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	xzTool, _ := cp.Params["xzToolPath"].(string)
+	allowIncremental, _ := cp.Params["allowIncremental"].(bool)
 
 	// Re-inspect the current input payload BEFORE trusting any previously extracted partition
 	// so swapping a different firmware package into InputPath can NEVER mix partitions across packages.
@@ -355,7 +356,8 @@ func (s *Service) resumePayloadExtractCheckpoint(cp *checkpoint.TaskCheckpoint, 
 		if len(remaining) > 0 {
 			rep.Report(5, fmt.Sprintf("断点续做：已验证跳过 %d 个已完成分区，继续提取剩余 %d 个分区", len(skipMap), len(remaining)))
 			subRes, eErr := payload.ExtractPartitions(ctx, cp.InputPath, remaining, cp.OutputDir, payload.ExtractOptions{
-				XZToolPath: strings.TrimSpace(xzTool),
+				XZToolPath:       strings.TrimSpace(xzTool),
+				AllowIncremental: allowIncremental,
 				OnPartitionDone: func(p payload.ExtractedPartition) {
 					if _, mErr := s.checkpoints.MarkStep(cp.ID, p.Name, func(st *checkpoint.StepRecord) {
 						st.Status = checkpoint.StepCompleted

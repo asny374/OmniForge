@@ -50,25 +50,36 @@ type RecipeExportResult struct {
 	Board     *Board        `json:"board,omitempty"`
 }
 
+// RecipeScriptWarning explicitly surfaces any custom script card and its command text
+// during shared recipe import preview so users review commands before importing or running.
+type RecipeScriptWarning struct {
+	CardTitle string `json:"cardTitle"`
+	Column    string `json:"column"`
+	Enabled   bool   `json:"enabled"`
+	Command   string `json:"command"`
+	WorkDir   string `json:"workDir,omitempty"`
+}
+
 // RecipeDiffPreview summarizes changes before importing a shared recipe into the workspace.
 type RecipeDiffPreview struct {
-	Kind            string   `json:"kind"` // "board" | "card"
-	SchemaVersion   int      `json:"schemaVersion"`
-	RecipeName      string   `json:"recipeName"`
-	PortType        PortType `json:"portType"`
-	Author          string   `json:"author,omitempty"`
-	Version         int      `json:"version"`
-	ChangeSummary   string   `json:"changeSummary,omitempty"`
-	ChangeLog       []string `json:"changeLog,omitempty"`
-	DonorModel      string   `json:"donorModel,omitempty"`
-	TargetModel     string   `json:"targetModel,omitempty"`
-	CardCount       int      `json:"cardCount"`
-	AddedCards      []string `json:"addedCards"`
-	RemovedCards    []string `json:"removedCards"`
-	ModifiedCards   []string `json:"modifiedCards"`
-	OrderChanged    bool     `json:"orderChanged"`
-	PathsToReselect []string `json:"pathsToReselect"`
-	Warnings        []string `json:"warnings"`
+	Kind            string                `json:"kind"` // "board" | "card"
+	SchemaVersion   int                   `json:"schemaVersion"`
+	RecipeName      string                `json:"recipeName"`
+	PortType        PortType              `json:"portType"`
+	Author          string                `json:"author,omitempty"`
+	Version         int                   `json:"version"`
+	ChangeSummary   string                `json:"changeSummary,omitempty"`
+	ChangeLog       []string              `json:"changeLog,omitempty"`
+	DonorModel      string                `json:"donorModel,omitempty"`
+	TargetModel     string                `json:"targetModel,omitempty"`
+	CardCount       int                   `json:"cardCount"`
+	AddedCards      []string              `json:"addedCards"`
+	RemovedCards    []string              `json:"removedCards"`
+	ModifiedCards   []string              `json:"modifiedCards"`
+	OrderChanged    bool                  `json:"orderChanged"`
+	PathsToReselect []string              `json:"pathsToReselect"`
+	ScriptWarnings  []RecipeScriptWarning `json:"scriptWarnings"`
+	Warnings        []string              `json:"warnings"`
 }
 
 var localPathConfigKeys = map[string]bool{
@@ -485,6 +496,7 @@ func PreviewRecipeImport(current *Board, incoming PortingRecipe) RecipeDiffPrevi
 		RemovedCards:    []string{},
 		ModifiedCards:   []string{},
 		PathsToReselect: []string{},
+		ScriptWarnings:  []RecipeScriptWarning{},
 		Warnings:        []string{},
 	}
 
@@ -495,6 +507,26 @@ func PreviewRecipeImport(current *Board, incoming PortingRecipe) RecipeDiffPrevi
 	preview.CardCount = len(incomingCards)
 
 	for _, c := range incomingCards {
+		if c.Type == CardModifyScript {
+			cmd := strings.TrimSpace(stringFromMap(c.Config, "command"))
+			wd := strings.TrimSpace(stringFromMap(c.Config, "workDir"))
+			preview.ScriptWarnings = append(preview.ScriptWarnings, RecipeScriptWarning{
+				CardTitle: c.Title,
+				Column:    string(c.Column),
+				Enabled:   c.Enabled,
+				Command:   cmd,
+				WorkDir:   wd,
+			})
+			cmdDisplay := cmd
+			if cmdDisplay == "" {
+				cmdDisplay = "(空命令)"
+			}
+			if c.Enabled {
+				preview.Warnings = append(preview.Warnings, fmt.Sprintf("安全警告：配方包含已启用的自定义脚本卡片「%s」，请逐字审阅命令内容后再决定是否导入/执行：%s", c.Title, cmdDisplay))
+			} else {
+				preview.Warnings = append(preview.Warnings, fmt.Sprintf("提示：配方包含已禁用的自定义脚本卡片「%s」（命令：%s），启用前请逐字审阅。", c.Title, cmdDisplay))
+			}
+		}
 		switch c.Type {
 		case CardInputDonor:
 			preview.PathsToReselect = append(preview.PathsToReselect, fmt.Sprintf("%s：导入后需重新选择本地供体固件包", c.Title))

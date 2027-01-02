@@ -17,6 +17,7 @@ import {
   renderPortingShareModalHtml,
   renderReleaseNotesPanelHtml,
 } from './portingShare';
+import { bindPortingPresetsEvents, renderPortingPresetsModalHtml } from './portingPresets';
 
 export const PORTING_COLUMNS: { id: PortingColumnId; label: string; hint: string }[] = [
   { id: 'input', label: '输入', hint: '供体包 / 底包 / GSI / 已有工程' },
@@ -266,6 +267,22 @@ function renderCardDrawerHtml(app: OmniForgeApp, active: PortingBoard, selectedC
             ? `<div class="md3-card-filled" style="margin-bottom:6px; font-size:12px;">
                 <div><strong>最近运行：</strong>${esc(selectedCard.lastRun.summary || selectedCard.lastRun.errorMessage || '完成')} (${selectedCard.lastRun.elapsedMs || 0} ms)</div>
                 ${
+                  selectedCard.lastRun.missedRules?.length
+                    ? `<div class="of-alert-warn" style="margin:6px 0 0; padding:6px 8px; font-size:11.5px;">
+                        <strong>未命中 / 未同步项 (${selectedCard.lastRun.missedRules.length})：</strong>
+                        ${selectedCard.lastRun.missedRules.map((m) => `<div>• ${esc(m)}</div>`).join('')}
+                      </div>`
+                    : ''
+                }
+                ${
+                  selectedCard.lastRun.warnings?.length
+                    ? `<div class="of-alert-info" style="margin:6px 0 0; padding:6px 8px; font-size:11.5px;">
+                        <strong>提示与风险说明 (${selectedCard.lastRun.warnings.length})：</strong>
+                        ${selectedCard.lastRun.warnings.map((w) => `<div>• ${esc(w)}</div>`).join('')}
+                      </div>`
+                    : ''
+                }
+                ${
                   selectedCard.lastRun.outputPaths?.length
                     ? `<div style="margin-top:4px; display:flex; gap:6px; flex-wrap:wrap;">
                         ${selectedCard.lastRun.outputPaths
@@ -426,6 +443,7 @@ export function renderPortingZone(app: OmniForgeApp, externalInspector = false):
         ${app.portingDirty ? '<span class="of-kanban-dirty-dot" title="有未保存改动">● 未保存</span>' : ''}
       </div>
       <div class="of-kanban-toolbar-right">
+        <button type="button" class="of-kanban-act-btn" data-porting-action="open-presets-modal">方案预设库</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-snapshots">快照时间轴</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="validate-board">配置检查</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="open-share-modal">分享配方</button>
@@ -502,9 +520,16 @@ export function renderPortingZone(app: OmniForgeApp, externalInspector = false):
     ${
       app.portingELFReport
         ? `<div class="of-kanban-template-bar md3-card-filled" style="margin-bottom:8px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
               <strong style="font-size:12.5px;">ELF 动态库 (.so) 依赖体检：${esc(app.portingELFReport.summary)}</strong>
-              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="clear-elf-deps">关闭</button>
+              <div style="display:flex; gap:6px;">
+                ${
+                  app.portingELFReport.missingTotal > 0 && app.portingELFReport.donorRoot
+                    ? `<button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-porting-action="autofill-elf-deps">一键补齐供体缺失依赖</button>`
+                    : ''
+                }
+                <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-porting-action="clear-elf-deps">关闭</button>
+              </div>
             </div>
             ${
               app.portingELFReport.entries.length
@@ -753,6 +778,7 @@ export function renderPortingZone(app: OmniForgeApp, externalInspector = false):
       ${logDrawerHtml}
       ${bottomBarHtml}
       ${renderPortingShareModalHtml(app)}
+      ${renderPortingPresetsModalHtml(app)}
     </div>`;
 }
 
@@ -785,6 +811,38 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
       void app.createPortingBoardFromTemplate(tpl);
     });
   });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="open-presets-modal"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (app.portingPresets.length === 0) {
+        const res = await Backend.listPortingPresets();
+        if (res.error) return app.showError(res.error);
+        app.portingPresets = res.data ?? [];
+      }
+      app.portingPresetsOpen = true;
+      app.render();
+    });
+  });
+
+  root.querySelector('[data-porting-action="autofill-elf-deps"]')?.addEventListener('click', async () => {
+    const active = app.getActivePortingBoard();
+    const rep = app.portingELFReport;
+    if (!active || !rep || !rep.targetRoot || !rep.donorRoot) return;
+    if (!(await app.ensureActivePortingBoardSaved('自动补齐供体缺失依赖'))) return;
+    const res = await Backend.applyPortingDependencyAutofillToBoard(active.id, rep.targetRoot, rep.donorRoot, []);
+    if (res.error) return app.showError(res.error);
+    if (res.data) {
+      const refreshed = await Backend.getPortingBoard(active.id);
+      if (refreshed.ok && refreshed.data) {
+        app.portingBoards = app.portingBoards.map((b) => (b.id === refreshed.data!.id ? refreshed.data! : b));
+        app.portingSync.markSynced(refreshed.data.id);
+      }
+      app.showNotice(res.data.summary);
+      app.render();
+    }
+  });
+
+  bindPortingPresetsEvents(app, root);
 
   root.querySelectorAll<HTMLButtonElement>('[data-porting-action="open-share-modal"]').forEach((btn) => {
     btn.addEventListener('click', () => {

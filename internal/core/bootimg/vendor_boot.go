@@ -123,15 +123,19 @@ type VendorBootRepackOptions struct {
 
 // VendorBootRepackResult summarizes a verified repacked vendor_boot.img.
 type VendorBootRepackResult struct {
-	ImagePath     string         `json:"imagePath"`
-	ImageBytes    int64          `json:"imageBytes"`
-	ImageSHA256   string         `json:"imageSha256"`
-	HeaderVersion uint32         `json:"headerVersion"`
-	Cmdline       string         `json:"cmdline,omitempty"`
-	Bootconfig    string         `json:"bootconfig,omitempty"`
-	FragmentCount int            `json:"fragmentCount"`
-	Padded        bool           `json:"padded"`
-	ReadbackInfo  VendorBootInfo `json:"readbackInfo"`
+	ImagePath          string         `json:"imagePath"`
+	ImageBytes         int64          `json:"imageBytes"`
+	OriginalImageBytes int64          `json:"originalImageBytes,omitempty"`
+	RamdiskTotalBytes  int64          `json:"ramdiskTotalBytes,omitempty"`
+	OverflowBytes      int64          `json:"overflowBytes,omitempty"`
+	ImageSHA256        string         `json:"imageSha256"`
+	HeaderVersion      uint32         `json:"headerVersion"`
+	Cmdline            string         `json:"cmdline,omitempty"`
+	Bootconfig         string         `json:"bootconfig,omitempty"`
+	FragmentCount      int            `json:"fragmentCount"`
+	Padded             bool           `json:"padded"`
+	Warnings           []string       `json:"warnings,omitempty"`
+	ReadbackInfo       VendorBootInfo `json:"readbackInfo"`
 }
 
 func vendorRamdiskTypeName(t uint32) string {
@@ -1061,15 +1065,28 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 	committed = true
 
 	verified.Info.Path = finalPath
+	ramdiskTotal := int64(verified.Info.VendorRamdiskSize)
+	origBytes := meta.Info.FileSize
+	var overflowBytes int64
+	var warnings []string
+	if origBytes > 0 && verified.Info.FileSize > origBytes {
+		overflowBytes = verified.Info.FileSize - origBytes
+		warnings = append(warnings, fmt.Sprintf("重打包 vendor_boot 体积（%d 字节，其中 vendor_ramdisk=%d 字节）超出原镜像大小（%d 字节），超出 %d 字节，请精简 ramdisk 后再刷入。",
+			verified.Info.FileSize, ramdiskTotal, origBytes, overflowBytes))
+	}
 	return VendorBootRepackResult{
-		ImagePath:     finalPath,
-		ImageBytes:    verified.Info.FileSize,
-		ImageSHA256:   verified.Info.SHA256,
-		HeaderVersion: verified.Info.HeaderVersion,
-		Cmdline:       verified.Info.Cmdline,
-		Bootconfig:    verified.Info.Bootconfig,
-		FragmentCount: len(verified.VendorRamdiskTable),
-		Padded:        padSize > 0,
-		ReadbackInfo:  verified.Info,
+		ImagePath:          finalPath,
+		ImageBytes:         verified.Info.FileSize,
+		OriginalImageBytes: origBytes,
+		RamdiskTotalBytes:  ramdiskTotal,
+		OverflowBytes:      overflowBytes,
+		ImageSHA256:        verified.Info.SHA256,
+		HeaderVersion:      verified.Info.HeaderVersion,
+		Cmdline:            verified.Info.Cmdline,
+		Bootconfig:         verified.Info.Bootconfig,
+		FragmentCount:      len(verified.VendorRamdiskTable),
+		Padded:             padSize > 0,
+		Warnings:           warnings,
+		ReadbackInfo:       verified.Info,
 	}, nil
 }

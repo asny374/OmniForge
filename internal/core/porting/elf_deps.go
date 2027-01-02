@@ -239,3 +239,115 @@ func indexSharedLibsByArch(root string) map[archLibKey]string {
 	})
 	return idx
 }
+
+// DependencyAutofillPlan describes generated copy_from_donor rules for missing ELF libraries
+// (including transitive dependencies up to 3 hops) plus any libraries missing from donorRoot too.
+type DependencyAutofillPlan struct {
+	TargetRoot      string          `json:"targetRoot"`
+	DonorRoot       string          `json:"donorRoot"`
+	ScannedBinaries int             `json:"scannedBinaries"`
+	Rules           []FilePatchRule `json:"rules"`
+	MatchedCount    int             `json:"matchedCount"`
+	Unresolved      []string        `json:"unresolved"`
+	Summary         string          `json:"summary"`
+}
+
+// BuildDependencyAutofillPlan scans missing ELF DT_NEEDED libraries in targetRoot (starting from
+// specificRelPaths or all binaries under targetRoot), resolves them in donorRoot transitively
+// (up to 3 hops), and produces ready-to-apply FilePatchRule(copy_from_donor) entries.
+// Any library missing from donorRoot as well is explicitly listed in Unresolved (never silent).
+func BuildDependencyAutofillPlan(targetRoot, donorRoot string, specificRelPaths []string) (DependencyAutofillPlan, error) {
+	if strings.TrimSpace(targetRoot) == "" || strings.TrimSpace(donorRoot) == "" {
+		return DependencyAutofillPlan{}, apperr.New(apperr.CodeInvalidPath, "一键补齐缺失依赖需要同时指定目标工作树与供体已解包目录。", "")
+	}
+	rep, err := CheckELFDependencies(targetRoot, donorRoot, specificRelPaths)
+	if err != nil {
+		return DependencyAutofillPlan{}, err
+	}
+	targetLibs := indexSharedLibsByArch(targetRoot)
+	donorLibs := indexSharedLibsByArch(donorRoot)
+
+	plan := DependencyAutofillPlan{
+		TargetRoot:      targetRoot,
+		DonorRoot:       donorRoot,
+		ScannedBinaries: rep.ScannedBinaries,
+		Rules:           []FilePatchRule{},
+		Unresolved:      []string{},
+	}
+
+	seenRuleTarget := make(map[string]bool)
+	seenUnresolved := make(map[string]bool)
+	type pendingLib struct {
+		arch string
+		name string
+	}
+	var queue []pendingLib
+	enqueued := make(map[archLibKey]bool)
+
+	for _, ent := range rep.Entries {
+		for _, lib := range ent.MissingLibs {
+			k := archLibKey{arch: ent.Arch, name: lib}
+			if !enqueued[k] {
+				enqueued[k] = true
+				queue = append(queue, pendingLib{arch: ent.Arch, name: lib})
+			}
+		}
+	}
+
+	for hop := 0; hop < 3 && len(queue) > 0; hop++ {
+		var nextQueue []pendingLib
+		for _, item := range queue {
+			if hasLibForArch(targetLibs, item.arch, item.name) {
+				continue
+			}
+			donorRel, ok := lookupLibForArch(donorLibs, item.arch, item.name)
+			if !ok {
+				uKey := fmt.Sprintf("%s (%s)", item.name, item.arch)
+				if !seenUnresolved[uKey] {
+					seenUnresolved[uKey] = true
+					plan.Unresolved = append(plan.Unresolved, uKey)
+				}
+				continue
+			}
+			if !seenRuleTarget[donorRel] {
+				seenRuleTarget[donorRel] = true
+				plan.Rules = append(plan.Rules, FilePatchRule{
+					Op:         "copy_from_donor",
+					SourcePath: donorRel,
+					TargetRel:  donorRel,
+				})
+			}
+			// Mark as satisfied in targetLibs for subsequent hops, and inspect its own DT_NEEDED!
+			targetLibs[archLibKey{arch: item.arch, name: item.name}] = donorRel
+			fullDonor := filepath.Join(donorRoot, filepath.FromSlash(donorRel))
+			if ef, eErr := elf.Open(fullDonor); eErr == nil {
+				subNeeded, _ := ef.ImportedLibraries()
+				subArch := elfMachineToArch(ef.Machine)
+				_ = ef.Close()
+				for _, subLib := range subNeeded {
+					if androidSystemBaselineLibs[subLib] || hasLibForArch(targetLibs, subArch, subLib) {
+						continue
+					}
+					sk := archLibKey{arch: subArch, name: subLib}
+					if !enqueued[sk] {
+						enqueued[sk] = true
+						nextQueue = append(nextQueue, pendingLib{arch: subArch, name: subLib})
+					}
+				}
+			}
+		}
+		queue = nextQueue
+	}
+
+	slices.Sort(plan.Unresolved)
+	plan.MatchedCount = len(plan.Rules)
+	if plan.MatchedCount == 0 && len(plan.Unresolved) == 0 {
+		plan.Summary = fmt.Sprintf("已扫描 %d 个 ELF 文件，未发现缺失依赖，无需补齐。", plan.ScannedBinaries)
+	} else if len(plan.Unresolved) > 0 {
+		plan.Summary = fmt.Sprintf("生成 %d 条供体依赖补齐规则；另有 %d 项在供体中也未找到（%s）",
+			plan.MatchedCount, len(plan.Unresolved), strings.Join(plan.Unresolved, ", "))
+	} else {
+		plan.Summary = fmt.Sprintf("已生成 %d 条供体依赖补齐规则（含传递依赖解析，全部在供体中命中）。", plan.MatchedCount)
+	}
+	return plan, nil
+}

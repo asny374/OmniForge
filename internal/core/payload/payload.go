@@ -66,11 +66,12 @@ type PayloadInspection struct {
 	TotalExtractedBytes      uint64                    `json:"totalExtractedBytes"`
 }
 
-// ExtractOptions controls partition extraction concurrency, XZ decoder strategy, and checkpoint callbacks.
+// ExtractOptions controls partition extraction concurrency, XZ decoder strategy, delta base dir, and checkpoint callbacks.
 type ExtractOptions struct {
 	Workers          int                        `json:"workers,omitempty"`
 	XZToolPath       string                     `json:"xzToolPath,omitempty"`       // Optional external native xz.exe accelerator
 	AllowIncremental bool                       `json:"allowIncremental,omitempty"` // Allow continuing after explicit user confirmation on delta payloads
+	BaseImagesDir    string                     `json:"baseImagesDir,omitempty"`    // Optional directory of baseline <part>.img files for SOURCE_COPY delta merge (N5)
 	OnPartitionDone  func(p ExtractedPartition) `json:"-"`                          // Optional per-partition completion hook for resumable checkpoints
 }
 
@@ -276,9 +277,6 @@ func analyzeIncrementalManifest(m *DeltaArchiveManifest) incrementalAnalysis {
 	if m.MinorVersion > 0 {
 		reasons = append(reasons, fmt.Sprintf("manifest.minor_version = %d（全量包应为 0，> 0 表示 AOSP 增量/差分格式）", m.MinorVersion))
 	}
-	if m.PartialUpdate {
-		reasons = append(reasons, "manifest.partial_update = true（清单声明为部分/差分更新包）")
-	}
 	var oldParts []string
 	deltaOpSet := make(map[string]bool)
 	deltaOpCount := 0
@@ -310,8 +308,13 @@ func analyzeIncrementalManifest(m *DeltaArchiveManifest) incrementalAnalysis {
 	if deltaOpCount > 0 {
 		reasons = append(reasons, fmt.Sprintf("operations 包含差分操作（%s，共 %d 个操作）", strings.Join(deltaTypes, ", "), deltaOpCount))
 	}
+	// N5 fix: partial_update=true alone does NOT mean incremental/delta (e.g. full partial-partition OTA);
+	// only attach it as supplementary info when real delta evidence exists!
 	if len(reasons) == 0 {
 		return incrementalAnalysis{}
+	}
+	if m.PartialUpdate {
+		reasons = append(reasons, "manifest.partial_update = true（附带信息：清单标记为部分分区更新）")
 	}
 	return incrementalAnalysis{
 		IsIncremental:     true,
@@ -516,7 +519,7 @@ func ExtractPartitions(ctx context.Context, inputPath string, partitionNames []s
 					return
 				}
 				pu := selected[idx]
-				res, eErr := extractSinglePartition(runCtx, src.ra, src.size, ph.dataOffset, int64(ph.manifest.BlockSize), pu, safeNames[idx], imagesDir, xzBin, budget, opts.AllowIncremental)
+				res, eErr := extractSinglePartition(runCtx, src.ra, src.size, ph.dataOffset, int64(ph.manifest.BlockSize), pu, safeNames[idx], imagesDir, xzBin, opts.BaseImagesDir, budget, opts.AllowIncremental)
 				if eErr != nil {
 					errOnce.Do(func() {
 						firstErr = eErr
@@ -777,7 +780,7 @@ func estimateSelectedPayloadBytes(selected []PartitionUpdate, blockSize uint32) 
 	return total, nil
 }
 
-func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDataOffset, blockSize int64, pu PartitionUpdate, safeName, imagesDir, xzBin string, budget *payloadWriteBudget, allowIncremental bool) (ExtractedPartition, error) {
+func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDataOffset, blockSize int64, pu PartitionUpdate, safeName, imagesDir, xzBin, baseImagesDir string, budget *payloadWriteBudget, allowIncremental bool) (ExtractedPartition, error) {
 	pStart := time.Now()
 	if safeName == "" {
 		var sErr error
@@ -897,6 +900,50 @@ func extractSinglePartition(ctx context.Context, ra io.ReaderAt, srcSize, baseDa
 					return ExtractedPartition{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("分区 %s 操作 #%d 数据块 SHA-256 校验失败（原包损坏）。", pu.PartitionName, opIdx), "")
 				}
 			}
+
+		case OpSourceCopy:
+			if strings.TrimSpace(baseImagesDir) != "" && len(op.SrcExtents) > 0 {
+				basePath := filepath.Join(filepath.Clean(baseImagesDir), safeName+".img")
+				baseF, bErr := os.Open(basePath)
+				if bErr != nil {
+					if allowIncremental {
+						deltaOpsSkipped++
+						partWarnings = append(partWarnings, fmt.Sprintf("分区 %s 操作 #%d (SOURCE_COPY) 找不到基线镜像 %s，已跳过该操作", pu.PartitionName, opIdx, basePath))
+						continue
+					}
+					return ExtractedPartition{}, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("增量合并分区 %s 缺少基线镜像：%s", pu.PartitionName, filepath.Base(basePath)), basePath, bErr)
+				}
+				baseSt, stErr := baseF.Stat()
+				if stErr != nil {
+					_ = baseF.Close()
+					return ExtractedPartition{}, stErr
+				}
+				ew := newExtentWriter(f, op.DstExtents, blockSize, budget)
+				ew.partMaxEnd = &partMaxEnd
+				var cpErr error
+				for _, sExt := range op.SrcExtents {
+					srcOff := int64(sExt.StartBlock) * blockSize
+					srcLen := int64(sExt.NumBlocks) * blockSize
+					if srcOff < 0 || srcLen < 0 || srcOff+srcLen > baseSt.Size() {
+						cpErr = apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("增量合并分区 %s SOURCE_COPY 源区段超出基线镜像大小。", pu.PartitionName), basePath)
+						break
+					}
+					if _, err := io.CopyBuffer(ew, io.NewSectionReader(baseF, srcOff, srcLen), copyBuf); err != nil {
+						cpErr = err
+						break
+					}
+				}
+				_ = baseF.Close()
+				if cpErr != nil {
+					return ExtractedPartition{}, cpErr
+				}
+				continue
+			}
+			if allowIncremental {
+				deltaOpsSkipped++
+				continue
+			}
+			return ExtractedPartition{}, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("分区 %s 包含 SOURCE_COPY 差分操作，但未提供基线镜像目录（BaseImagesDir）。", pu.PartitionName), "SOURCE_COPY")
 
 		default:
 			if allowIncremental && IsDeltaOpType(op.Type) {

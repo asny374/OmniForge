@@ -832,7 +832,9 @@ func DefaultPropChoice(group, key string, hasDonor, hasBase bool) string {
 	}
 	for _, basePrefix := range []string{
 		"ro.product.vendor.", "ro.product.odm.", "ro.product.board", "ro.product.device",
-		"ro.product.model", "ro.product.name", "ro.board.", "ro.hardware", "ro.boot.",
+		"ro.product.model", "ro.product.name", "ro.product.brand", "ro.product.manufacturer",
+		"ro.product.mod_device", "ro.product.build.fingerprint", "ro.build.fingerprint",
+		"ro.board.", "ro.hardware", "ro.boot.",
 		"ro.vendor.", "ro.odm.", "ro.sf.lcd_density", "ro.ril.", "vendor.", "persist.vendor.",
 		"ro.opengles.", "ro.dalvik.vm.", "ro.crypto.", "ro.frp.",
 	} {
@@ -843,7 +845,7 @@ func DefaultPropChoice(group, key string, hasDonor, hasBase bool) string {
 	for _, donorPrefix := range []string{
 		"ro.system.", "ro.product.system.", "ro.product.product.", "ro.miui.", "ro.mi.os.",
 		"ro.build.version.", "ro.build.display.id", "ro.build.date", "ro.rom.", "persist.sys.",
-		"ro.oplus.", "ro.flyme.", "ro.build.fingerprint",
+		"ro.oplus.", "ro.flyme.",
 	} {
 		if strings.HasPrefix(kLow, donorPrefix) {
 			return "donor"

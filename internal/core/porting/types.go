@@ -98,6 +98,8 @@ type CardRunSummary struct {
 	ErrorMessage string   `json:"errorMessage,omitempty"`
 	ErrorCode    string   `json:"errorCode,omitempty"`
 	ChangedFiles []string `json:"changedFiles,omitempty"`
+	MissedRules  []string `json:"missedRules,omitempty"`
+	Warnings     []string `json:"warnings,omitempty"`
 	OutputPaths  []string `json:"outputPaths,omitempty"`
 }
 
@@ -154,8 +156,8 @@ type Board struct {
 func BuiltinCatalog() []CatalogEntry {
 	return []CatalogEntry{
 		// Input
-		{Type: CardInputDonor, DefaultColumn: ColInput, Title: "导入供体包", ShortDesc: "选择供体固件（payload/super/线刷/卡刷）自动解包建工程", SchemeStep: "unpack_package"},
-		{Type: CardInputBase, DefaultColumn: ColInput, Title: "导入目标底包", ShortDesc: "选择目标机官方底包自动解包建工程", SchemeStep: "unpack_package"},
+		{Type: CardInputDonor, DefaultColumn: ColInput, Title: "导入供体包", ShortDesc: "扫描校验供体固件结构，或直接绑定已解包供体工程目录（需改文件请先在工作台解包）", SchemeStep: "unpack_package"},
+		{Type: CardInputBase, DefaultColumn: ColInput, Title: "导入目标底包", ShortDesc: "扫描校验目标机官方底包结构，或直接绑定已解包底包工程目录", SchemeStep: "unpack_package"},
 		{Type: CardInputGSI, DefaultColumn: ColInput, Title: "导入 GSI 镜像", ShortDesc: "选择单个 system.img 并读取架构与 A/B 类型", SchemeStep: "unpack_image"},
 		{Type: CardInputProject, DefaultColumn: ColInput, Title: "导入已有工程", ShortDesc: "直接复用 OmniForge 已解包的工程与分区工作树", SchemeStep: "extract_context"},
 		{Type: CardInputExternal, DefaultColumn: ColInput, Title: "外部文件", ShortDesc: "挂载 overlay 包、补丁 zip 或单文件（.img/.prop/.xml）", SchemeStep: "copy_external"},

@@ -90,10 +90,19 @@ func ValidateBoardBeforeRun(b Board) []ValidationIssue {
 			}
 		case CardDecisionProps:
 			items, _ := c.Config["items"].([]any)
+			presetRules, _ := c.Config["presetRules"].([]any)
 			dr := strings.TrimSpace(stringFromMap(c.Config, "donorRoot"))
 			br := strings.TrimSpace(stringFromMap(c.Config, "baseRoot"))
-			if len(items) == 0 && dr == "" && br == "" && !hasValidInputDir {
+			if len(items) == 0 && len(presetRules) == 0 && dr == "" && br == "" && !hasValidInputDir {
 				issues = append(issues, ValidationIssue{CardID: c.ID, CardName: c.Title, Severity: "error", Message: "缺少已解包工程目录，无法扫描或合并 Prop"})
+			}
+			for _, rawRule := range presetRules {
+				if m, ok := rawRule.(map[string]any); ok {
+					reqVal, _ := m["requireValue"].(bool)
+					if reqVal && strings.TrimSpace(stringFromMap(m, "customValue")) == "" {
+						issues = append(issues, ValidationIssue{CardID: c.ID, CardName: c.Title, Severity: "error", Message: fmt.Sprintf("Prop 预设键 %s 尚未填写目标值", stringFromMap(m, "key"))})
+					}
+				}
 			}
 		case CardDecisionFeatures:
 			items, _ := c.Config["items"].([]any)
@@ -121,12 +130,13 @@ func ValidateBoardBeforeRun(b Board) []ValidationIssue {
 		case CardModifySELinux:
 			permissive, _ := c.Config["permissive"].(bool)
 			policyPath := strings.TrimSpace(stringFromMap(c.Config, "policyPatchPath"))
-			inlineRules := strings.TrimSpace(stringFromMap(c.Config, "inlineRules"))
+			verifySecilc, _ := c.Config["verifySecilc"].(bool)
+			avcSel, _ := c.Config["avcSelectedIds"].([]any)
 			if strings.TrimSpace(stringFromMap(c.Config, "targetRoot")) == "" && !hasValidInputDir {
 				issues = append(issues, ValidationIssue{CardID: c.ID, CardName: c.Title, Severity: "error", Message: "缺少目标已解包工作树目录"})
 			}
-			if !permissive && policyPath == "" && inlineRules == "" {
-				issues = append(issues, ValidationIssue{CardID: c.ID, CardName: c.Title, Severity: "error", Message: "未开启 Permissive 且未指定策略补丁文件或内联 .te 规则"})
+			if !permissive && policyPath == "" && len(avcSel) == 0 && !verifySecilc {
+				issues = append(issues, ValidationIssue{CardID: c.ID, CardName: c.Title, Severity: "error", Message: "未开启 Permissive、未导入策略补丁、未勾选 avc 规则且未开启 secilc 验证"})
 			}
 		case CardModifyForceADB:
 			preset := strings.TrimSpace(stringFromMap(c.Config, "presetId"))
@@ -231,9 +241,10 @@ func stringFromMap(m map[string]any, key string) string {
 	return fmt.Sprint(v)
 }
 
-// FilePatchRule describes one file-level modification rule in the modify_file_patch card.
+// FilePatchRule describes one file- or directory-level modification rule in the modify_file_patch card.
+// Supported ops: copy_from_donor | copy_external | text_replace | write_text | delete_file | delete_dir | copy_dir | move
 type FilePatchRule struct {
-	Op          string `json:"op"` // copy_from_donor | copy_external | text_replace | write_text | delete_file
+	Op          string `json:"op"`
 	SourcePath  string `json:"sourcePath,omitempty"`
 	TargetRel   string `json:"targetRel"`
 	FindText    string `json:"findText,omitempty"`
@@ -268,31 +279,51 @@ func copyFileIntoRoot(rootDir, src, dst string) error {
 	return nil
 }
 
+// FilePatchOutcome records applied changes and any missed/nonexistent rules explicitly (never silent).
+type FilePatchOutcome struct {
+	ChangedFiles []string `json:"changedFiles"`
+	MissedRules  []string `json:"missedRules"`
+	AppliedCount int      `json:"appliedCount"`
+}
+
+// ApplyFilePatches applies a list of FilePatchRules onto targetRoot with full snapshot tracking.
 func ApplyFilePatches(donorRoot, targetRoot string, rules []FilePatchRule, snaps *SnapshotStore, snap *SnapshotManifest) ([]string, error) {
+	out, err := ApplyFilePatchesDetailed(donorRoot, targetRoot, rules, snaps, snap)
+	return out.ChangedFiles, err
+}
+
+// ApplyFilePatchesDetailed applies FilePatchRules onto targetRoot with full snapshot tracking,
+// recording every missed text_replace / nonexistent delete_file explicitly in MissedRules
+// instead of counting them as changed.
+func ApplyFilePatchesDetailed(donorRoot, targetRoot string, rules []FilePatchRule, snaps *SnapshotStore, snap *SnapshotManifest) (FilePatchOutcome, error) {
 	if strings.TrimSpace(targetRoot) == "" {
-		return nil, apperr.New(apperr.CodeInvalidPath, "文件补丁未指定目标工作树目录。", "")
+		return FilePatchOutcome{}, apperr.New(apperr.CodeInvalidPath, "文件补丁未指定目标工作树目录。", "")
 	}
 	cleanTarget := filepath.Clean(targetRoot)
-	var changed []string
+	var out FilePatchOutcome
+	seenChanged := make(map[string]bool)
+	recordChanged := func(p string) {
+		if !seenChanged[p] {
+			seenChanged[p] = true
+			out.ChangedFiles = append(out.ChangedFiles, p)
+		}
+	}
 
 	for idx, r := range rules {
 		rel := strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(r.TargetRel), "\\", "/"), "/")
 		relOS := filepath.FromSlash(rel)
 		if rel == "" || strings.Contains(rel, "..") || strings.Contains(rel, ":") || !filepath.IsLocal(relOS) {
-			return changed, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 目标相对路径无效：%q", idx+1, r.TargetRel), r.TargetRel)
+			return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 目标相对路径无效：%q", idx+1, r.TargetRel), r.TargetRel)
 		}
 		dst := filepath.Join(cleanTarget, relOS)
 		if err := safepath.EnsureSafeTarget(cleanTarget, dst); err != nil {
-			return changed, apperr.Wrap(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 目标路径越界或命中符号链接/联接点。", idx+1), r.TargetRel, err)
-		}
-		if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
-			return changed, err
+			return out, apperr.Wrap(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 目标路径越界或命中符号链接/联接点。", idx+1), r.TargetRel, err)
 		}
 
 		switch strings.ToLower(strings.TrimSpace(r.Op)) {
 		case "copy_from_donor":
 			if strings.TrimSpace(donorRoot) == "" {
-				return changed, apperr.New(apperr.CodeInvalidPath, "从供体复制需要指定供体已解包目录。", "")
+				return out, apperr.New(apperr.CodeInvalidPath, "从供体复制需要指定供体已解包目录。", "")
 			}
 			cleanDonor := filepath.Clean(donorRoot)
 			srcRel := strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(r.SourcePath), "\\", "/"), "/")
@@ -301,58 +332,423 @@ func ApplyFilePatches(donorRoot, targetRoot string, rules []FilePatchRule, snaps
 			}
 			srcRelOS := filepath.FromSlash(srcRel)
 			if strings.Contains(srcRel, "..") || strings.Contains(srcRel, ":") || !filepath.IsLocal(srcRelOS) {
-				return changed, apperr.New(apperr.CodeInvalidPath, "供体源路径不允许路径穿越。", srcRel)
+				return out, apperr.New(apperr.CodeInvalidPath, "供体源路径不允许路径穿越。", srcRel)
 			}
 			src := filepath.Join(cleanDonor, srcRelOS)
 			if err := safepath.EnsureSafeTarget(cleanDonor, src); err != nil {
-				return changed, apperr.Wrap(apperr.CodeInvalidPath, "供体源路径越界或命中符号链接/联接点。", srcRel, err)
+				return out, apperr.Wrap(apperr.CodeInvalidPath, "供体源路径越界或命中符号链接/联接点。", srcRel, err)
+			}
+			if _, stErr := os.Stat(src); os.IsNotExist(stErr) {
+				out.MissedRules = append(out.MissedRules, fmt.Sprintf("规则 #%d (copy_from_donor): 供体源文件不存在 (%s)", idx+1, srcRel))
+				continue
+			}
+			if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
+				return out, err
 			}
 			if err := copyFileIntoRoot(cleanTarget, src, dst); err != nil {
-				return changed, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("从供体复制文件失败：%s", srcRel), src, err)
+				return out, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("从供体复制文件失败：%s", srcRel), src, err)
 			}
-			changed = append(changed, dst)
+			recordChanged(dst)
+			out.AppliedCount++
 
 		case "copy_external":
 			src := filepath.Clean(strings.TrimSpace(r.SourcePath))
 			if src == "" || src == "." {
-				return changed, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 缺少外部源文件路径。", idx+1), "")
+				return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 缺少外部源文件路径。", idx+1), "")
+			}
+			if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
+				return out, err
 			}
 			if err := copyFileIntoRoot(cleanTarget, src, dst); err != nil {
-				return changed, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("复制外部文件失败：%s", src), src, err)
+				return out, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("复制外部文件失败：%s", src), src, err)
 			}
-			changed = append(changed, dst)
+			recordChanged(dst)
+			out.AppliedCount++
 
 		case "text_replace":
+			if r.FindText == "" {
+				return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 查找内容不能为空。", idx+1), rel)
+			}
 			raw, err := os.ReadFile(dst)
 			if err != nil {
-				return changed, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("文本替换找不到目标文件：%s", rel), dst, err)
+				if os.IsNotExist(err) {
+					out.MissedRules = append(out.MissedRules, fmt.Sprintf("规则 #%d (text_replace): 目标文件不存在 (%s)", idx+1, rel))
+					continue
+				}
+				return out, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("文本替换无法读取目标文件：%s", rel), dst, err)
 			}
-			if r.FindText == "" {
-				return changed, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d 查找内容不能为空。", idx+1), rel)
+			origText := string(raw)
+			if !strings.Contains(origText, r.FindText) {
+				out.MissedRules = append(out.MissedRules, fmt.Sprintf("规则 #%d (text_replace): 在 %s 中未命中查找文本", idx+1, rel))
+				continue
 			}
-			next := strings.ReplaceAll(string(raw), r.FindText, r.ReplaceText)
+			next := strings.ReplaceAll(origText, r.FindText, r.ReplaceText)
+			if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
+				return out, err
+			}
 			if err := safepath.WriteFileInRoot(cleanTarget, dst, []byte(next), 0o644); err != nil {
-				return changed, apperr.Wrap(apperr.CodeStateSaveFailed, "写入文本替换结果失败。", dst, err)
+				return out, apperr.Wrap(apperr.CodeStateSaveFailed, "写入文本替换结果失败。", dst, err)
 			}
-			changed = append(changed, dst)
+			recordChanged(dst)
+			out.AppliedCount++
 
 		case "write_text":
-			if err := safepath.WriteFileInRoot(cleanTarget, dst, []byte(r.Content), 0o644); err != nil {
-				return changed, apperr.Wrap(apperr.CodeStateSaveFailed, "写入文件内容失败。", dst, err)
+			if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
+				return out, err
 			}
-			changed = append(changed, dst)
+			if err := safepath.WriteFileInRoot(cleanTarget, dst, []byte(r.Content), 0o644); err != nil {
+				return out, apperr.Wrap(apperr.CodeStateSaveFailed, "写入文件内容失败。", dst, err)
+			}
+			recordChanged(dst)
+			out.AppliedCount++
 
 		case "delete_file":
-			if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
-				return changed, apperr.Wrap(apperr.CodeStateSaveFailed, "删除目标文件失败。", dst, err)
+			st, stErr := os.Lstat(dst)
+			if stErr != nil {
+				if os.IsNotExist(stErr) {
+					out.MissedRules = append(out.MissedRules, fmt.Sprintf("规则 #%d (delete_file): 目标文件不存在 (%s)", idx+1, rel))
+					continue
+				}
+				return out, apperr.Wrap(apperr.CodeStateSaveFailed, "检查待删除文件状态失败。", dst, stErr)
 			}
-			changed = append(changed, dst)
+			if st.IsDir() {
+				return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d (delete_file) 目标是目录而非文件：%s（删除目录请改用 delete_dir）。", idx+1, rel), rel)
+			}
+			if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
+				return out, err
+			}
+			if err := os.Remove(dst); err != nil {
+				return out, apperr.Wrap(apperr.CodeStateSaveFailed, "删除目标文件失败。", dst, err)
+			}
+			recordChanged(dst)
+			out.AppliedCount++
+
+		case "delete_dir":
+			if filepath.Clean(dst) == cleanTarget {
+				return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d (delete_dir) 不允许删除整个工作树根目录。", idx+1), rel)
+			}
+			st, stErr := os.Lstat(dst)
+			if stErr != nil {
+				if os.IsNotExist(stErr) {
+					out.MissedRules = append(out.MissedRules, fmt.Sprintf("规则 #%d (delete_dir): 目标目录不存在 (%s)", idx+1, rel))
+					continue
+				}
+				return out, apperr.Wrap(apperr.CodeStateSaveFailed, "检查待删除目录状态失败。", dst, stErr)
+			}
+			if !st.IsDir() {
+				return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d (delete_dir) 目标不是目录：%s", idx+1, rel), rel)
+			}
+			// Snapshot every file under dst before deleting so rollback restores the full directory tree.
+			if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
+				return out, err
+			}
+			var dirFiles []string
+			_ = filepath.WalkDir(dst, func(p string, d iofs.DirEntry, wErr error) error {
+				if wErr == nil && !d.IsDir() {
+					dirFiles = append(dirFiles, p)
+				}
+				return nil
+			})
+			if err := os.RemoveAll(dst); err != nil {
+				return out, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("删除目录失败：%s", rel), dst, err)
+			}
+			if len(dirFiles) == 0 {
+				recordChanged(dst)
+			} else {
+				for _, f := range dirFiles {
+					recordChanged(f)
+				}
+			}
+			out.AppliedCount++
+
+		case "copy_dir":
+			if strings.TrimSpace(donorRoot) == "" {
+				return out, apperr.New(apperr.CodeInvalidPath, "复制目录（copy_dir）需要指定供体已解包目录。", "")
+			}
+			cleanDonor := filepath.Clean(donorRoot)
+			srcRel := strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(r.SourcePath), "\\", "/"), "/")
+			if srcRel == "" {
+				srcRel = rel
+			}
+			srcRelOS := filepath.FromSlash(srcRel)
+			if strings.Contains(srcRel, "..") || strings.Contains(srcRel, ":") || !filepath.IsLocal(srcRelOS) {
+				return out, apperr.New(apperr.CodeInvalidPath, "供体源目录路径不允许路径穿越。", srcRel)
+			}
+			src := filepath.Join(cleanDonor, srcRelOS)
+			if err := safepath.EnsureSafeTarget(cleanDonor, src); err != nil {
+				return out, apperr.Wrap(apperr.CodeInvalidPath, "供体源目录越界或命中符号链接/联接点。", srcRel, err)
+			}
+			srcSt, stErr := os.Lstat(src)
+			if stErr != nil {
+				if os.IsNotExist(stErr) {
+					out.MissedRules = append(out.MissedRules, fmt.Sprintf("规则 #%d (copy_dir): 供体源目录不存在 (%s)", idx+1, srcRel))
+					continue
+				}
+				return out, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("无法读取供体源目录：%s", srcRel), src, stErr)
+			}
+			if !srcSt.IsDir() {
+				return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d (copy_dir) 供体源路径不是目录：%s", idx+1, srcRel), srcRel)
+			}
+			copiedFiles, cpErr := copyDirWithSnapshots(cleanDonor, src, cleanTarget, dst, snaps, snap)
+			if cpErr != nil {
+				return out, cpErr
+			}
+			if len(copiedFiles) == 0 {
+				if err := safepath.MkdirAllInRoot(cleanTarget, dst, 0o755); err != nil {
+					return out, err
+				}
+				recordChanged(dst)
+			} else {
+				for _, f := range copiedFiles {
+					recordChanged(f)
+				}
+			}
+			out.AppliedCount++
+
+		case "move":
+			srcRel := strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(r.SourcePath), "\\", "/"), "/")
+			if srcRel == "" {
+				return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d (move) 必须填写源路径（sourcePath）。", idx+1), "")
+			}
+			srcRelOS := filepath.FromSlash(srcRel)
+			if strings.Contains(srcRel, "..") || strings.Contains(srcRel, ":") || !filepath.IsLocal(srcRelOS) {
+				return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d (move) 源相对路径非法：%q", idx+1, r.SourcePath), r.SourcePath)
+			}
+			src := filepath.Join(cleanTarget, srcRelOS)
+			if err := safepath.EnsureSafeTarget(cleanTarget, src); err != nil {
+				return out, apperr.Wrap(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d (move) 源路径越界或命中符号链接/联接点。", idx+1), r.SourcePath, err)
+			}
+			if filepath.Clean(src) == filepath.Clean(dst) {
+				out.MissedRules = append(out.MissedRules, fmt.Sprintf("规则 #%d (move): 源与目标路径相同，未执行移动 (%s)", idx+1, srcRel))
+				continue
+			}
+			srcSt, stErr := os.Lstat(src)
+			if stErr != nil {
+				if os.IsNotExist(stErr) {
+					out.MissedRules = append(out.MissedRules, fmt.Sprintf("规则 #%d (move): 源路径不存在 (%s)", idx+1, srcRel))
+					continue
+				}
+				return out, apperr.Wrap(apperr.CodeFileNotFound, fmt.Sprintf("无法读取待移动源路径：%s", srcRel), src, stErr)
+			}
+			if srcSt.IsDir() {
+				if relCheck, rErr := filepath.Rel(src, dst); rErr == nil && filepath.IsLocal(relCheck) {
+					return out, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("补丁规则 #%d (move) 不能把目录移动到自身子目录内：%s -> %s", idx+1, srcRel, rel), rel)
+				}
+				if err := snaps.RecordBeforeWrite(snap, src); err != nil {
+					return out, err
+				}
+				copiedFiles, cpErr := copyDirWithSnapshots(cleanTarget, src, cleanTarget, dst, snaps, snap)
+				if cpErr != nil {
+					return out, cpErr
+				}
+				if err := os.RemoveAll(src); err != nil {
+					return out, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("移动目录后清理源目录失败：%s", srcRel), src, err)
+				}
+				recordChanged(src)
+				for _, f := range copiedFiles {
+					recordChanged(f)
+				}
+				out.AppliedCount++
+			} else {
+				if err := snaps.RecordBeforeWrite(snap, src); err != nil {
+					return out, err
+				}
+				if err := snaps.RecordBeforeWrite(snap, dst); err != nil {
+					return out, err
+				}
+				if err := copyFileIntoRoot(cleanTarget, src, dst); err != nil {
+					return out, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("移动文件失败：%s -> %s", srcRel, rel), dst, err)
+				}
+				if err := os.Remove(src); err != nil {
+					return out, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("移动文件后删除源文件失败：%s", srcRel), src, err)
+				}
+				recordChanged(src)
+				recordChanged(dst)
+				out.AppliedCount++
+			}
 
 		default:
-			return changed, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("不支持的补丁操作类型：%q", r.Op), r.Op)
+			return out, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("不支持的补丁操作类型：%q", r.Op), r.Op)
 		}
 	}
-	return changed, nil
+	return out, nil
+}
+
+func copyDirWithSnapshots(srcRoot, srcDir, dstRoot, dstDir string, snaps *SnapshotStore, snap *SnapshotManifest) ([]string, error) {
+	var copied []string
+	err := filepath.WalkDir(srcDir, func(p string, d iofs.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if err := safepath.CheckNoLinks(p); err != nil {
+			return err
+		}
+		rel, rErr := filepath.Rel(srcDir, p)
+		if rErr != nil {
+			return rErr
+		}
+		if rel == "." {
+			return nil
+		}
+		targetPath := filepath.Join(dstDir, rel)
+		if err := safepath.EnsureSafeTarget(dstRoot, targetPath); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return safepath.MkdirAllInRoot(dstRoot, targetPath, 0o755)
+		}
+		if !d.Type().IsRegular() {
+			return apperr.New(apperr.CodeInvalidPath, "目录复制仅支持普通文件。", p)
+		}
+		if err := snaps.RecordBeforeWrite(snap, targetPath); err != nil {
+			return err
+		}
+		if err := copyFileIntoRoot(dstRoot, p, targetPath); err != nil {
+			return err
+		}
+		copied = append(copied, targetPath)
+		return nil
+	})
+	return copied, err
+}
+
+// PropPresetRule defines an explicit preset prop rule (N13) that can inject custom values or deletions
+// across all matching build.prop / *.prop files in targetRoot, even when donor/base had identical values.
+type PropPresetRule struct {
+	Key           string `json:"key"`
+	Choice        string `json:"choice"` // "custom" | "delete"
+	CustomValue   string `json:"customValue"`
+	RequireValue  bool   `json:"requireValue,omitempty"`
+	ApplyAllFiles bool   `json:"applyAllFiles,omitempty"`
+	Hint          string `json:"hint,omitempty"`
+}
+
+// ApplyPropPresetRules applies preset prop rules across all *.prop files in targetRoot with full snapshot tracking.
+// Every occurrence of a matching key across all prop files is updated; missing keys are explicitly listed in MissedRules;
+// required custom values that are left blank fail immediately without writing empty values.
+func ApplyPropPresetRules(targetRoot string, rules []PropPresetRule, snaps *SnapshotStore, snap *SnapshotManifest) (FilePatchOutcome, error) {
+	if strings.TrimSpace(targetRoot) == "" {
+		return FilePatchOutcome{}, apperr.New(apperr.CodeInvalidPath, "Prop 预设规则未指定目标工作树目录。", "")
+	}
+	cleanTarget := filepath.Clean(targetRoot)
+
+	// Validate all rules upfront before mutating any file.
+	for idx, r := range rules {
+		k := strings.TrimSpace(r.Key)
+		if k == "" {
+			return FilePatchOutcome{}, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("Prop 预设规则 #%d 键名不能为空。", idx+1), "")
+		}
+		choice := strings.ToLower(strings.TrimSpace(r.Choice))
+		if choice == "" {
+			choice = "custom"
+		}
+		if choice == "custom" && r.RequireValue && strings.TrimSpace(r.CustomValue) == "" {
+			return FilePatchOutcome{}, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("Prop 预设规则「%s」尚未填写目标值（不允许写入空值，请填写后再执行）。", k), k)
+		}
+		if choice != "custom" && choice != "delete" {
+			return FilePatchOutcome{}, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("不支持的 Prop 预设规则操作：%q", r.Choice), k)
+		}
+	}
+
+	var propFiles []string
+	_ = filepath.WalkDir(cleanTarget, func(p string, d iofs.DirEntry, wErr error) error {
+		if wErr != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			low := strings.ToLower(d.Name())
+			if low == "out" || strings.HasPrefix(low, ".") || strings.HasSuffix(low, ".ctx") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(strings.ToLower(d.Name()), ".prop") {
+			propFiles = append(propFiles, p)
+		}
+		return nil
+	})
+	sort.Strings(propFiles)
+
+	var out FilePatchOutcome
+	if len(propFiles) == 0 {
+		for _, r := range rules {
+			out.MissedRules = append(out.MissedRules, fmt.Sprintf("Prop 键 %s：目标工作树下未找到任何 .prop 文件", strings.TrimSpace(r.Key)))
+		}
+		return out, nil
+	}
+
+	ruleHits := make(map[int]int, len(rules))
+	for _, propFile := range propFiles {
+		if err := safepath.EnsureSafeTarget(cleanTarget, propFile); err != nil {
+			return out, err
+		}
+		raw, err := os.ReadFile(propFile)
+		if err != nil {
+			continue
+		}
+		lines := splitLines(string(raw))
+		modified := false
+		outLines := make([]string, 0, len(lines))
+		for _, line := range lines {
+			trim := strings.TrimSpace(line)
+			if trim == "" || strings.HasPrefix(trim, "#") {
+				outLines = append(outLines, line)
+				continue
+			}
+			eq := strings.IndexByte(trim, '=')
+			if eq <= 0 {
+				outLines = append(outLines, line)
+				continue
+			}
+			k := strings.TrimSpace(trim[:eq])
+			matchedIdx := -1
+			for idx, r := range rules {
+				if strings.TrimSpace(r.Key) == k {
+					matchedIdx = idx
+					break
+				}
+			}
+			if matchedIdx < 0 {
+				outLines = append(outLines, line)
+				continue
+			}
+			r := rules[matchedIdx]
+			ruleHits[matchedIdx]++
+			choice := strings.ToLower(strings.TrimSpace(r.Choice))
+			if choice == "delete" {
+				modified = true
+				continue
+			}
+			newLine := k + "=" + strings.TrimSpace(r.CustomValue)
+			if newLine != trim {
+				modified = true
+			}
+			outLines = append(outLines, newLine)
+		}
+		if modified {
+			if err := snaps.RecordBeforeWrite(snap, propFile); err != nil {
+				return out, err
+			}
+			if err := safepath.WriteFileInRoot(cleanTarget, propFile, []byte(strings.Join(outLines, "\n")+"\n"), 0o644); err != nil {
+				return out, apperr.Wrap(apperr.CodeStateSaveFailed, "写回 Prop 预设改动失败。", propFile, err)
+			}
+			out.ChangedFiles = append(out.ChangedFiles, propFile)
+			out.AppliedCount++
+		}
+	}
+
+	for idx, r := range rules {
+		if ruleHits[idx] == 0 {
+			out.MissedRules = append(out.MissedRules, fmt.Sprintf("Prop 键 %s：在已扫描的 %d 个 .prop 文件中均未找到定义（未改动）", strings.TrimSpace(r.Key), len(propFiles)))
+		}
+	}
+	return out, nil
 }
 
 // VintfHALEntry represents one parsed <hal> block from Android VINTF XML.
@@ -1118,6 +1514,7 @@ func ExportRecoveryZip(imagePaths []string, desiredZipPath, boardName string) (s
 // FastbootExportOptions controls additional safety scripts generated alongside flash_all.bat/.sh.
 type FastbootExportOptions struct {
 	InactiveSlotSafe bool `json:"inactiveSlotSafe"`
+	IncludeWipeData  bool `json:"includeWipeData"`
 }
 
 // ExportFastbootFolder creates a fastboot-flashable directory containing images/ + flash_all.bat + flash_all.sh.
@@ -1273,6 +1670,10 @@ func ExportFastbootFolderWithOptions(imagePaths []string, desiredDir, boardName 
 			fmt.Fprintf(&bat, "fastboot %%SLOT_FLAG%%flash %s \"%%~dp0images\\%s\" || exit /b 1\r\n", formatBatPartWithSuffix(part, "%SLOT_SUFFIX%"), safeBase)
 		}
 		fmt.Fprintf(&sh, "flash_fb %s %s\n", shellSingleQuote(part), shellSingleQuote(base))
+	}
+	if opts.IncludeWipeData {
+		bat.WriteString("fastboot -w || exit /b 1\r\n")
+		sh.WriteString("fastboot -w || exit 1\n")
 	}
 	bat.WriteString("fastboot reboot\r\n")
 	bat.WriteString("endlocal\r\n")
@@ -1433,4 +1834,96 @@ func addFileToZip(zw *zip.Writer, srcPath, zipName string, method uint16) error 
 	}
 	_, err = io.Copy(w, f)
 	return err
+}
+
+// SearchWorkTreeFilesByName searches rootDir for regular files matching targetBaseName (case-insensitive)
+// and returns slash-normalized relative paths without following symlinks outside rootDir.
+func SearchWorkTreeFilesByName(rootDir, targetBaseName string) []string {
+	cleanRoot := filepath.Clean(strings.TrimSpace(rootDir))
+	needle := strings.ToLower(strings.TrimSpace(targetBaseName))
+	if cleanRoot == "" || cleanRoot == "." || needle == "" {
+		return []string{}
+	}
+	var hits []string
+	_ = filepath.WalkDir(cleanRoot, func(p string, d iofs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if strings.ToLower(d.Name()) == needle {
+			if rel, rErr := filepath.Rel(cleanRoot, p); rErr == nil && filepath.IsLocal(rel) {
+				hits = append(hits, filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	sort.Strings(hits)
+	return hits
+}
+
+// InspectVintfHals compares donor and base VINTF HAL entries for all HALs matching any substring in filters
+// (or all HALs when filters is empty), including same-version matches so read-only checks (C4) show both sides.
+func InspectVintfHals(donorRoot, baseRoot string, filters []string) VintfDiffReport {
+	donorFiles, donorHals := scanVintfTree(donorRoot)
+	baseFiles, baseHals := scanVintfTree(baseRoot)
+
+	allNames := make(map[string]bool)
+	for n := range donorHals {
+		allNames[n] = true
+	}
+	for n := range baseHals {
+		allNames[n] = true
+	}
+	names := make([]string, 0, len(allNames))
+	for n := range allNames {
+		if len(filters) > 0 {
+			matched := false
+			low := strings.ToLower(n)
+			for _, f := range filters {
+				ft := strings.ToLower(strings.TrimSpace(f))
+				if ft != "" && strings.Contains(low, ft) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+
+	items := make([]VintfDiffItem, 0, len(names))
+	for _, n := range names {
+		dh, hasD := donorHals[n]
+		bh, hasB := baseHals[n]
+		kind := "match"
+		if hasD && !hasB {
+			kind = "donor_only"
+		} else if !hasD && hasB {
+			kind = "base_only"
+		} else if dh.Version != bh.Version {
+			kind = "conflict"
+		}
+		items = append(items, VintfDiffItem{
+			Name:         n,
+			DonorVersion: dh.Version,
+			BaseVersion:  bh.Version,
+			Kind:         kind,
+		})
+	}
+	return VintfDiffReport{
+		DonorFiles: donorFiles,
+		BaseFiles:  baseFiles,
+		Items:      items,
+	}
 }

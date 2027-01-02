@@ -374,6 +374,14 @@ func RepackFromDirWithMagiskboot(ctx context.Context, magiskbootPath string, req
 		}
 	}
 
+	warnings := []string{"已通过外部 magiskboot 重打包并完成二次解包校验。"}
+	if req.PadToOriginal {
+		warnings = append(warnings, "magiskboot 引擎不支持「补零对齐原大小 (PadToOriginal)」选项，已忽略，输出保持 magiskboot 实际大小。")
+	}
+	if rf := strings.ToLower(strings.TrimSpace(req.RamdiskFormat)); rf != "" && rf != "keep" {
+		warnings = append(warnings, fmt.Sprintf("magiskboot 引擎不支持强制覆盖 ramdisk 压缩格式（requested=%s），已沿用原镜像压缩格式。", rf))
+	}
+
 	return RepackDirResult{
 		ImagePath:      cleanOut,
 		ImageBytes:     int64(len(built)),
@@ -383,7 +391,7 @@ func RepackFromDirWithMagiskboot(ctx context.Context, magiskbootPath string, req
 		RamdiskEntries: ramdiskEntriesCount,
 		Cmdline:        cmdline,
 		Padded:         false,
-		Warnings:       []string{"已通过外部 magiskboot 重打包并完成二次解包校验。"},
+		Warnings:       warnings,
 		ReadbackInfo:   rbInfo,
 	}, nil
 }
@@ -642,16 +650,38 @@ func RepackVendorBootWithMagiskboot(ctx context.Context, magiskbootPath, workDir
 		rbInfo.SHA256 = hex.EncodeToString(sum[:])
 		rbInfo.Cmdline = cmdline
 	}
+	var warnings []string
+	if opts.UseBootconfigOverride || strings.TrimSpace(opts.BootconfigOverride) != "" {
+		warnings = append(warnings, "magiskboot 引擎不支持覆盖 bootconfig，已忽略该选项。")
+	}
+	if opts.PadToOriginal {
+		warnings = append(warnings, "magiskboot 引擎不支持「补零对齐原大小 (PadToOriginal)」选项，已忽略，输出保持 magiskboot 实际大小。")
+	}
+	if rf := strings.ToLower(strings.TrimSpace(opts.RamdiskFormat)); rf != "" && rf != "keep" {
+		warnings = append(warnings, fmt.Sprintf("magiskboot 引擎不支持覆盖 ramdisk 压缩格式（requested=%s），已沿用原镜像压缩格式。", rf))
+	}
+	origBytes := meta.Info.FileSize
+	ramdiskTotal := int64(rbInfo.VendorRamdiskSize)
+	var overflowBytes int64
+	if origBytes > 0 && int64(len(built)) > origBytes {
+		overflowBytes = int64(len(built)) - origBytes
+		warnings = append(warnings, fmt.Sprintf("重打包 vendor_boot 体积（%d 字节，其中 vendor_ramdisk=%d 字节）超出原镜像大小（%d 字节），超出 %d 字节，请精简 ramdisk 后再刷入。",
+			len(built), ramdiskTotal, origBytes, overflowBytes))
+	}
 	return VendorBootRepackResult{
-		ImagePath:     outImgPath,
-		ImageBytes:    int64(len(built)),
-		ImageSHA256:   hex.EncodeToString(sum[:]),
-		HeaderVersion: rbInfo.HeaderVersion,
-		Cmdline:       cmdline,
-		Bootconfig:    rbInfo.Bootconfig,
-		FragmentCount: len(meta.Fragments),
-		Padded:        false,
-		ReadbackInfo:  rbInfo,
+		ImagePath:          outImgPath,
+		ImageBytes:         int64(len(built)),
+		OriginalImageBytes: origBytes,
+		RamdiskTotalBytes:  ramdiskTotal,
+		OverflowBytes:      overflowBytes,
+		ImageSHA256:        hex.EncodeToString(sum[:]),
+		HeaderVersion:      rbInfo.HeaderVersion,
+		Cmdline:            cmdline,
+		Bootconfig:         rbInfo.Bootconfig,
+		FragmentCount:      len(meta.Fragments),
+		Padded:             false,
+		Warnings:           warnings,
+		ReadbackInfo:       rbInfo,
 	}, nil
 }
 

@@ -23,6 +23,7 @@ func (s *Service) externalToolPaths() toolset.ExternalToolPaths {
 		Aapt2Path:      cfg.Paths.Aapt2Path,
 		ApksignerPath:  cfg.Paths.ApksignerPath,
 		ZipalignPath:   cfg.Paths.ZipalignPath,
+		SecilcPath:     cfg.Paths.SecilcPath,
 	}
 }
 
@@ -38,6 +39,8 @@ func (s *Service) resolveExternalTool(name toolset.ExternalToolName) (toolset.Ex
 		cfgPath = p.ApksignerPath
 	case toolset.ToolZipalign:
 		cfgPath = p.ZipalignPath
+	case toolset.ToolSecilc:
+		cfgPath = p.SecilcPath
 	}
 	return toolset.ResolveExternalTool(name, cfgPath, p.ToolsWorkDir)
 }

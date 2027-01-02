@@ -316,7 +316,7 @@ export function renderSettingsZone(app: OmniForgeApp): string {
       <div id="settings-external-tools" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--md-sys-color-outline-variant);">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           <div>
-            <div class="of-setting-label">外部工具链路径（magiskboot / aapt2 / apksigner / zipalign）</div>
+            <div class="of-setting-label">外部工具链路径（magiskboot / aapt2 / apksigner / zipalign / secilc）</div>
             <div class="of-setting-sub">留空时按顺序自动查找：<code>${esc(cfg.paths.toolsWorkDir)}\\external\\</code> → 系统 PATH → Android SDK <code>build-tools</code>。找不到时会明确提示缺失项与放置位置。</div>
           </div>
           <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="refresh-external-tools">重新探测工具</button>
@@ -327,7 +327,8 @@ export function renderSettingsZone(app: OmniForgeApp): string {
             ['aapt2', 'aapt2', cfg.paths.aapt2Path || ''],
             ['apksigner', 'apksigner', cfg.paths.apksignerPath || ''],
             ['zipalign', 'zipalign', cfg.paths.zipalignPath || ''],
-          ] as Array<['magiskboot' | 'aapt2' | 'apksigner' | 'zipalign', string, string]>
+            ['secilc', 'secilc', cfg.paths.secilcPath || ''],
+          ] as Array<['magiskboot' | 'aapt2' | 'apksigner' | 'zipalign' | 'secilc', string, string]>
         )
           .map(([toolKey, label, configured]) => {
             const stItem = (app.externalTools ?? []).find((t) => t.name === toolKey);
@@ -830,6 +831,7 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
       else if (toolKey === 'aapt2') d.paths.aapt2Path = nextPath;
       else if (toolKey === 'apksigner') d.paths.apksignerPath = nextPath;
       else if (toolKey === 'zipalign') d.paths.zipalignPath = nextPath;
+      else if (toolKey === 'secilc') d.paths.secilcPath = nextPath;
     });
     await app.reloadExternalTools(false);
   };

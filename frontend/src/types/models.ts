@@ -42,6 +42,7 @@ export interface PathsConfig {
   aapt2Path?: string;
   apksignerPath?: string;
   zipalignPath?: string;
+  secilcPath?: string;
 }
 
 export interface UpdatesConfig {
@@ -2398,6 +2399,8 @@ export interface PortingCardRunSummary {
   errorMessage?: string;
   errorCode?: string;
   changedFiles?: string[];
+  missedRules?: string[];
+  warnings?: string[];
   outputPaths?: string[];
 }
 
@@ -2545,7 +2548,15 @@ export interface PortingValidationIssue {
 }
 
 export interface PortingFilePatchRule {
-  op: 'copy_from_donor' | 'copy_external' | 'text_replace' | 'write_text' | 'delete_file';
+  op:
+    | 'copy_from_donor'
+    | 'copy_external'
+    | 'text_replace'
+    | 'write_text'
+    | 'delete_file'
+    | 'delete_dir'
+    | 'copy_dir'
+    | 'move';
   sourcePath?: string;
   targetRel: string;
   findText?: string;
@@ -2614,6 +2625,14 @@ export interface PortingRecipeExportResult {
   board?: PortingBoard;
 }
 
+export interface PortingRecipeScriptWarning {
+  cardTitle: string;
+  column: string;
+  enabled: boolean;
+  command: string;
+  workDir?: string;
+}
+
 export interface PortingRecipeDiffPreview {
   kind: 'board' | 'card';
   schemaVersion: number;
@@ -2631,7 +2650,52 @@ export interface PortingRecipeDiffPreview {
   modifiedCards: string[];
   orderChanged: boolean;
   pathsToReselect: string[];
+  scriptWarnings?: PortingRecipeScriptWarning[];
   warnings: string[];
+}
+
+export interface PortingPreset {
+  id: string;
+  aliasIds?: string[];
+  category: string;
+  categoryLabel: string;
+  title: string;
+  kind: 'execute' | 'prefill' | 'check' | 'hint';
+  batch: number;
+  scenario: string;
+  sourceNote: string;
+  caveat?: string;
+  verifiedStatus: string;
+  available: boolean;
+  unavailableReason?: string;
+  cards: PortingCard[];
+}
+
+export interface PortingPresetApplyResult {
+  board: PortingBoard;
+  appliedIds: string[];
+  insertedCardIds: string[];
+  warnings?: string[];
+  summary: string;
+}
+
+export interface PortingDependencyAutofillPlan {
+  targetRoot: string;
+  donorRoot: string;
+  scannedBinaries: number;
+  rules: PortingFilePatchRule[];
+  matchedCount: number;
+  unresolved: string[];
+  summary: string;
+}
+
+export interface SELinuxSecilcResult {
+  toolFound: boolean;
+  toolPath?: string;
+  verified: boolean;
+  policyPath: string;
+  message: string;
+  output?: string;
 }
 
 // ===== v2.0.0 Complementary Addon DTOs =====
@@ -2914,7 +2978,7 @@ export interface RecentFileItem {
 }
 
 export interface ExternalToolStatus {
-  name: 'magiskboot' | 'aapt2' | 'apksigner' | 'zipalign';
+  name: 'magiskboot' | 'aapt2' | 'apksigner' | 'zipalign' | 'secilc';
   displayName: string;
   role: string;
   found: boolean;

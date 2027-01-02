@@ -22,6 +22,7 @@ import (
 	"omniforge/internal/core/executil"
 	"omniforge/internal/core/forceadb"
 	"omniforge/internal/core/fsctx"
+	"omniforge/internal/core/imgengine"
 	"omniforge/internal/core/porting"
 	"omniforge/internal/core/safepath"
 	"omniforge/internal/core/superimage"
@@ -819,6 +820,47 @@ func (s *Service) executeSinglePortingCard(
 		propTarget := firstNonEmptyStr(targetWorkTree, propBase, propDonor)
 		var items []porting.PropDiffItem
 		_ = decodeConfigField(card.Config["items"], &items)
+		var presetRules []porting.PropPresetRule
+		_ = decodeConfigField(card.Config["presetRules"], &presetRules)
+
+		if len(presetRules) > 0 {
+			if propTarget == "" {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "Prop 预设规则缺少目标已解包工作树目录，请先导入并解包固件或指定 targetRoot。", card.ID)
+			}
+			snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
+			pOut, err := porting.ApplyPropPresetRules(propTarget, presetRules, s.portingSnaps, snap)
+			if err != nil {
+				return porting.CardRunSummary{}, "", err
+			}
+			changed := append([]string(nil), pOut.ChangedFiles...)
+			if len(items) > 0 {
+				itemChanged, iErr := porting.ApplyPropDecisions(propTarget, items, s.portingSnaps, snap)
+				if iErr != nil {
+					return porting.CardRunSummary{}, "", iErr
+				}
+				changed = append(changed, itemChanged...)
+			}
+			summary := fmt.Sprintf("应用 %d 条 Prop 预设规则，改动 %d 个 .prop 文件", len(presetRules), len(changed))
+			if len(pOut.MissedRules) > 0 {
+				summary = fmt.Sprintf("执行 %d 条 Prop 预设规则：改动 %d 个文件，未命中 %d 条（%s）",
+					len(presetRules), len(changed), len(pOut.MissedRules), strings.Join(pOut.MissedRules, "；"))
+			}
+			snapID := ""
+			if len(snap.Entries) > 0 {
+				snap.Summary = summary
+				if cErr := s.portingSnaps.Commit(snap); cErr != nil {
+					s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
+					return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+				}
+				snapID = snap.ID
+			}
+			return porting.CardRunSummary{
+				Summary:      summary,
+				ChangedFiles: changed,
+				MissedRules:  pOut.MissedRules,
+			}, snapID, nil
+		}
+
 		if len(items) == 0 {
 			if propDonor == "" && propBase == "" {
 				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "Prop 合并卡片缺少供体或目标已解包工程目录，请先导入并解包固件。", card.ID)
@@ -894,19 +936,29 @@ func (s *Service) executeSinglePortingCard(
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "文件补丁卡片尚未配置任何补丁规则，请先添加规则或关闭此卡开关。", card.ID)
 		}
 		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
-		changed, err := porting.ApplyFilePatches(donorRoot, targetWorkTree, rules, s.portingSnaps, snap)
+		patchRes, err := porting.ApplyFilePatchesDetailed(donorRoot, targetWorkTree, rules, s.portingSnaps, snap)
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
-		snap.Summary = fmt.Sprintf("执行 %d 条文件补丁规则，改动 %d 个文件", len(rules), len(changed))
-		if cErr := s.portingSnaps.Commit(snap); cErr != nil {
-			s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
-			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+		summary := fmt.Sprintf("执行 %d 条文件补丁规则，改动 %d 个文件", len(rules), len(patchRes.ChangedFiles))
+		if len(patchRes.MissedRules) > 0 {
+			summary = fmt.Sprintf("执行 %d 条文件补丁规则：命中改动 %d 处（%d 个文件），未命中/不存在 %d 条（%s）",
+				len(rules), patchRes.AppliedCount, len(patchRes.ChangedFiles), len(patchRes.MissedRules), strings.Join(patchRes.MissedRules, "；"))
+		}
+		snapID := ""
+		if len(snap.Entries) > 0 {
+			snap.Summary = summary
+			if cErr := s.portingSnaps.Commit(snap); cErr != nil {
+				s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+			}
+			snapID = snap.ID
 		}
 		return porting.CardRunSummary{
-			Summary:      snap.Summary,
-			ChangedFiles: changed,
-		}, snap.ID, nil
+			Summary:      summary,
+			ChangedFiles: patchRes.ChangedFiles,
+			MissedRules:  patchRes.MissedRules,
+		}, snapID, nil
 
 	case porting.CardModifyFstab:
 		relPath := strings.TrimSpace(cfgStr(card.Config, "relPath"))
@@ -914,17 +966,16 @@ func (s *Service) executeSinglePortingCard(
 		if rootDir == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "fstab 对齐卡片未指定已解包目录，请先导入工程或在卡片详情中选择扫描目录。", card.ID)
 		}
-		if relPath == "" {
-			// Auto-pick first fstab file if present
-			if files, fErr := bootimg.ScanFstabFiles(rootDir); fErr == nil && len(files) > 0 {
-				relPath = files[0].RelPath
-				card.Config["relPath"] = relPath
-			}
+		scannedFstabs, scanErr := bootimg.ScanFstabFiles(rootDir)
+		if relPath == "" && scanErr == nil && len(scannedFstabs) > 0 {
+			relPath = scannedFstabs[0].RelPath
+			card.Config["relPath"] = relPath
 		}
 		if relPath == "" {
-			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound, fmt.Sprintf("在目录「%s」中未找到任何 fstab 文件，无法执行修补。", rootDir), rootDir)
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound, fmt.Sprintf("在目录「%s」中未找到任何 fstab 文件，无法执行修补或检查。", rootDir), rootDir)
 		}
-		disableAvb := cfgBool(card.Config, "disableAvb", true)
+		checkErofsFallback := cfgBool(card.Config, "checkErofsExt4Fallback", false)
+		disableAvb := cfgBool(card.Config, "disableAvb", !checkErofsFallback)
 		disableEnc := cfgBool(card.Config, "disableEnc", false)
 		convertFrom, convertTo := "", ""
 		switch cfgStr(card.Config, "convertFs") {
@@ -933,8 +984,57 @@ func (s *Service) executeSinglePortingCard(
 		case "ext4_to_erofs":
 			convertFrom, convertTo = "ext4", "erofs"
 		}
-		if !disableAvb && !disableEnc && convertFrom == "" {
-			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "请至少勾选一项 fstab 修补选项（移除 AVB / 强制加密 / 文件系统转换）。", card.ID)
+		if !disableAvb && !disableEnc && convertFrom == "" && !checkErofsFallback {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "请至少勾选一项 fstab 修补或检查选项（移除 AVB / 强制加密 / 文件系统转换 / EROFS ext4 回退行检查）。", card.ID)
+		}
+		if !disableAvb && !disableEnc && convertFrom == "" && checkErofsFallback {
+			// Read-only H3 check: verify every EROFS mount point in target fstab has an ext4 fallback row.
+			var targetInfo *bootimg.FstabFileInfo
+			for i := range scannedFstabs {
+				if strings.EqualFold(filepath.ToSlash(scannedFstabs[i].RelPath), filepath.ToSlash(relPath)) {
+					targetInfo = &scannedFstabs[i]
+					break
+				}
+			}
+			if targetInfo == nil {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound, fmt.Sprintf("未在 %s 中找到指定 fstab 文件：%s", rootDir, relPath), relPath)
+			}
+			ext4Mounts := make(map[string]bool)
+			var erofsMounts []string
+			seenErofs := make(map[string]bool)
+			for _, ent := range targetInfo.Entries {
+				fsLow := strings.ToLower(strings.TrimSpace(ent.FsType))
+				mp := strings.TrimSpace(ent.MountPoint)
+				if fsLow == "ext4" {
+					ext4Mounts[mp] = true
+				} else if fsLow == "erofs" && !seenErofs[mp] {
+					seenErofs[mp] = true
+					erofsMounts = append(erofsMounts, mp)
+				}
+			}
+			var missing []string
+			for _, mp := range erofsMounts {
+				if !ext4Mounts[mp] {
+					missing = append(missing, mp)
+				}
+			}
+			if len(erofsMounts) == 0 {
+				return porting.CardRunSummary{
+					Summary:     fmt.Sprintf("已检查 %s：未发现 EROFS 挂载项（未改动文件）", relPath),
+					MissedRules: []string{"目标 fstab 中不存在 EROFS 挂载行"},
+				}, "", nil
+			}
+			if len(missing) > 0 {
+				msg := fmt.Sprintf("已检查 %s：以下 EROFS 挂载点缺少 ext4 回退行（未自动编造写入，请确认后自行补充）：%s", relPath, strings.Join(missing, ", "))
+				return porting.CardRunSummary{
+					Summary:     msg,
+					MissedRules: []string{"缺少 ext4 回退行：" + strings.Join(missing, ", ")},
+					Warnings:    []string{msg},
+				}, "", nil
+			}
+			return porting.CardRunSummary{
+				Summary: fmt.Sprintf("已检查 %s：全部 %d 个 EROFS 挂载点均已保留 ext4 回退行（未改动文件）", relPath, len(erofsMounts)),
+			}, "", nil
 		}
 		cleanRel := filepath.Clean(filepath.FromSlash(strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")))
 		if cleanRel == "" || cleanRel == "." || strings.Contains(cleanRel, ":") || !filepath.IsLocal(cleanRel) {
@@ -954,7 +1054,32 @@ func (s *Service) executeSinglePortingCard(
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
-		snap.Summary = fmt.Sprintf("已修补 %s（改动 %d 行）", relPath, res.ChangedLines)
+		summary := fmt.Sprintf("已修补 %s（改动 %d 行）", relPath, res.ChangedLines)
+		var fstabWarnings []string
+		if checkErofsFallback {
+			ext4Mounts := make(map[string]bool)
+			var missing []string
+			seenErofs := make(map[string]bool)
+			for _, ent := range res.UpdatedEntries {
+				if strings.EqualFold(ent.FsType, "ext4") {
+					ext4Mounts[ent.MountPoint] = true
+				}
+			}
+			for _, ent := range res.UpdatedEntries {
+				if strings.EqualFold(ent.FsType, "erofs") && !seenErofs[ent.MountPoint] {
+					seenErofs[ent.MountPoint] = true
+					if !ext4Mounts[ent.MountPoint] {
+						missing = append(missing, ent.MountPoint)
+					}
+				}
+			}
+			if len(missing) > 0 {
+				w := fmt.Sprintf("EROFS 挂载点缺少 ext4 回退行（未自动编造）：%s", strings.Join(missing, ", "))
+				fstabWarnings = append(fstabWarnings, w)
+				summary += "；" + w
+			}
+		}
+		snap.Summary = summary
 		if cErr := s.portingSnaps.Commit(snap); cErr != nil {
 			s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
 			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
@@ -962,9 +1087,45 @@ func (s *Service) executeSinglePortingCard(
 		return porting.CardRunSummary{
 			Summary:      snap.Summary,
 			ChangedFiles: []string{fullTarget},
+			Warnings:     fstabWarnings,
 		}, snap.ID, nil
 
 	case porting.CardModifyVintf:
+		inspectOnly := cfgBool(card.Config, "inspectOnly", false)
+		if inspectOnly {
+			var filterHals []string
+			_ = decodeConfigField(card.Config["filterHals"], &filterHals)
+			repVintf := porting.InspectVintfHals(donorRoot, targetWorkTree, filterHals)
+			card.Config["report"] = repVintf
+			if len(repVintf.Items) == 0 {
+				filterDesc := "全部 HAL"
+				if len(filterHals) > 0 {
+					filterDesc = strings.Join(filterHals, ", ")
+				}
+				missMsg := fmt.Sprintf("VINTF 只读核对（%s）：供体（%d 个 XML）与目标（%d 个 XML）均未发现匹配 HAL，未改动任何文件",
+					filterDesc, len(repVintf.DonorFiles), len(repVintf.BaseFiles))
+				return porting.CardRunSummary{
+					Summary:     missMsg,
+					MissedRules: []string{missMsg},
+				}, "", nil
+			}
+			var parts []string
+			var missed []string
+			for _, it := range repVintf.Items {
+				dVer := firstNonEmptyStr(it.DonorVersion, "缺失")
+				bVer := firstNonEmptyStr(it.BaseVersion, "缺失")
+				parts = append(parts, fmt.Sprintf("%s[供体:%s / 目标:%s]", it.Name, dVer, bVer))
+				if it.DonorVersion == "" {
+					missed = append(missed, fmt.Sprintf("%s 仅目标存在（供体缺失）", it.Name))
+				} else if it.BaseVersion == "" {
+					missed = append(missed, fmt.Sprintf("%s 仅供体存在（目标缺失）", it.Name))
+				}
+			}
+			return porting.CardRunSummary{
+				Summary:     fmt.Sprintf("VINTF 只读核对（未改文件，命中 %d 项）：%s", len(repVintf.Items), strings.Join(parts, "；")),
+				MissedRules: missed,
+			}, "", nil
+		}
 		mergeHals := cfgBool(card.Config, "mergeMissingHals", true)
 		relaxMatrix := cfgBool(card.Config, "relaxMatrix", false)
 		if !mergeHals && !relaxMatrix {
@@ -978,20 +1139,28 @@ func (s *Service) executeSinglePortingCard(
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
-		snap.Summary = fmt.Sprintf("VINTF 处理完成，更新 %d 个 XML 文件", len(changed))
-		if cErr := s.portingSnaps.Commit(snap); cErr != nil {
-			s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
-			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+		snapID := ""
+		summary := fmt.Sprintf("VINTF 处理完成，更新 %d 个 XML 文件", len(changed))
+		if len(changed) == 0 {
+			summary = "VINTF 检查完成：未发现需要合并或放宽的差异项（0 个 XML 文件被改动）"
+		} else {
+			snap.Summary = summary
+			if cErr := s.portingSnaps.Commit(snap); cErr != nil {
+				s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+			}
+			snapID = snap.ID
 		}
 		return porting.CardRunSummary{
-			Summary:      snap.Summary,
+			Summary:      summary,
 			ChangedFiles: changed,
-		}, snap.ID, nil
+		}, snapID, nil
 
 	case porting.CardModifySELinux:
 		permissive := cfgBool(card.Config, "permissive", false)
 		policyFile := strings.TrimSpace(cfgStr(card.Config, "policyPatchPath"))
 		inlineRules := strings.TrimSpace(cfgStr(card.Config, "inlineRules"))
+		verifySecilc := cfgBool(card.Config, "verifySecilc", false)
 		targetPolicyRel := strings.TrimSpace(cfgStr(card.Config, "targetPolicyRelPath"))
 		var parsedRules []devicelog.SELinuxAllowRule
 		var selectedRuleIDs []string
@@ -1000,11 +1169,21 @@ func (s *Service) executeSinglePortingCard(
 		if targetWorkTree == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 配置卡片缺少目标已解包工作树目录，请先导入并解包固件。", card.ID)
 		}
-		if !permissive && policyFile == "" && inlineRules == "" && len(selectedRuleIDs) == 0 {
-			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 卡片未开启 Permissive 且未导入策略补丁、内联规则或勾选 avc 候选规则，请先配置或关闭此卡开关。", card.ID)
+		// N3: Close legacy fake-effective inlineRules (.te dump) path — Android init loads compiled .cil, not stray .te files.
+		if inlineRules != "" {
+			return porting.CardRunSummary{}, "", apperr.New(
+				apperr.CodeUnsupportedFormat,
+				"旧版内联 .te 规则入口已收口（直接写入 .te 文件在 Android 开机时不会自动生效）。请改用「avc: denied 日志解析 → 逐条勾选 → 写入 plat_sepolicy.cil」流程。",
+				card.ID,
+			)
+		}
+		if !permissive && policyFile == "" && len(selectedRuleIDs) == 0 && !verifySecilc {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 卡片未开启 Permissive、未导入策略补丁、未勾选 avc 候选规则且未开启 secilc 编译验证，请先配置或关闭此卡开关。", card.ID)
 		}
 		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		var changed []string
+		var seWarnings []string
+		var cilToVerify string
 		if permissive {
 			cfgDst := filepath.Join(targetWorkTree, "etc", "selinux", "omniforge_selinux_mode.conf")
 			if rErr := s.portingSnaps.RecordBeforeWrite(snap, cfgDst); rErr != nil {
@@ -1023,6 +1202,7 @@ func (s *Service) executeSinglePortingCard(
 			if pErr != nil {
 				return porting.CardRunSummary{}, "", pErr
 			}
+			cilToVerify = prev.TargetAbsPath
 			if prev.AddedCount > 0 {
 				if rErr := s.portingSnaps.RecordBeforeWrite(snap, prev.TargetAbsPath); rErr != nil {
 					return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 SELinux 策略快照失败，已停止。", prev.TargetAbsPath, rErr)
@@ -1053,25 +1233,41 @@ func (s *Service) executeSinglePortingCard(
 			}
 			changed = append(changed, dst)
 		}
-		if inlineRules != "" {
-			dst := filepath.Join(targetWorkTree, "etc", "selinux", "omniforge_inline_selinux.te")
-			if rErr := s.portingSnaps.RecordBeforeWrite(snap, dst); rErr != nil {
-				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 SELinux 补丁快照失败，已停止。", dst, rErr)
+		// N2: Optional secilc compilation verification. Missing tool => explicitly mark unverified (NEVER fake verified).
+		secilcNote := ""
+		if verifySecilc {
+			if cilToVerify == "" {
+				rel := firstNonEmptyStr(targetPolicyRel, "etc/selinux/plat_sepolicy.cil")
+				cilToVerify = filepath.Join(targetWorkTree, filepath.FromSlash(strings.TrimLeft(rel, "/")))
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return porting.CardRunSummary{}, "", err
+			extPaths := s.externalToolPaths()
+			vRes, vErr := devicelog.VerifySELinuxWithSecilc(ctx, extPaths.SecilcPath, extPaths.ToolsWorkDir, cilToVerify)
+			if vErr != nil {
+				return porting.CardRunSummary{}, "", vErr
 			}
-			if err := os.WriteFile(dst, []byte(inlineRules+"\n"), 0o644); err != nil {
-				return porting.CardRunSummary{}, "", err
+			if !vRes.ToolFound {
+				secilcNote = "secilc 编译验证：未验证（" + vRes.Message + "）"
+				seWarnings = append(seWarnings, secilcNote)
+			} else if !vRes.Verified {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeToolNonZeroExit, fmt.Sprintf("secilc 编译验证未通过：%s", vRes.Message), vRes.Output)
+			} else {
+				secilcNote = "secilc 编译验证：已通过（" + filepath.Base(cilToVerify) + "）"
 			}
-			changed = append(changed, dst)
 		}
-		snap.Summary = fmt.Sprintf("SELinux 配置已应用（permissive=%v，文件 %d）", permissive, len(changed))
-		if cErr := s.portingSnaps.Commit(snap); cErr != nil {
-			s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
-			return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+		summary := fmt.Sprintf("SELinux 配置已应用（permissive=%v，文件 %d）", permissive, len(changed))
+		if secilcNote != "" {
+			summary += "；" + secilcNote
 		}
-		return porting.CardRunSummary{Summary: snap.Summary, ChangedFiles: changed}, snap.ID, nil
+		snapID := ""
+		if len(snap.Entries) > 0 {
+			snap.Summary = summary
+			if cErr := s.portingSnaps.Commit(snap); cErr != nil {
+				s.logger.LogError("porting", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植快照失败。", card.ID, cErr))
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "提交移植步骤快照失败，已停止以免无法回滚。", card.ID, cErr)
+			}
+			snapID = snap.ID
+		}
+		return porting.CardRunSummary{Summary: summary, ChangedFiles: changed, Warnings: seWarnings}, snapID, nil
 
 	case porting.CardModifyForceADB:
 		presetID := forceadb.PresetID(firstNonEmptyStr(cfgStr(card.Config, "presetId"), string(forceadb.PresetColorOS1516)))
@@ -1207,8 +1403,17 @@ func (s *Service) executeSinglePortingCard(
 		bootPath := strings.TrimSpace(cfgStr(card.Config, "bootPath"))
 		payloadPath := strings.TrimSpace(cfgStr(card.Config, "payloadPath"))
 		provider := firstNonEmptyStr(cfgStr(card.Config, "provider"), "magisk")
+		recoveryMode := cfgBool(card.Config, "recoveryMode", false)
 		if bootPath == "" || payloadPath == "" {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "Root 注入卡片需要指定 boot/init_boot 镜像和 Root 载荷包。", card.ID)
+		}
+		var rootWarnings []string
+		if pb, pErr := bootimg.ParseFile(bootPath); pErr == nil && len(pb.Ramdisk) == 0 && pb.Info.RamdiskSize == 0 {
+			if !recoveryMode {
+				rootWarnings = append(rootWarnings, "检测到 boot 镜像不含 ramdisk（H4 提示）：此类机型 Magisk 通常需改走 Recovery Mode 修补路线，请确认是否勾选 Recovery Mode。")
+			} else {
+				rootWarnings = append(rootWarnings, "检测到 boot 镜像不含 ramdisk，已按 Recovery Mode 选项执行修补。")
+			}
 		}
 		outDir, _, err := sysinfo.ReserveUniqueDir(filepath.Join(s.settingsMgr.Get().Paths.ProjectsDir, "porting-outputs", sanitizeDirToken(board.Name, "port"), "root"))
 		if err != nil {
@@ -1225,15 +1430,20 @@ func (s *Service) executeSinglePortingCard(
 			KeepVerity:       cfgBool(card.Config, "keepVerity", false),
 			KeepForceEncrypt: cfgBool(card.Config, "keepForceEncrypt", false),
 			PatchVBMetaFlag:  cfgBool(card.Config, "patchVbmetaFlag", false),
-			RecoveryMode:     cfgBool(card.Config, "recoveryMode", false),
+			RecoveryMode:     recoveryMode,
 			PreserveSize:     cfgBool(card.Config, "preserveSize", true),
 		}, s.runner)
 		if err != nil {
 			_ = os.RemoveAll(outDir)
 			return porting.CardRunSummary{}, "", err
 		}
+		sumMsg := fmt.Sprintf("Root 注入完成（%s -> %s）", provider, filepath.Base(injRes.OutputImagePath))
+		if len(rootWarnings) > 0 {
+			sumMsg += "；" + strings.Join(rootWarnings, "；")
+		}
 		return porting.CardRunSummary{
-			Summary:     fmt.Sprintf("Root 注入完成（%s -> %s）", provider, filepath.Base(injRes.OutputImagePath)),
+			Summary:     sumMsg,
+			Warnings:    rootWarnings,
 			OutputPaths: []string{injRes.OutputImagePath},
 		}, "", nil
 
@@ -1292,7 +1502,8 @@ func (s *Service) executeSinglePortingCard(
 				replMap[pn] = imgPath
 			}
 		}
-		repackedParts, rErr := s.repackModifiedBoardWorkTrees(ctx, board, donorRoot, baseRoot, rep)
+		erofsComp := strings.TrimSpace(cfgStr(card.Config, "erofsCompressor"))
+		repackedParts, repackedComps, externalEditWarnings, rErr := s.repackModifiedBoardWorkTrees(ctx, board, donorRoot, baseRoot, erofsComp, replMap, rep)
 		if rErr != nil {
 			return porting.CardRunSummary{}, "", rErr
 		}
@@ -1302,10 +1513,46 @@ func (s *Service) executeSinglePortingCard(
 			repackedList = append(repackedList, rp)
 		}
 		var replacements []superimage.Replacement
+		var superWarnings []string
+		superWarnings = append(superWarnings, externalEditWarnings...)
+		checkShared := cfgBool(card.Config, "checkExt4SharedBlocks", false)
+		var sharedBlocksNotes []string
+		var estimatedTotal int64
 		for _, p := range supImg.Layout.Partitions {
 			norm := normalizePartToken(p.Name)
 			if rp, ok := replMap[norm]; ok {
 				replacements = append(replacements, superimage.Replacement{Partition: p.Name, Path: rp})
+				if sz, _, iErr := superimage.InspectReplacement(ctx, rp); iErr == nil && sz > 0 {
+					estimatedTotal += sz
+				} else {
+					estimatedTotal += p.SizeBytes
+				}
+				if checkShared {
+					if imgSum, sErr := imgengine.InspectImage(rp); sErr == nil && imgSum.Filesystem == "ext4" {
+						if imgSum.HasSharedBlocks {
+							w := fmt.Sprintf("分区 %s (%s) 仍检测到 ext4 shared_blocks（请先通过 OmniForge 解包并用 RepackExt4 重新构建以消除 shared_blocks）", p.Name, filepath.Base(rp))
+							superWarnings = append(superWarnings, w)
+							sharedBlocksNotes = append(sharedBlocksNotes, p.Name+":仍含shared_blocks")
+						} else {
+							sharedBlocksNotes = append(sharedBlocksNotes, p.Name+":无shared_blocks")
+						}
+					}
+				}
+			} else {
+				estimatedTotal += p.SizeBytes
+			}
+		}
+		// E-预3: check total dynamic partition bytes against super physical capacity and report exact overflow bytes.
+		if len(supImg.Layout.Devices) > 0 && supImg.Layout.Devices[0].SizeBytes > 0 {
+			superCap := int64(supImg.Layout.Devices[0].SizeBytes)
+			if estimatedTotal > superCap {
+				overflow := estimatedTotal - superCap
+				return porting.CardRunSummary{}, "", apperr.New(
+					apperr.CodeImageRepackFailed,
+					fmt.Sprintf("动态分区总大小（%d 字节）超出底包 super 物理容量（%d 字节），超出 %d 字节（%s）；请删减分区（如移除 product）或精简预装后重试。",
+						estimatedTotal, superCap, overflow, sysinfo.FormatBytesHuman(uint64(overflow))),
+					superSrc,
+				)
 			}
 		}
 		outDir, _, err := sysinfo.ReserveUniqueDir(filepath.Join(s.settingsMgr.Get().Paths.ProjectsDir, "porting-outputs", sanitizeDirToken(board.Name, "port"), "super"))
@@ -1327,19 +1574,23 @@ func (s *Service) executeSinglePortingCard(
 		if len(repackedList) > 0 {
 			summary = fmt.Sprintf("Super 重组完成（自动回打包 %d 个已改分区 + 替换 %d 个逻辑分区，输出 %s）", len(repackedList), len(replacements), sysinfo.FormatBytesHuman(uint64(max(int64(0), repackRes.SizeBytes))))
 		}
+		if len(repackedComps) > 0 {
+			summary += "；EROFS 压缩算法：" + strings.Join(repackedComps, ", ")
+		}
+		if len(sharedBlocksNotes) > 0 {
+			summary += "；ext4 shared_blocks 检查：" + strings.Join(sharedBlocksNotes, ", ")
+		}
+		if len(superWarnings) > 0 {
+			summary += "；注意：" + strings.Join(superWarnings, "；")
+		}
 		return porting.CardRunSummary{
 			Summary:     summary,
+			Warnings:    superWarnings,
 			OutputPaths: outPaths,
 		}, "", nil
 
 	case porting.CardOutputAVB:
-		vbmetaSrc := strings.TrimSpace(cfgStr(card.Config, "sourcePath"))
-		if vbmetaSrc == "" {
-			vbmetaSrc = findBoardPartitionImage(board, "vbmeta", "base")
-		}
-		if vbmetaSrc == "" {
-			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "AVB 重签需要指定 vbmeta.img（可在卡片详情中选择，或确保底包包含 vbmeta.img；若不需要重签请关闭此卡开关）。", card.ID)
-		}
+		mode := strings.ToLower(strings.TrimSpace(cfgStr(card.Config, "mode")))
 		keyPath := strings.TrimSpace(cfgStr(card.Config, "keyPath"))
 		keySHA := strings.TrimSpace(cfgStr(card.Config, "keySha256"))
 		if keyPath == "" || keySHA == "" {
@@ -1353,10 +1604,78 @@ func (s *Service) executeSinglePortingCard(
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
+
+		// F2: MTK / custom boot AVB hash footer signing mode.
+		if mode == "boot_hash_footer" {
+			partName := firstNonEmptyStr(cfgStr(card.Config, "partitionName"), "boot")
+			bootSrc := strings.TrimSpace(cfgStr(card.Config, "sourcePath"))
+			if bootSrc == "" {
+				bootSrc = findBoardPartitionImage(board, partName, "base")
+			}
+			if bootSrc == "" {
+				_ = os.RemoveAll(outDir)
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("boot AVB hash footer 签名需要指定源 %s.img。", partName), card.ID)
+			}
+			partSize := cfgInt64(card.Config, "partitionSize", 0)
+			if partSize <= 0 {
+				_ = os.RemoveAll(outDir)
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "boot AVB hash footer 必须由用户填写或从原厂镜像读取精确分区大小（partitionSize），不自动猜测 67108864。", card.ID)
+			}
+			props := map[string]string{}
+			if cfgBool(card.Config, "preserveBootProps", true) {
+				if v := strings.TrimSpace(cfgStr(card.Config, "bootOsVersion")); v != "" {
+					props["com.android.build.boot.os_version"] = v
+				}
+				if v := strings.TrimSpace(cfgStr(card.Config, "bootSecurityPatch")); v != "" {
+					props["com.android.build.boot.security_patch"] = v
+				}
+				if v := strings.TrimSpace(cfgStr(card.Config, "bootBuildFingerprint")); v != "" {
+					props["com.android.build.boot.fingerprint"] = v
+				}
+			}
+			outPath := filepath.Join(outDir, filepath.Base(bootSrc))
+			_, err := avb.AddHashFooter(ctx, avb.AddHashFooterRequest{
+				ImagePath:     bootSrc,
+				PartitionName: partName,
+				PartitionSize: partSize,
+				KeyPath:       keyPath,
+				KeySHA256:     keySHA,
+				OutputPath:    outPath,
+				Props:         props,
+			}, rep.Report)
+			if err != nil {
+				_ = os.RemoveAll(outDir)
+				return porting.CardRunSummary{}, "", err
+			}
+			propMsg := "无附带 boot prop"
+			if len(props) > 0 {
+				var ks []string
+				for k, v := range props {
+					ks = append(ks, k+"="+v)
+				}
+				propMsg = "已保留 prop：" + strings.Join(ks, ", ")
+			}
+			return porting.CardRunSummary{
+				Summary:     fmt.Sprintf("boot AVB Hash Footer 签名完成（%s，partition_size=%d 字节，%s）", filepath.Base(outPath), partSize, propMsg),
+				OutputPaths: []string{outPath},
+			}, "", nil
+		}
+
+		vbmetaSrc := strings.TrimSpace(cfgStr(card.Config, "sourcePath"))
+		if vbmetaSrc == "" {
+			vbmetaSrc = findBoardPartitionImage(board, "vbmeta", "base")
+		}
+		if vbmetaSrc == "" {
+			_ = os.RemoveAll(outDir)
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "AVB 重签需要指定 vbmeta.img（可在卡片详情中选择，或确保底包包含 vbmeta.img；若不需要重签请关闭此卡开关）。", card.ID)
+		}
 		outPath := filepath.Join(outDir, filepath.Base(vbmetaSrc))
 		flagsStr := strings.TrimSpace(cfgStr(card.Config, "flags"))
 		updateHashes := cfgBool(card.Config, "updatePartitionHashes", true)
 		var updatedParts []string
+		var unsyncedParts []string
+		var avbWarnings []string
+
 		if flagsStr != "" && flagsStr != "keep" {
 			fVal, pErr := strconv.ParseUint(flagsStr, 10, 32)
 			if pErr != nil || fVal > uint64(avb.FlagDisableAll) {
@@ -1364,30 +1683,60 @@ func (s *Service) executeSinglePortingCard(
 				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeAVBDescriptorFailed, fmt.Sprintf("无效的 AVB flags 值：%s（仅支持 keep / 0 / 1 / 2 / 3）。", flagsStr), card.ID)
 			}
 			_, err = avb.SignStandaloneWithFlags(ctx, vbmetaSrc, keyPath, keySHA, uint32(fVal), outPath, rep.Report)
+			if updateHashes {
+				avbWarnings = append(avbWarnings, fmt.Sprintf("当前指定 flags=%d，已跳过分区哈希描述符同步", fVal))
+			}
 		} else {
-			// When keeping flags and vbmeta has hash descriptors matching board partition images,
-			// update each matching partition hash descriptor before final signing.
+			// N4: Inspect all descriptors explicitly; sync supported HashDescriptors and explicitly list
+			// every unsynchronized hash/hashtree/chain partition (and any InspectImage failure) — NEVER silent!
 			curSrc := vbmetaSrc
 			if updateHashes {
-				if vbInsp, iErr := avb.InspectImage(ctx, curSrc); iErr == nil && vbInsp.Metadata != nil {
+				vbInsp, iErr := avb.InspectImage(ctx, curSrc)
+				if iErr != nil || vbInsp.Metadata == nil {
+					reason := "元数据为空"
+					if iErr != nil {
+						reason = iErr.Error()
+					}
+					avbWarnings = append(avbWarnings, fmt.Sprintf("无法解析源 vbmeta 描述符，未同步任何分区哈希（仅重签原描述符）：%s", reason))
+				} else {
 					candImgs := collectExportImagePaths(board, nil)
-					stepIdx := 0
+					candByPart := make(map[string]string, len(candImgs))
 					for _, imgPath := range candImgs {
 						pn := normalizePartToken(filepath.Base(imgPath))
-						if pn == "" || pn == "super" || pn == "vbmeta" {
-							continue
+						if pn != "" && pn != "super" && pn != "vbmeta" {
+							candByPart[pn] = imgPath
 						}
-						if !avb.SupportsPartitionHashUpdate(*vbInsp.Metadata, pn) {
-							continue
+					}
+					stepIdx := 0
+					for _, desc := range vbInsp.Metadata.Descriptors {
+						pn := normalizePartToken(desc.Partition)
+						switch desc.Kind {
+						case "hash":
+							imgPath := candByPart[pn]
+							if imgPath == "" {
+								unsyncedParts = append(unsyncedParts, fmt.Sprintf("%s(hash:看板无对应镜像)", desc.Partition))
+								continue
+							}
+							if !avb.SupportsPartitionHashUpdate(*vbInsp.Metadata, desc.Partition) {
+								unsyncedParts = append(unsyncedParts, fmt.Sprintf("%s(hash:结构不支持自动更新)", desc.Partition))
+								continue
+							}
+							stepIdx++
+							stepOut := filepath.Join(outDir, fmt.Sprintf(".vbmeta-step-%d.img", stepIdx))
+							if _, uErr := avb.SignWithPartitionHash(ctx, curSrc, desc.Partition, imgPath, keyPath, keySHA, stepOut, rep.Report); uErr != nil {
+								_ = os.RemoveAll(outDir)
+								return porting.CardRunSummary{}, "", uErr
+							}
+							curSrc = stepOut
+							updatedParts = append(updatedParts, desc.Partition)
+						case "hashtree":
+							unsyncedParts = append(unsyncedParts, fmt.Sprintf("%s(hashtree:未同步)", desc.Partition))
+						case "chain":
+							unsyncedParts = append(unsyncedParts, fmt.Sprintf("%s(chain:未同步，请按需单独重签子 vbmeta 并更新链公钥)", desc.Partition))
 						}
-						stepIdx++
-						stepOut := filepath.Join(outDir, fmt.Sprintf(".vbmeta-step-%d.img", stepIdx))
-						if _, uErr := avb.SignWithPartitionHash(ctx, curSrc, pn, imgPath, keyPath, keySHA, stepOut, rep.Report); uErr != nil {
-							_ = os.RemoveAll(outDir)
-							return porting.CardRunSummary{}, "", uErr
-						}
-						curSrc = stepOut
-						updatedParts = append(updatedParts, pn)
+					}
+					if len(unsyncedParts) > 0 {
+						avbWarnings = append(avbWarnings, "以下 AVB 描述符未自动同步："+strings.Join(unsyncedParts, "；"))
 					}
 				}
 			}
@@ -1396,7 +1745,6 @@ func (s *Service) executeSinglePortingCard(
 					_ = os.RemoveAll(outDir)
 					return porting.CardRunSummary{}, "", err
 				}
-				// Clean intermediate step files
 				for _, de := range func() []os.DirEntry { e, _ := os.ReadDir(outDir); return e }() {
 					if strings.HasPrefix(de.Name(), ".vbmeta-step-") {
 						_ = os.Remove(filepath.Join(outDir, de.Name()))
@@ -1412,15 +1760,52 @@ func (s *Service) executeSinglePortingCard(
 		}
 		sumMsg := fmt.Sprintf("AVB 重签完成（%s，flags=%s）", filepath.Base(outPath), firstNonEmptyStr(flagsStr, "keep"))
 		if len(updatedParts) > 0 {
-			sumMsg = fmt.Sprintf("AVB 重签完成（%s，已同步更新分区哈希：%s）", filepath.Base(outPath), strings.Join(updatedParts, ", "))
+			sumMsg = fmt.Sprintf("AVB 重签完成（%s，已同步分区哈希：%s）", filepath.Base(outPath), strings.Join(updatedParts, ", "))
+		}
+		if len(avbWarnings) > 0 {
+			sumMsg += "；" + strings.Join(avbWarnings, "；")
 		}
 		return porting.CardRunSummary{
 			Summary:     sumMsg,
+			Warnings:    avbWarnings,
+			MissedRules: unsyncedParts,
 			OutputPaths: []string{outPath},
 		}, "", nil
 
 	case porting.CardOutputExportFastboot, porting.CardOutputExportRecovery, porting.CardOutputExportDSU, porting.CardOutputExportImages:
 		imgs := collectExportImagePaths(board, card)
+		var onlyParts []string
+		_ = decodeConfigField(card.Config["onlyPartitions"], &onlyParts)
+		if len(onlyParts) > 0 {
+			imgByPart := make(map[string]string, len(imgs))
+			for _, p := range imgs {
+				pn := normalizePartToken(filepath.Base(p))
+				if pn != "" {
+					imgByPart[pn] = p
+				}
+			}
+			var filtered []string
+			var missingParts []string
+			for _, want := range onlyParts {
+				norm := normalizePartToken(want)
+				if norm == "" {
+					continue
+				}
+				if p := imgByPart[norm]; p != "" {
+					filtered = append(filtered, p)
+				} else if p := findBoardPartitionImage(board, norm, "base"); p != "" {
+					filtered = append(filtered, p)
+				} else {
+					missingParts = append(missingParts, norm)
+				}
+			}
+			if len(missingParts) > 0 {
+				return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound,
+					fmt.Sprintf("导出预设要求包含分区 [%s]，但缺少以下镜像（已中止导出，不输出残缺包）：%s", strings.Join(onlyParts, ", "), strings.Join(missingParts, ", ")),
+					card.ID)
+			}
+			imgs = filtered
+		}
 		if len(imgs) == 0 {
 			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("「%s」未找到可导出的 .img 分区镜像，请先在卡片详情中选择镜像或确保输入包含镜像。", card.Title), card.ID)
 		}
@@ -1431,15 +1816,75 @@ func (s *Service) executeSinglePortingCard(
 		switch card.Type {
 		case porting.CardOutputExportFastboot:
 			inactiveSafe := cfgBool(card.Config, "inactiveSlotSafe", false)
+			wipeData := cfgBool(card.Config, "wipeData", false)
+
+			// N14: export-stage image replacement (e.g. I3 5-image anti-fuse replacement).
+			// Validate all requested replacement images exist BEFORE exporting so we never report success on partial replacement.
+			replaceDir := strings.TrimSpace(cfgStr(card.Config, "replaceImagesDir"))
+			var replaceNames []string
+			_ = decodeConfigField(card.Config["replaceImageNames"], &replaceNames)
+			replaceSources := make(map[string]string)
+			var cleanReplaceNames []string
+			for _, rawName := range replaceNames {
+				n := strings.TrimSpace(rawName)
+				if n != "" {
+					cleanReplaceNames = append(cleanReplaceNames, n)
+				}
+			}
+			if len(cleanReplaceNames) > 0 {
+				if replaceDir == "" {
+					return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "导出阶段镜像替换未指定源镜像目录（replaceImagesDir），已中止。", card.ID)
+				}
+				cleanRepDir := filepath.Clean(replaceDir)
+				var missingRep []string
+				for _, name := range cleanReplaceNames {
+					base := filepath.Base(name)
+					if base != name || strings.ContainsAny(name, `/\:`) {
+						return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("导出替换镜像文件名非法：%q", name), name)
+					}
+					cand := filepath.Join(cleanRepDir, base)
+					if st, stErr := os.Stat(cand); stErr != nil || st.IsDir() {
+						missingRep = append(missingRep, base)
+					} else {
+						replaceSources[base] = cand
+					}
+				}
+				if len(missingRep) > 0 {
+					return porting.CardRunSummary{}, "", apperr.New(apperr.CodeFileNotFound,
+						fmt.Sprintf("导出阶段镜像替换失败：源目录「%s」缺少以下 %d 个镜像（未执行替换）：%s", cleanRepDir, len(missingRep), strings.Join(missingRep, ", ")),
+						cleanRepDir)
+				}
+				// Apply replacement onto imgs slice (replace matching filename or append so flash_all includes it).
+				byBase := make(map[string]int, len(imgs))
+				for idx, p := range imgs {
+					byBase[strings.ToLower(filepath.Base(p))] = idx
+				}
+				for _, name := range cleanReplaceNames {
+					src := replaceSources[name]
+					if idx, ok := byBase[strings.ToLower(name)]; ok {
+						imgs[idx] = src
+					} else {
+						imgs = append(imgs, src)
+					}
+				}
+			}
+
 			outDir, err := porting.ExportFastbootFolderWithOptions(imgs, filepath.Join(outRoot, stem+"-fastboot"), board.Name, porting.FastbootExportOptions{
 				InactiveSlotSafe: inactiveSafe,
+				IncludeWipeData:  wipeData,
 			})
 			if err != nil {
 				return porting.CardRunSummary{}, "", err
 			}
 			msg := fmt.Sprintf("已导出线刷包目录（%d 镜像）", len(imgs))
+			if wipeData {
+				msg += "（脚本含 fastboot -w）"
+			}
 			if inactiveSafe {
 				msg += "（含 A/B 非活动槽安全刷写与回滚脚本）"
+			}
+			if len(cleanReplaceNames) > 0 {
+				msg += fmt.Sprintf("（导出阶段已替换 %d 个镜像：%s）", len(cleanReplaceNames), strings.Join(cleanReplaceNames, ", "))
 			}
 			return porting.CardRunSummary{Summary: msg, OutputPaths: []string{outDir}}, "", nil
 		case porting.CardOutputExportRecovery:
@@ -1806,10 +2251,21 @@ func collectExportImagePaths(board *porting.Board, card *porting.Card) []string 
 // repackModifiedBoardWorkTrees finds unpacked OmniForge partition worktrees (with context/meta.json)
 // that were modified by upstream porting cards (prop merge, file patch, fstab, selinux, debloat, etc.)
 // and repacks them into fresh ext4/EROFS .img files so CardOutputSuper packs the modified trees.
-func (s *Service) repackModifiedBoardWorkTrees(ctx context.Context, board *porting.Board, donorRoot, baseRoot string, rep taskqueue.Reporter) (map[string]string, error) {
+// N12: If a worktree has files newer than the raw partition .img (edited outside the board) and was NOT
+// touched by any board card, explicitly warn that the old .img was packed instead of staying silent.
+func (s *Service) repackModifiedBoardWorkTrees(
+	ctx context.Context,
+	board *porting.Board,
+	donorRoot, baseRoot string,
+	erofsCompressor string,
+	existingImgByPart map[string]string,
+	rep taskqueue.Reporter,
+) (map[string]string, []string, []string, error) {
 	out := make(map[string]string)
+	var comps []string
+	var extWarnings []string
 	if board == nil {
-		return out, nil
+		return out, comps, extWarnings, nil
 	}
 	// Collect all file paths modified by upstream cards on this board.
 	var touched []string
@@ -1822,9 +2278,6 @@ func (s *Service) repackModifiedBoardWorkTrees(ctx context.Context, board *porti
 				touched = append(touched, filepath.Clean(f))
 			}
 		}
-	}
-	if len(touched) == 0 {
-		return out, nil
 	}
 
 	// Map partition name -> chosen side root based on decision_partitions (default donor for system/product, base otherwise).
@@ -1904,6 +2357,14 @@ func (s *Service) repackModifiedBoardWorkTrees(ctx context.Context, board *porti
 					}
 				}
 				if !isTouched {
+					// N12: Check if user edited files inside wtDir outside the board (newer than existing raw .img).
+					if rawImg := existingImgByPart[pn]; rawImg != "" {
+						if imgSt, iErr := os.Stat(rawImg); iErr == nil {
+							if hasFileNewerThan(cleanWT, imgSt.ModTime()) {
+								extWarnings = append(extWarnings, fmt.Sprintf("分区 %s 工作树存在看板外手动改动（晚于 %s），本次未自动回打包，Super 仍使用了旧镜像", pn, filepath.Base(rawImg)))
+							}
+						}
+					}
 					continue
 				}
 
@@ -1914,7 +2375,7 @@ func (s *Service) repackModifiedBoardWorkTrees(ctx context.Context, board *porti
 				}
 				unlock, lErr := s.lockProjectContext(ctx, wtDir)
 				if lErr != nil {
-					return nil, lErr
+					return nil, nil, nil, lErr
 				}
 				switch strings.ToLower(bundle.Meta.FilesystemType) {
 				case "erofs":
@@ -1922,12 +2383,16 @@ func (s *Service) repackModifiedBoardWorkTrees(ctx context.Context, board *porti
 						WorkTree:         wtDir,
 						OutputFileName:   pn + ".img",
 						OutputSparseMode: "raw",
+						Compressor:       erofsCompressor,
 					})
 					unlock()
 					if rErr != nil {
-						return nil, rErr
+						return nil, nil, nil, rErr
 					}
 					out[pn] = exp.Outcome.ImagePath
+					if exp.Outcome.Compressor != "" {
+						comps = append(comps, fmt.Sprintf("%s=%s", pn, exp.Outcome.Compressor))
+					}
 				case "ext4":
 					exp, rErr := s.executeExt4RepackLocked(ctx, rep, proj, toolsDir, Ext4RepackOptions{
 						WorkTree:         wtDir,
@@ -1937,7 +2402,7 @@ func (s *Service) repackModifiedBoardWorkTrees(ctx context.Context, board *porti
 					})
 					unlock()
 					if rErr != nil {
-						return nil, rErr
+						return nil, nil, nil, rErr
 					}
 					out[pn] = exp.ImagePath
 				default:
@@ -1946,7 +2411,53 @@ func (s *Service) repackModifiedBoardWorkTrees(ctx context.Context, board *porti
 			}
 		}
 	}
-	return out, nil
+	return out, comps, extWarnings, nil
+}
+
+func hasFileNewerThan(dir string, cutoff time.Time) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || found {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if info, iErr := d.Info(); iErr == nil && info.ModTime().After(cutoff.Add(1500*time.Millisecond)) {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
+func cfgInt64(m map[string]any, key string, def int64) int64 {
+	if m == nil {
+		return def
+	}
+	v, ok := m[key]
+	if !ok || v == nil {
+		return def
+	}
+	switch t := v.(type) {
+	case int:
+		return int64(t)
+	case int64:
+		return t
+	case float64:
+		return int64(t)
+	case string:
+		if n, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64); err == nil {
+			return n
+		}
+	}
+	return def
 }
 
 func decodeConfigField(raw any, out any) error {

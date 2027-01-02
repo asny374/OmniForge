@@ -91,6 +91,7 @@ type InstallOperation struct {
 	Type           uint32   `json:"type"`
 	DataOffset     uint64   `json:"dataOffset"`
 	DataLength     uint64   `json:"dataLength"`
+	SrcExtents     []Extent `json:"srcExtents,omitempty"`
 	DstExtents     []Extent `json:"dstExtents"`
 	DataSHA256Hash []byte   `json:"-"`
 }
@@ -409,16 +410,22 @@ func unmarshalInstallOperation(raw []byte, budget *manifestDecodeBudget) (Instal
 				return op, err
 			}
 			op.DataLength = v
-		case 4: // repeated Extent src_extents (count toward extent budget even when skipped)
+		case 4: // repeated Extent src_extents
 			if budget != nil {
 				budget.extents++
 				if budget.extents > maxManifestTotalExtents {
 					return op, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("payload.bin Extent 总数超过安全上限（%d），已在解析期中止。", maxManifestTotalExtents), "")
 				}
 			}
-			if _, err := r.readBytes(); err != nil {
+			sub, err := r.readBytes()
+			if err != nil {
 				return op, err
 			}
+			ext, err := unmarshalExtent(sub)
+			if err != nil {
+				return op, err
+			}
+			op.SrcExtents = append(op.SrcExtents, ext)
 		case 6: // repeated Extent dst_extents
 			if budget != nil {
 				budget.extents++
@@ -588,6 +595,9 @@ func marshalInstallOperation(op InstallOperation) []byte {
 	if op.DataLength > 0 || op.DataOffset > 0 {
 		out = appendVarintField(out, 2, op.DataOffset)
 		out = appendVarintField(out, 3, op.DataLength)
+	}
+	for _, ext := range op.SrcExtents {
+		out = appendBytesField(out, 4, marshalExtent(ext))
 	}
 	for _, ext := range op.DstExtents {
 		out = appendBytesField(out, 6, marshalExtent(ext))

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.20] - 2027-01-02
+
+### Added
+- **可视化移植看板内置方案预设库（41 条独立预设 / 42 个入口，B3 复用 F1）**（均标注「未真机验证」）：
+  - 按 A–J 十类提供勾选式预设库（默认全不勾、不强制、不锁流程，不引入预检/兼容表/拦截），插入看板后所有卡片与规则可见、可改、可删，执行走快照并支持回滚。
+  - 覆盖跨品牌修复（A1–A5）、GSI 修复（B1–B6，含 B3 别名与 B5 提示模板占位）、Prop/VINTF（C1–C5）、SELinux（D1–D3）、Super/文件系统（E-预1–E-预5）、AVB（F1–F3，含 F2 `boot` AVB2 `AddHashFooter`）、单功能移植与依赖补齐（G1–G3）、Boot/Ramdisk（H1、H3、H4；H2 已源码核实落点在二进制设备树 `dtbo` 而非工作树文本 `fstab`，诚实标为暂不自动支持）、发布与保底导出（I1–I4）以及已有卡片预填（J1–J4）。
+- **引擎能力补齐（N1–N14）**：
+  - **N1**：文件补丁新增目录级操作 `delete_dir`、`copy_dir`、`move`（含跨分区移动），走递归快照与 `safepath` 校验并支持逐字节回滚。
+  - **N2**：接入外部 `secilc` 探测与 `.cil` 策略编译验证，工具缺失时明说未验证、绝不假报通过。
+  - **N3**：修复 `ApplySELinuxPolicyPatch` 失败回滚 `RevertPending` 的 `allowedRoots` 传参，并收口旧版写入无效 `.te` 的 `inlineRules` 入口。
+  - **N4**：`CardOutputAVB` 显式列出所有未同步的 `hash`/`hashtree`/`chain` 描述符、`flags != keep` 跳过哈希同步与解析失败提示，不再静默跳过。
+  - **N5**：修正 `payload.bin` 仅含 `partial_update=true` 时的增量误报（降为附带信息）；断点检查点持久化 `allowIncremental`；支持提供基线镜像目录（`BaseImagesDir`）时执行 `SOURCE_COPY` 差分合并与 SHA-256 校验。
+  - **N6**：`vendor_boot` 回打包对比原分区体积，超限时显式返回 `overflowBytes` 与超出字节数警告。
+  - **N7**：打通 ELF 缺失 `.so` 依赖报告到一键生成供体补齐卡片（含传递依赖解析与供体缺失项明列）。
+  - **N8**：`magiskboot` 引擎不支持的选项（`PadToOriginal`、`RamdiskFormat` 覆盖、`BootconfigOverride`）改为显式写入 `Warnings`，不再静默忽略。
+  - **N9**：共享配方导入 Diff 预览强制展示其中自定义脚本卡片的完整命令内容，含已启用脚本卡时需勾选确认后才允许导入。
+  - **N10**：修正导入供体/底包卡片描述，与实际「校验/绑定已解包工程」行为保持一致。
+  - **N11**：`text_replace` 未命中、`delete_file`/`delete_dir`/`copy_from_donor`/`copy_dir`/`move` 目标不存在时不再计入改动文件，改为逐条在摘要与 `missedRules` 明说。
+  - **N12**：`CardOutputSuper` 检测看板外手动修改且早于原镜像的分区工作树，未自动回打包时明说仍使用旧镜像。
+  - **N13**：Prop 合并卡支持预设规则注入（指定键 + 自定义值，同步改遍工作树所有 `.prop` 中的同名定义，必填值留空直接报错不写空值）。
+  - **N14**：线刷包导出卡支持导出阶段同名镜像替换（如 I3 免熔断五镜像）与 `onlyPartitions`/`wipeData`，缺任一镜像明确报错不报整体成功。
+
 ## [2.0.19] - 2027-01-01
 
 ### Added

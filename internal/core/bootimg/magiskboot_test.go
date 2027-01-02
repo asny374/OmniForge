@@ -228,12 +228,19 @@ func TestMagiskbootBootUnpackEditRepackRoundTrip(t *testing.T) {
 		OutputPath:      outImg,
 		Engine:          EngineMagiskboot,
 		CmdlineOverride: "console=ttyMSM0 androidboot.selinux=permissive",
+		PadToOriginal:   true,
+		RamdiskFormat:   "lz4_legacy",
 	})
 	if err != nil {
 		t.Fatalf("RepackFromDirWithMagiskboot failed: %v", err)
 	}
 	if repacked.ImageBytes == 0 || repacked.Cmdline != "console=ttyMSM0 androidboot.selinux=permissive" {
 		t.Fatalf("unexpected repack result: %+v", repacked)
+	}
+	// N8: magiskboot path MUST explicitly warn about unsupported PadToOriginal and RamdiskFormat overrides.
+	warnJoined := strings.Join(repacked.Warnings, "\n")
+	if !strings.Contains(warnJoined, "PadToOriginal") || !strings.Contains(warnJoined, "lz4_legacy") {
+		t.Fatalf("N8 expected explicit warnings for ignored PadToOriginal/RamdiskFormat options, got %+v", repacked.Warnings)
 	}
 
 	// Re-unpack the repacked image using magiskboot and verify edits persisted!

@@ -90,6 +90,7 @@ import type {
   PortingCard,
   PortingCatalogEntry,
   PortingColumnId,
+  PortingPreset,
   PortingRecipeDiffPreview,
   PortingRecipeExportResult,
   PortingSnapshotManifest,
@@ -418,7 +419,13 @@ export class OmniForgeApp {
   public portingImportPreviewRawText = '';
   public portingImportPreviewSeq = 0;
   public portingImportPreview: PortingRecipeDiffPreview | null = null;
+  public portingImportScriptConfirmed = false;
   public portingImportTargetCol: PortingColumnId = 'modify';
+  public portingPresetsOpen = false;
+  public portingPresets: PortingPreset[] = [];
+  public portingPresetsSelectedIds = new Set<string>();
+  public portingPresetsCategory = 'ALL';
+  public portingPresetsSearch = '';
   public portingCardSearch = '';
   public portingComboMenuOpen = false;
   public portingLogDrawerOpen = false;
