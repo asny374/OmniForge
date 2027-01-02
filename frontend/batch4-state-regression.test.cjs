@@ -664,6 +664,7 @@ async function test4_6_AsyncContextGuardsAndSchemeDraftAndSerialDiag() {
   const { bindDeviceLogEvents } = loadTs('src/zones/deviceLog.ts', {
     '../bridge/backend': { Backend: {} },
     '../ui/format': { esc: (s) => String(s ?? ''), formatBytes: (n) => String(n) },
+    './proPanels': { renderSELinuxEnforcingCard: () => '', bindSELinuxEnforcingEvents: () => {} },
   });
   let serialChangeHandler = null;
   const serialSel = {

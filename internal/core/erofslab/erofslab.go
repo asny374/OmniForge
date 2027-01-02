@@ -263,7 +263,9 @@ func (l *Lab) Repack(ctx context.Context, req RepackRequest) (RepackOutcome, err
 		comp = strings.TrimSpace(bundle.Meta.Compressor)
 	}
 	if (comp == "" || comp == "未读到") && req.Route != RouteGoErofsPlain {
-		return RepackOutcome{}, apperr.New(apperr.CodeContextMissing, "未读到原镜像压缩参数。", ctxDir)
+		algoReport := imgengine.DetectErofsCompressionSupport("", "")
+		_, valErr := imgengine.ValidateExplicitErofsCompressor("", algoReport)
+		return RepackOutcome{}, valErr
 	}
 
 	start := time.Now()

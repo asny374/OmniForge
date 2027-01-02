@@ -66,11 +66,28 @@ type FstabFileInfo struct {
 
 // FstabPatchOptions configures visual/automated patching of an Android fstab file.
 type FstabPatchOptions struct {
-	DisableAVB        bool     `json:"disableAvb"`
-	DisableEncryption bool     `json:"disableEncryption"`
-	ConvertFsFrom     string   `json:"convertFsFrom,omitempty"`
-	ConvertFsTo       string   `json:"convertFsTo,omitempty"`
-	TargetMountPoints []string `json:"targetMountPoints,omitempty"`
+	DisableAVB         bool     `json:"disableAvb"`
+	DisableEncryption  bool     `json:"disableEncryption"`
+	ConvertFsFrom      string   `json:"convertFsFrom,omitempty"`
+	ConvertFsTo        string   `json:"convertFsTo,omitempty"`
+	InsertExt4Fallback bool     `json:"insertExt4Fallback,omitempty"` // REQ-03: insert/preserve ext4 fallback mount line on cross-FS conversion
+	TargetMountPoints  []string `json:"targetMountPoints,omitempty"`
+}
+
+// FstabConsistencyIssue reports a mismatch between fstab fs_type and actual partition image filesystem (REQ-03).
+type FstabConsistencyIssue struct {
+	Line       int    `json:"line"`
+	MountPoint string `json:"mountPoint"`
+	FstabType  string `json:"fstabType"`
+	ActualType string `json:"actualType"`
+}
+
+// FstabConsistencyReport summarizes fstab vs actual partition filesystem verification.
+type FstabConsistencyReport struct {
+	Path       string                  `json:"path"`
+	Checked    int                     `json:"checked"`
+	Consistent bool                    `json:"consistent"`
+	Issues     []FstabConsistencyIssue `json:"issues"`
 }
 
 // FstabPatchResult summarizes applied patches, backup path, and human-readable diff lines.
@@ -332,31 +349,48 @@ func PatchFstabFile(rootDir, relPath string, opts FstabPatchOptions) (FstabPatch
 
 	changedLines := 0
 	var diffPreview []string
-	outLines := make([]string, len(lines))
+	outLines := make([]string, 0, len(lines)+4)
 
-	for idx, line := range lines {
-		outLines[idx] = line
+	ext4CountByMount := map[string]int{}
+	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
+		f := strings.Fields(trimmed)
+		if len(f) >= 3 && strings.EqualFold(f[2], "ext4") {
+			ext4CountByMount[f[1]]++
+		}
+	}
+
+	for idx, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			outLines = append(outLines, line)
+			continue
+		}
 		fields := strings.Fields(trimmed)
 		if len(fields) < 5 {
+			outLines = append(outLines, line)
 			continue
 		}
 		mntPoint := fields[1]
 		if len(targetMntSet) > 0 {
 			if _, ok := targetMntSet[mntPoint]; !ok {
+				outLines = append(outLines, line)
 				continue
 			}
 		}
 
 		fsType := fields[2]
+		origFsType := fsType
 		mntFlags := fields[3]
+		origMntFlags := mntFlags
 		fsMgrFlags := fields[4]
 		trailing := fields[5:]
 
 		lineChanged := false
+		convertedToErofs := false
 
 		// 1. Strip AVB / encryption flags from fs_mgr_flags
 		if opts.DisableAVB || opts.DisableEncryption {
@@ -393,21 +427,38 @@ func PatchFstabFile(rootDir, relPath string, opts FstabPatchOptions) (FstabPatch
 			fsType = convertTo
 			mntFlags = adjustMountFlagsForFs(mntFlags, convertTo)
 			lineChanged = true
+			if convertTo == "erofs" {
+				convertedToErofs = true
+				if strings.EqualFold(origFsType, "ext4") {
+					ext4CountByMount[mntPoint]--
+				}
+			}
 		}
 
 		if lineChanged {
-			// Preserve leading whitespace if any.
 			leadingLen := len(line) - len(strings.TrimLeft(line, " \t"))
 			leading := line[:leadingLen]
 			parts := []string{fields[0], fields[1], fsType, mntFlags, fsMgrFlags}
 			parts = append(parts, trailing...)
 			newLine := leading + strings.Join(parts, "\t")
-			outLines[idx] = newLine
+			outLines = append(outLines, newLine)
 			changedLines++
 			diffPreview = append(diffPreview,
 				fmt.Sprintf("L%d - %s", idx+1, line),
 				fmt.Sprintf("L%d + %s", idx+1, newLine),
 			)
+			if opts.InsertExt4Fallback && convertedToErofs && ext4CountByMount[mntPoint] <= 0 {
+				fbFlags := adjustMountFlagsForFs(origMntFlags, "ext4")
+				fbParts := []string{fields[0], fields[1], "ext4", fbFlags, fsMgrFlags}
+				fbParts = append(fbParts, trailing...)
+				fbLine := leading + strings.Join(fbParts, "\t")
+				outLines = append(outLines, fbLine)
+				ext4CountByMount[mntPoint]++
+				changedLines++
+				diffPreview = append(diffPreview, fmt.Sprintf("L%d+ + %s", idx+1, fbLine))
+			}
+		} else {
+			outLines = append(outLines, line)
 		}
 	}
 
@@ -463,4 +514,67 @@ func PatchFstabFile(rootDir, relPath string, opts FstabPatchOptions) (FstabPatch
 		DiffPreview:    diffPreview,
 		UpdatedEntries: updatedEntries,
 	}, nil
+}
+
+// ValidateFstabAgainstPartitionFS verifies that each partition in actualPartitionFS (e.g. "system":"erofs")
+// has a matching fs_type entry in the given fstab file (REQ-03).
+func ValidateFstabAgainstPartitionFS(rootDir, relPath string, actualPartitionFS map[string]string) (FstabConsistencyReport, error) {
+	targetPath, err := resolveSafeFstabTarget(rootDir, relPath)
+	if err != nil {
+		return FstabConsistencyReport{}, err
+	}
+	rawBytes, err := readBoundedFstabFile(targetPath)
+	if err != nil {
+		return FstabConsistencyReport{}, apperr.Wrap(apperr.CodeFileNotFound, "读取 fstab 文件失败。", targetPath, err)
+	}
+	entries, _, _, _, _ := parseFstabLines(string(rawBytes))
+
+	normActual := map[string]string{}
+	for k, v := range actualPartitionFS {
+		mk := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(k)), "/")
+		if mk != "" && strings.TrimSpace(v) != "" {
+			normActual[mk] = strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+
+	mountTypes := map[string]map[string]bool{}
+	mountFirstLine := map[string]int{}
+	for _, e := range entries {
+		mp := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(e.MountPoint)), "/")
+		if mp == "" {
+			continue
+		}
+		if mountTypes[mp] == nil {
+			mountTypes[mp] = map[string]bool{}
+			mountFirstLine[mp] = e.Line
+		}
+		mountTypes[mp][strings.ToLower(strings.TrimSpace(e.FsType))] = true
+	}
+
+	rep := FstabConsistencyReport{
+		Path:       targetPath,
+		Consistent: true,
+		Issues:     []FstabConsistencyIssue{},
+	}
+	for part, actualFS := range normActual {
+		types, ok := mountTypes[part]
+		if !ok {
+			continue
+		}
+		rep.Checked++
+		if !types[actualFS] {
+			listed := make([]string, 0, len(types))
+			for t := range types {
+				listed = append(listed, t)
+			}
+			rep.Consistent = false
+			rep.Issues = append(rep.Issues, FstabConsistencyIssue{
+				Line:       mountFirstLine[part],
+				MountPoint: "/" + part,
+				FstabType:  strings.Join(listed, "/"),
+				ActualType: actualFS,
+			})
+		}
+	}
+	return rep, nil
 }

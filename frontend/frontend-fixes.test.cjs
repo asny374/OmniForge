@@ -638,6 +638,7 @@ async function testDeviceLogDictSerialization() {
   const mod = loadTs('src/zones/deviceLog.ts', {
     '../bridge/backend': { Backend: api },
     '../ui/format': { esc },
+    './proPanels': { renderSELinuxEnforcingCard: () => '', bindSELinuxEnforcingEvents: () => {} },
   });
   const app = {
     devDict: [

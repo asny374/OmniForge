@@ -275,6 +275,148 @@ export interface PropAlignResult {
   snapshotDir?: string;
 }
 
+export interface SELinuxEvaluatedCandidate {
+  id: string;
+  sourceContext: string;
+  targetContext: string;
+  tclass: string;
+  permissions: string[];
+  occurrences: number;
+  group: string;
+  risk: string;
+  action: 'allow' | 'dontaudit';
+  status: 'new' | 'existing' | 'neverallow_conflict' | 'indeterminate';
+  statusReason?: string;
+  conflictLine?: string;
+  conflictFile?: string;
+  existingLineNo?: number;
+  statement?: string;
+}
+
+export interface SELinuxEnforcingRequest {
+  workTreeRoot: string;
+  targetRelPath: string;
+  format?: string;
+  rules: Array<{
+    id: string;
+    sourceContext: string;
+    targetContext: string;
+    tclass: string;
+    permissions: string[];
+    occurrences?: number;
+    group?: string;
+    risk?: string;
+  }>;
+  selectedIds?: string[];
+  actionOverrides?: Record<string, 'allow' | 'dontaudit'>;
+  rawAvcText?: string;
+}
+
+export interface SELinuxEnforcingPatchPlan {
+  workTreeRoot: string;
+  targetRelPath: string;
+  targetAbsPath: string;
+  format: string;
+  candidates: SELinuxEvaluatedCandidate[];
+  selectedCount: number;
+  addedCount: number;
+  replacedCount: number;
+  skippedExistingCount: number;
+  blockedNeverallowCount: number;
+  diffText: string;
+}
+
+export interface SELinuxEnforcingSession {
+  avcSnapshotHash: string;
+  totalAvcCount: number;
+  generatedCount: number;
+  replacedCount: number;
+  unresolvedCount: number;
+  neverallowConflictCount: number;
+  validationTool?: string;
+  validationPassed: boolean;
+  validationOutput?: string;
+  rolledBack: boolean;
+  snapshotPath?: string;
+  canSwitchEnforcing: boolean;
+  gateBasis: string[];
+}
+
+export interface EnforcingSwitchDiffFile {
+  relFile: string;
+  line: number;
+  oldLine: string;
+  newLine: string;
+  unifiedDiff: string;
+}
+
+export interface EnforcingSwitchDiffPlan {
+  workTreeRoot: string;
+  currentMode: string;
+  files: EnforcingSwitchDiffFile[];
+  combinedDiff: string;
+}
+
+export interface SharedBlocksRepairResult {
+  sourceImage: string;
+  outputImage: string;
+  beforeHasSharedBlocks: boolean;
+  afterHasSharedBlocks: boolean;
+  beforeRoCompatHex: string;
+  afterRoCompatHex: string;
+  beforeFileCount: number;
+  afterFileCount: number;
+  beforeDigest: string;
+  afterDigest: string;
+  verified: boolean;
+  method: string;
+}
+
+export interface ErofsAlgoOption {
+  algo: string;
+  source: string;
+  detail?: string;
+}
+
+export interface ErofsAlgoReport {
+  options: ErofsAlgoOption[];
+  recommended: string;
+}
+
+export interface FstabConsistencyIssue {
+  line: number;
+  mountPoint: string;
+  fstabType: string;
+  actualType: string;
+}
+
+export interface FstabConsistencyReport {
+  path: string;
+  checked: number;
+  consistent: boolean;
+  issues: FstabConsistencyIssue[];
+}
+
+export interface VendorBootBudgetReport {
+  workDir: string;
+  headerVersion: number;
+  partitionLimitBytes: number;
+  limitSource: string;
+  originalImageBytes: number;
+  ramdiskTotalBytes: number;
+  estimatedBytes: number;
+  remainingBytes: number;
+  overflowBytes: number;
+  overBudget: boolean;
+  fragments?: Array<{
+    index: number;
+    name: string;
+    typeName: string;
+    size: number;
+    format: string;
+  }>;
+}
+
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
@@ -2363,6 +2505,8 @@ export interface VendorBootRepackOptions {
   useBootconfigOverride?: boolean;
   ramdiskFormat?: string;
   padToOriginal?: boolean;
+  maxPartitionBytes?: number;
+  blockOnOverflow?: boolean;
 }
 
 export interface VendorBootRepackResult {
@@ -2406,6 +2550,7 @@ export interface FstabPatchOptions {
   convertFsFrom?: string;
   convertFsTo?: string;
   targetMountPoints?: string[];
+  insertExt4Fallback?: boolean;
 }
 
 export interface FstabPatchResult {

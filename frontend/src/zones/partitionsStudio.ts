@@ -322,11 +322,25 @@ export function renderPartitionStudioCard(
               ${q.hasSharedBlocks ? `<span class="of-risk-pill of-risk-high" style="margin-left:4px;">含 shared_blocks (不可直接 rw 挂载)</span>` : ''}
             </div>
             <div class="of-super-controls">
+              ${
+                q.hasSharedBlocks
+                  ? `<button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-studio-unshare-blocks="${esc(q.path)}" ${app.sharedBlocksRepairBusy ? 'disabled' : ''}>${app.sharedBlocksRepairBusy ? '解除中…' : '解除 shared_blocks'}</button>`
+                  : ''
+              }
               <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-studio-unpack-path="${esc(q.path)}" ${isBusy ? 'disabled' : ''}>立即解包此镜像</button>
               <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-inspect-partition-avb="${esc(q.path)}">检查 AVB</button>
               <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="studio-clear-inspect">关闭</button>
             </div>
           </div>
+          ${
+            app.sharedBlocksRepairResult
+              ? `<div style="margin:6px 0 8px; padding:8px 10px; border-radius:8px; border:1px solid var(--md-sys-color-outline-variant); font-size:12px;">
+                  <div><strong>shared_blocks 解除校验通过</strong> · 方式：<code>${esc(app.sharedBlocksRepairResult.method)}</code></div>
+                  <div class="of-setting-sub md3-mono" style="margin-top:3px;">ro_compat: ${esc(app.sharedBlocksRepairResult.beforeRoCompatHex)} → ${esc(app.sharedBlocksRepairResult.afterRoCompatHex)} · 文件数 ${app.sharedBlocksRepairResult.beforeFileCount} → ${app.sharedBlocksRepairResult.afterFileCount} · Digest 一致 (${esc(app.sharedBlocksRepairResult.afterDigest.slice(0, 16))})</div>
+                  <div class="of-setting-sub md3-mono of-prop-path" style="margin-top:3px;">输出：${esc(app.sharedBlocksRepairResult.outputImage)}</div>
+                </div>`
+              : ''
+          }
           ${
             q.warnings?.length
               ? `<div class="of-warn-banner" style="margin:6px 0 8px;">${q.warnings.map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}</div>`
@@ -679,17 +693,30 @@ export function renderPartitionStudioCard(
                     : effectiveTargetFs === 'erofs'
                       ? `
                   <label class="of-param-field">
-                    <strong>EROFS 压缩算法</strong>
-                    <select class="md3-input" data-repack-field="erofsCompressor">
-                      <option value="" ${app.erofsCompressor === '' ? 'selected' : ''}>沿用原压缩参数${selected?.compressor ? `（${esc(selected.compressor)}）` : ''}</option>
-                      <option value="lz4hc,4" ${app.erofsCompressor === 'lz4hc,4' ? 'selected' : ''}>lz4hc,4（通用省空间推荐 · 兼容性最佳）</option>
-                      <option value="lz4hc,9" ${app.erofsCompressor === 'lz4hc,9' ? 'selected' : ''}>lz4hc,9（均衡推荐）</option>
-                      <option value="lz4hc,12" ${app.erofsCompressor === 'lz4hc,12' ? 'selected' : ''}>lz4hc,12（极限压缩）</option>
-                      <option value="lz4" ${app.erofsCompressor === 'lz4' ? 'selected' : ''}>lz4（极速打包与读取）</option>
-                      <option value="lzma" ${app.erofsCompressor === 'lzma' ? 'selected' : ''}>lzma（高压缩率，需内核支持）</option>
-                      <option value="zstd" ${app.erofsCompressor === 'zstd' ? 'selected' : ''}>zstd（现代均衡，需内核支持）</option>
-                      <option value="none" ${app.erofsCompressor === 'none' ? 'selected' : ''}>none（不压缩，体积较大）</option>
-                    </select>
+                    <strong>EROFS 压缩算法（-z）</strong>
+                    <div style="display:flex; gap:6px;">
+                      <select class="md3-input" style="flex:1;" data-repack-field="erofsCompressor">
+                        <option value="" ${app.erofsCompressor === '' ? 'selected' : ''}>沿用原压缩参数${selected?.compressor ? `（${esc(selected.compressor)}）` : '（缺省将报错）'}</option>
+                        ${
+                          app.erofsAlgoReport?.options?.length
+                            ? app.erofsAlgoReport.options
+                                .map(
+                                  (o) =>
+                                    `<option value="${esc(o.algo)}" ${app.erofsCompressor === o.algo ? 'selected' : ''}>${esc(o.algo)} [${esc(o.source)}${o.detail ? ` · ${esc(o.detail)}` : ''}]</option>`,
+                                )
+                                .join('')
+                            : `
+                        <option value="lz4hc,4" ${app.erofsCompressor === 'lz4hc,4' ? 'selected' : ''}>lz4hc,4 [默认内置]</option>
+                        <option value="lz4hc,9" ${app.erofsCompressor === 'lz4hc,9' ? 'selected' : ''}>lz4hc,9 [默认内置]</option>
+                        <option value="lz4hc,12" ${app.erofsCompressor === 'lz4hc,12' ? 'selected' : ''}>lz4hc,12 [默认内置]</option>
+                        <option value="lz4" ${app.erofsCompressor === 'lz4' ? 'selected' : ''}>lz4 [默认内置]</option>
+                        <option value="lzma" ${app.erofsCompressor === 'lzma' ? 'selected' : ''}>lzma [需内核支持]</option>
+                        <option value="zstd" ${app.erofsCompressor === 'zstd' ? 'selected' : ''}>zstd [需内核支持]</option>
+                        <option value="none" ${app.erofsCompressor === 'none' ? 'selected' : ''}>none [无压缩]</option>`
+                        }
+                      </select>
+                      <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="studio-probe-erofs-algos" title="扫描内核 config / .ko 模块推导可用算法与来源">探测算法</button>
+                    </div>
                   </label>
                   <label class="of-param-field">
                     <strong>pcluster 块大小</strong>
@@ -1480,11 +1507,27 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
             ${selectedVendor.fstabCount > 0 ? `<span class="of-badge of-badge-global">发现 ${selectedVendor.fstabCount} 个 fstab</span>` : ''}
           </div>
           <div class="of-super-controls">
+            <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-vboot-check-budget="${esc(selectedVendor.workDir)}">检查分区预算</button>
             <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-inspect-boot-ko="${esc(selectedVendor.workDir)}" data-inspect-boot-banner="${esc((app.bootWorkDirs.find((b) => b.workDir === app.selectedBootWorkDir) ?? app.bootWorkDirs[0])?.meta.kernelBanner || '')}">体检 .ko 驱动 vermagic</button>
             <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-vboot-to-fstab="${esc(selectedVendor.workDir)}">扫描并修补此目录 fstab</button>
             <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-result-dir="${esc(selectedVendor.workDir)}">打开工程目录</button>
           </div>
         </div>
+        ${
+          app.vendorBootBudget && app.vendorBootBudget.workDir === selectedVendor.workDir
+            ? `<div style="margin-bottom:8px; padding:8px 10px; border-radius:8px; background:var(--md-sys-color-surface-container-low); border:1px solid ${app.vendorBootBudget.overBudget ? 'var(--md-sys-color-error)' : 'var(--md-sys-color-outline-variant)'}; font-size:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <strong>vendor_boot v${app.vendorBootBudget.headerVersion} 空间预算：${app.vendorBootBudget.overBudget ? `超出 ${formatBytes(app.vendorBootBudget.overflowBytes)} (${app.vendorBootBudget.overflowBytes} B)` : `余量 ${formatBytes(app.vendorBootBudget.remainingBytes)}`}</strong>
+                  <span class="of-setting-sub md3-mono">估算 ${formatBytes(app.vendorBootBudget.estimatedBytes)} / 上限 ${app.vendorBootBudget.partitionLimitBytes > 0 ? formatBytes(app.vendorBootBudget.partitionLimitBytes) : '未知'} (${esc(app.vendorBootBudget.limitSource)})</span>
+                </div>
+                ${
+                  app.vendorBootBudget.fragments?.length
+                    ? `<div class="of-setting-sub md3-mono" style="margin-top:4px;">Ramdisk 分片：${app.vendorBootBudget.fragments.map((fr) => `${esc(fr.name)}[${esc(fr.typeName)}]=${formatBytes(fr.size)}`).join(' · ')}</div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
         ${
           app.bootModulesReport && app.bootModulesReport.workDir === selectedVendor.workDir
             ? `<div style="margin-bottom:8px; padding:8px 10px; border-radius:8px; background:var(--md-sys-color-surface-container-low); border:1px solid var(--of-border-subtle);">
@@ -1527,6 +1570,10 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
               <option value="cpio_raw" ${app.vendorBootRamdiskFmt === 'cpio_raw' ? 'selected' : ''}>cpio_raw</option>
             </select>
           </label>
+          <label class="of-param-field">
+            <strong>分区上限覆盖（字节，0 = 自动读取）</strong>
+            <input type="number" min="0" step="4096" class="md3-input md3-mono" data-vboot-field="maxPartitionBytes" value="${app.vendorBootMaxBytes}" />
+          </label>
         </div>
 
         <label class="of-param-field" style="margin-top:6px;">
@@ -1546,6 +1593,10 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
           <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
             <input type="checkbox" data-vboot-field="padToOriginal" ${app.vendorBootPadOriginal ? 'checked' : ''} />
             <span>补零对齐至原镜像大小</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+            <input type="checkbox" data-vboot-field="blockOnOverflow" ${app.vendorBootBlockOnOverflow ? 'checked' : ''} />
+            <span>超限禁止回打包</span>
           </label>
           <button type="button" class="md3-btn md3-btn-filled" data-action="vboot-repack" ${busy ? 'disabled' : ''}>回打包 Vendor_Boot (v3/v4)</button>
         </div>
@@ -1664,14 +1715,37 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
                     <option value="ext4_to_erofs" ${app.fstabConvertFs === 'ext4_to_erofs' ? 'selected' : ''}>ext4 → erofs（配合高压缩只读）</option>
                   </select>
                 </label>
+                ${
+                  app.fstabConvertFs === 'ext4_to_erofs'
+                    ? `<label style="display:flex; align-items:flex-start; gap:7px; font-size:12.5px; cursor:pointer;">
+                        <input type="checkbox" style="margin-top:2px;" data-fstab-opt="insertExt4Fallback" ${app.fstabInsertExt4Fallback ? 'checked' : ''} />
+                        <span><strong>保留/插入 ext4 回退挂载行</strong>（跨 FS 兼容防卡第一屏）</span>
+                      </label>`
+                    : ''
+                }
                 <label class="of-param-field">
                   <strong>限定挂载点（可选，逗号分隔）</strong>
                   <input type="text" class="md3-input md3-mono" data-fstab-opt="mountPoints" placeholder="留空表示全部（如 /system, /product, /vendor）" value="${esc(app.fstabTargetMounts)}" />
                 </label>
               </div>
-              <button type="button" class="md3-btn md3-btn-filled" style="width:100%;" data-action="fstab-apply"
-                ${app.fstabDisableAVB || app.fstabDisableEnc || app.fstabConvertFs !== 'none' ? '' : 'disabled'}>应用修补并生成 Diff</button>
+              <div style="display:flex; flex-direction:column; gap:6px;">
+                <button type="button" class="md3-btn md3-btn-filled" style="width:100%;" data-action="fstab-apply"
+                  ${app.fstabDisableAVB || app.fstabDisableEnc || app.fstabConvertFs !== 'none' ? '' : 'disabled'}>应用修补并生成 Diff</button>
+                <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" style="width:100%;" data-action="fstab-validate-consistency">校验 fstab 与已解包分区类型一致</button>
+              </div>
             </div>
+            ${
+              app.fstabConsistencyReport
+                ? `<div class="md3-card-filled" style="margin-top:8px; font-size:12px;">
+                    <div style="font-weight:700;">类型一致性校验：${app.fstabConsistencyReport.consistent ? '全部一致' : `发现 ${app.fstabConsistencyReport.issues.length} 处不一致`}</div>
+                    ${
+                      app.fstabConsistencyReport.issues.length
+                        ? `<ul style="margin:4px 0 0; padding-left:16px;">${app.fstabConsistencyReport.issues.map((is) => `<li><code>${esc(is.mountPoint)}</code> (L${is.line})：fstab=<code>${esc(is.fstabType)}</code> ≠ 实际=<code>${esc(is.actualType)}</code></li>`).join('')}</ul>`
+                        : '<div class="of-setting-sub" style="margin-top:3px;">已校验所有已解包分区在 fstab 中存在对应 fs_type 挂载行。</div>'
+                    }
+                  </div>`
+                : ''
+            }
 
             ${
               app.fstabLastPatch
@@ -1743,6 +1817,46 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
 
   root.querySelector('[data-action="studio-clear-inspect"]')?.addEventListener('click', () => {
     app.studioQuickInspect = null;
+    app.sharedBlocksRepairResult = null;
+    app.render();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-studio-unshare-blocks]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const src = btn.dataset.studioUnshareBlocks!;
+      if (!src || app.sharedBlocksRepairBusy) return;
+      const outPath = src.replace(/\.img$/i, '') + '.unshared.img';
+      app.sharedBlocksRepairBusy = true;
+      app.render();
+      try {
+        const res = await Backend.unshareExt4SharedBlocks(src, outPath);
+        if (!res.ok) {
+          if (res.error) app.showError(res.error);
+          return;
+        }
+        app.sharedBlocksRepairResult = res.data;
+        app.showNotice(`shared_blocks 已解除并验证文件清单一致：${res.data.outputImage}`);
+      } finally {
+        app.sharedBlocksRepairBusy = false;
+        app.render();
+      }
+    });
+  });
+
+  root.querySelector('[data-action="studio-probe-erofs-algos"]')?.addEventListener('click', async () => {
+    const bootDir =
+      app.selectedVendorBootWorkDir ||
+      app.selectedBootWorkDir ||
+      app.vendorBootWorkDirs?.[0]?.workDir ||
+      app.bootWorkDirs?.[0]?.workDir ||
+      '';
+    const res = await Backend.detectErofsCompressionSupport(bootDir, app.erofsCompressor || '');
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    app.erofsAlgoReport = res.data;
+    app.showNotice(`已探测 ${res.data.options.length} 种 EROFS 压缩算法（推荐 ${res.data.recommended}）`);
     app.render();
   });
 
@@ -2369,10 +2483,24 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
         } else if (f === 'ramdiskFormat') app.vendorBootRamdiskFmt = el.value;
         else if (f === 'useBootconfig') app.vendorBootUseConfig = (el as HTMLInputElement).checked;
         else if (f === 'padToOriginal') app.vendorBootPadOriginal = (el as HTMLInputElement).checked;
+        else if (f === 'maxPartitionBytes') app.vendorBootMaxBytes = Math.max(0, Number(el.value) || 0);
+        else if (f === 'blockOnOverflow') app.vendorBootBlockOnOverflow = (el as HTMLInputElement).checked;
       };
       const isChange = el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox';
       el.addEventListener(isChange ? 'change' : 'input', handler);
     });
+  root.querySelectorAll<HTMLButtonElement>('[data-vboot-check-budget]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const dir = btn.dataset.vbootCheckBudget!;
+      const res = await Backend.inspectVendorBootBudget(dir, app.vendorBootMaxBytes || 0);
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.vendorBootBudget = res.data;
+      app.render();
+    });
+  });
   root.querySelector('[data-action="vboot-repack"]')?.addEventListener('click', async () => {
     const vendorDirs = app.vendorBootWorkDirs ?? [];
     const sel = vendorDirs.find((v) => v.workDir === app.selectedVendorBootWorkDir) ?? vendorDirs[0];
@@ -2392,6 +2520,8 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
         useBootconfigOverride: app.vendorBootUseConfig,
         ramdiskFormat: app.vendorBootRamdiskFmt,
         padToOriginal: app.vendorBootPadOriginal,
+        maxPartitionBytes: app.vendorBootMaxBytes || 0,
+        blockOnOverflow: app.vendorBootBlockOnOverflow,
       },
       app.unpackOutputRoot,
     );
@@ -2451,12 +2581,32 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       } else if (k === 'convertFs') {
         app.fstabConvertFs = el.value as 'none' | 'erofs_to_ext4' | 'ext4_to_erofs';
         app.render();
+      } else if (k === 'insertExt4Fallback') {
+        app.fstabInsertExt4Fallback = (el as HTMLInputElement).checked;
       } else if (k === 'mountPoints') {
         app.fstabTargetMounts = el.value;
       }
     };
     const isChange = el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox';
     el.addEventListener(isChange ? 'change' : 'input', handler);
+  });
+  root.querySelector('[data-action="fstab-validate-consistency"]')?.addEventListener('click', async () => {
+    const fstabFiles = app.fstabFiles ?? [];
+    const sel = fstabFiles.find((f) => f.relPath === app.selectedFstabRelPath) ?? fstabFiles[0];
+    if (!app.fstabRootDir || !sel) return;
+    const actualMap: Record<string, string> = {};
+    for (const wt of app.partitionWorkTrees ?? []) {
+      if (wt.partition && wt.filesystem) {
+        actualMap[wt.partition] = wt.filesystem;
+      }
+    }
+    const res = await Backend.validateFstabConsistency(app.fstabRootDir, sel.relPath, actualMap);
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    app.fstabConsistencyReport = res.data;
+    app.render();
   });
   root.querySelector('[data-action="fstab-apply"]')?.addEventListener('click', async () => {
     const fstabFiles = app.fstabFiles ?? [];
@@ -2476,6 +2626,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       convertFsFrom: convertFrom || undefined,
       convertFsTo: convertTo || undefined,
       targetMountPoints: mounts.length ? mounts : undefined,
+      insertExt4Fallback: app.fstabConvertFs === 'ext4_to_erofs' ? app.fstabInsertExt4Fallback : false,
     });
     if (res.error) return app.showError(res.error);
     if (res.data) {

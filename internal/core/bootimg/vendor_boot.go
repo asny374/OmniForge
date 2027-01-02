@@ -119,6 +119,23 @@ type VendorBootRepackOptions struct {
 	UseBootconfigOverride bool   `json:"useBootconfigOverride,omitempty"`
 	RamdiskFormat         string `json:"ramdiskFormat,omitempty"` // "", "keep", "gzip", "lz4_legacy", "lz4_frame", "cpio_raw"
 	PadToOriginal         bool   `json:"padToOriginal,omitempty"`
+	MaxPartitionBytes     int64  `json:"maxPartitionBytes,omitempty"` // REQ-07: optional override for vendor_boot partition size budget
+	BlockOnOverflow       bool   `json:"blockOnOverflow,omitempty"`   // REQ-07: refuse repack when built image exceeds budget
+}
+
+// VendorBootBudgetReport details v3/v4 header, ramdisk fragments, and partition budget headroom (REQ-07).
+type VendorBootBudgetReport struct {
+	WorkDir           string                   `json:"workDir"`
+	HeaderVersion     uint32                   `json:"headerVersion"`
+	PartitionLimit    int64                    `json:"partitionLimitBytes"`
+	LimitSource       string                   `json:"limitSource"` // override | original_image
+	OriginalImageSize int64                    `json:"originalImageBytes"`
+	RamdiskTotalBytes int64                    `json:"ramdiskTotalBytes"`
+	EstimatedBytes    int64                    `json:"estimatedBytes"`
+	RemainingBytes    int64                    `json:"remainingBytes"`
+	OverflowBytes     int64                    `json:"overflowBytes"`
+	OverBudget        bool                     `json:"overBudget"`
+	Fragments         []VendorRamdiskEntryInfo `json:"fragments,omitempty"`
 }
 
 // VendorBootRepackResult summarizes a verified repacked vendor_boot.img.
@@ -1031,6 +1048,19 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 		return VendorBootRepackResult{}, err
 	}
 
+	budgetLimit := opts.MaxPartitionBytes
+	if budgetLimit <= 0 {
+		budgetLimit = meta.Info.FileSize
+	}
+	if opts.BlockOnOverflow && budgetLimit > 0 && int64(len(built)) > budgetLimit {
+		overflow := int64(len(built)) - budgetLimit
+		return VendorBootRepackResult{}, apperr.New(
+			apperr.CodeBlocked,
+			fmt.Sprintf("vendor_boot 打包体积超出分区上限：当前 %d 字节，上限 %d 字节，超出 %d 字节，已拦截打包。", len(built), budgetLimit, overflow),
+			fmt.Sprintf("current=%d limit=%d overflow=%d", len(built), budgetLimit, overflow),
+		)
+	}
+
 	tmpFile, err := os.CreateTemp(cleanOutDir, ".vendor-boot-repack-*.tmp")
 	if err != nil {
 		return VendorBootRepackResult{}, apperr.Wrap(apperr.CodeImageRepackFailed, "无法创建临时 vendor_boot 输出文件。", cleanOutDir, err)
@@ -1088,5 +1118,78 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 		Padded:             padSize > 0,
 		Warnings:           warnings,
 		ReadbackInfo:       verified.Info,
+	}, nil
+}
+
+// InspectVendorBootBudget parses vendor-boot-meta.json and calculates current ramdisk/image size
+// against partition budget limit (overrideLimitBytes if >0, else original image size) (REQ-07).
+func InspectVendorBootBudget(workDir string, overrideLimitBytes int64) (VendorBootBudgetReport, error) {
+	cleanWork := filepath.Clean(workDir)
+	metaRaw, err := os.ReadFile(filepath.Join(cleanWork, VendorBootMetaFileName))
+	if err != nil {
+		return VendorBootBudgetReport{}, apperr.Wrap(apperr.CodeContextMissing, "目录中缺少 vendor-boot-meta.json。", cleanWork, err)
+	}
+	var meta VendorBootMeta
+	if err := json.Unmarshal(metaRaw, &meta); err != nil || meta.SchemaVersion != 1 {
+		return VendorBootBudgetReport{}, apperr.Wrap(apperr.CodeConfigParseFailed, "vendor-boot-meta.json 格式无效。", cleanWork, err)
+	}
+
+	limit := overrideLimitBytes
+	limitSource := "override"
+	if limit <= 0 {
+		limit = meta.Info.FileSize
+		limitSource = "original_image"
+	}
+
+	var ramdiskEst int64
+	frags := make([]VendorRamdiskEntryInfo, len(meta.Fragments))
+	copy(frags, meta.Fragments)
+	if meta.Info.HeaderVersion == 4 && len(frags) > 0 {
+		for i, f := range frags {
+			if f.Extracted && f.ExtractedDir != "" {
+				var dirBytes int64
+				_ = filepath.WalkDir(filepath.Join(cleanWork, filepath.FromSlash(f.ExtractedDir)), func(_ string, d os.DirEntry, wErr error) error {
+					if wErr == nil && !d.IsDir() {
+						if info, iErr := d.Info(); iErr == nil {
+							dirBytes += info.Size()
+						}
+					}
+					return nil
+				})
+				if dirBytes > 0 {
+					frags[i].Size = uint32(dirBytes)
+				}
+			}
+			ramdiskEst += int64(frags[i].Size)
+		}
+	} else {
+		ramdiskEst = int64(meta.Info.VendorRamdiskSize)
+	}
+
+	headerAndDTB := int64(meta.Info.HeaderSize) + int64(meta.Info.DTBSize) + int64(meta.Info.BootconfigSize) + int64(meta.Info.VendorRamdiskTableSize)
+	estimated := headerAndDTB + ramdiskEst
+	var remaining, overflow int64
+	overBudget := false
+	if limit > 0 {
+		if estimated > limit {
+			overflow = estimated - limit
+			overBudget = true
+		} else {
+			remaining = limit - estimated
+		}
+	}
+
+	return VendorBootBudgetReport{
+		WorkDir:           cleanWork,
+		HeaderVersion:     meta.Info.HeaderVersion,
+		PartitionLimit:    limit,
+		LimitSource:       limitSource,
+		OriginalImageSize: meta.Info.FileSize,
+		RamdiskTotalBytes: ramdiskEst,
+		EstimatedBytes:    estimated,
+		RemainingBytes:    remaining,
+		OverflowBytes:     overflow,
+		OverBudget:        overBudget,
+		Fragments:         frags,
 	}, nil
 }

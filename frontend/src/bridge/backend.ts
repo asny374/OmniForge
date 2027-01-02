@@ -41,6 +41,8 @@ import type {
   DTBOInspection,
   EffectiveConfig,
   ELFDependencyReport,
+  EnforcingSwitchDiffPlan,
+  ErofsAlgoReport,
   ErofsRepackOptions,
   ErofsRepackRequest,
   Ext4RepackOptions,
@@ -59,6 +61,7 @@ import type {
   ForceADBApplyResult,
   ForceADBLayerDiagnosis,
   ForceADBPresetSpec,
+  FstabConsistencyReport,
   FstabFileInfo,
   FstabPatchOptions,
   FstabPatchResult,
@@ -121,6 +124,10 @@ import type {
   SchemeMatchResult,
   SchemeRunRequest,
   SdatToImgRequest,
+  SELinuxEnforcingPatchPlan,
+  SELinuxEnforcingRequest,
+  SELinuxEnforcingSession,
+  SELinuxEvaluatedCandidate,
   SELinuxLogFileImport,
   SELinuxPatchApplyResult,
   SELinuxPatchPreview,
@@ -128,6 +135,7 @@ import type {
   SELinuxSecilcResult,
   SELinuxPolicyExtract,
   SemanticReplaceResult,
+  SharedBlocksRepairResult,
   StagedUpdate,
   SuperFitSimulation,
   SuperReplacementItem,
@@ -138,6 +146,7 @@ import type {
   UniversalModuleRequest,
   UpdateCheckResult,
   UserActionEvent,
+  VendorBootBudgetReport,
   VendorBootInfo,
   VendorBootRepackOptions,
   VendorBootWorkDirSummary,
@@ -759,6 +768,18 @@ interface WailsServiceBinding {
   AnalyzePropOverrideChain(rootDir: string): Promise<ApiResponse<PropOverrideChainReport>>;
   PreviewPropConsistencyAlign(req: PropAlignRequest): Promise<ApiResponse<PropAlignResult>>;
   ApplyPropConsistencyAlign(req: PropAlignRequest): Promise<ApiResponse<PropAlignResult>>;
+  EvaluateSELinuxEnforcingCandidates(req: SELinuxEnforcingRequest): Promise<ApiResponse<SELinuxEvaluatedCandidate[]>>;
+  PreviewSELinuxEnforcingPatch(req: SELinuxEnforcingRequest): Promise<ApiResponse<SELinuxEnforcingPatchPlan>>;
+  ApplySELinuxEnforcingPatch(req: SELinuxEnforcingRequest): Promise<ApiResponse<SELinuxEnforcingSession>>;
+  PreviewSELinuxEnforcingSwitch(workTreeRoot: string): Promise<ApiResponse<EnforcingSwitchDiffPlan>>;
+  UnshareExt4SharedBlocks(srcImg: string, outImg: string): Promise<ApiResponse<SharedBlocksRepairResult>>;
+  DetectErofsCompressionSupport(kernelOrBootDir: string, manualAlgo: string): Promise<ApiResponse<ErofsAlgoReport>>;
+  ValidateFstabConsistency(
+    rootDir: string,
+    relPath: string,
+    actualPartitionFS: Record<string, string>,
+  ): Promise<ApiResponse<FstabConsistencyReport>>;
+  InspectVendorBootBudget(workDir: string, overrideLimitBytes: number): Promise<ApiResponse<VendorBootBudgetReport>>;
 }
 
 interface WailsRuntime {
@@ -1484,6 +1505,18 @@ export const Backend = {
   analyzePropOverrideChain: (rootDir: string) => getService().AnalyzePropOverrideChain(rootDir),
   previewPropConsistencyAlign: (req: PropAlignRequest) => getService().PreviewPropConsistencyAlign(req),
   applyPropConsistencyAlign: (req: PropAlignRequest) => getService().ApplyPropConsistencyAlign(req),
+  evaluateSELinuxEnforcingCandidates: (req: SELinuxEnforcingRequest) =>
+    getService().EvaluateSELinuxEnforcingCandidates(req),
+  previewSELinuxEnforcingPatch: (req: SELinuxEnforcingRequest) => getService().PreviewSELinuxEnforcingPatch(req),
+  applySELinuxEnforcingPatch: (req: SELinuxEnforcingRequest) => getService().ApplySELinuxEnforcingPatch(req),
+  previewSELinuxEnforcingSwitch: (workTreeRoot: string) => getService().PreviewSELinuxEnforcingSwitch(workTreeRoot),
+  unshareExt4SharedBlocks: (srcImg: string, outImg: string) => getService().UnshareExt4SharedBlocks(srcImg, outImg),
+  detectErofsCompressionSupport: (kernelOrBootDir: string, manualAlgo: string) =>
+    getService().DetectErofsCompressionSupport(kernelOrBootDir, manualAlgo),
+  validateFstabConsistency: (rootDir: string, relPath: string, actualPartitionFS: Record<string, string>) =>
+    getService().ValidateFstabConsistency(rootDir, relPath, actualPartitionFS),
+  inspectVendorBootBudget: (workDir: string, overrideLimitBytes: number) =>
+    getService().InspectVendorBootBudget(workDir, overrideLimitBytes),
 
   onCloseRequested(cb: (ev: CloseRequestEvent) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};

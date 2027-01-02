@@ -2,6 +2,7 @@ import { Backend } from '../bridge/backend';
 import type { OmniForgeApp } from '../main';
 import type { ADBDeviceInfo, DevicePackageAuditItem, LogDictEntry, UniversalModuleResult } from '../types/models';
 import { esc } from '../ui/format';
+import { bindSELinuxEnforcingEvents, renderSELinuxEnforcingCard } from './proPanels';
 
 function adbSafetyBadge(safety: string): { cls: string; label: string } {
   switch (safety) {
@@ -796,7 +797,8 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
                 : ''
             }
             <textarea class="md3-input md3-mono" style="width:100%; height:110px; padding:8px; margin-top:8px; font-size:11.5px;" readonly>${esc(se.policyText)}</textarea>
-          </div>`;
+          </div>
+          ${renderSELinuxEnforcingCard(app)}`;
       })()}
     </div>
 
@@ -1583,4 +1585,5 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     if (res.error) return app.showError(res.error);
     if (res.data) app.showNotice(`词典已导出至：${res.data}`);
   });
+  bindSELinuxEnforcingEvents(app, root);
 }

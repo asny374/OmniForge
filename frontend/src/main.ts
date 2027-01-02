@@ -48,6 +48,9 @@ import type {
   DebloatPreset,
   DebugCleanReport,
   DeviceLogAnalysis,
+  EnforcingSwitchDiffPlan,
+  ErofsAlgoReport,
+  FstabConsistencyReport,
   DeviceLogStatus,
   DevicePackageAuditReport,
   DiagnosticBundlePreview,
@@ -113,8 +116,12 @@ import type {
   SchemeDryRunReport,
   SchemeEntry,
   SchemeMatchResult,
+  SELinuxEnforcingPatchPlan,
+  SELinuxEnforcingSession,
+  SELinuxEvaluatedCandidate,
   SELinuxPolicyExtract,
   SelfCheckReport,
+  SharedBlocksRepairResult,
   SmartUnpackItem,
   SmartUnpackResult,
   StagedUpdate,
@@ -124,6 +131,7 @@ import type {
   TaskSnapshot,
   TransferListInfo,
   UpdateCheckResult,
+  VendorBootBudgetReport,
   VendorBootInfo,
   VendorBootWorkDirSummary,
   WirelessADBRecord,
@@ -471,6 +479,25 @@ export class OmniForgeApp {
   public propChainDonorRoot = '';
   public propChainAlignPreview: PropAlignResult | null = null;
   public propChainBusy = false;
+  // Phase 2 state (REQ-01, REQ-03, REQ-07)
+  public seEnfWorkTree = '';
+  public seEnfTargetRelPath = 'etc/selinux/plat_sepolicy.cil';
+  public seEnfFormat: 'cil' | 'te' = 'cil';
+  public seEnfCandidates: SELinuxEvaluatedCandidate[] = [];
+  public seEnfSelectedIds = new Set<string>();
+  public seEnfActionOverrides: Record<string, 'allow' | 'dontaudit'> = {};
+  public seEnfPatchPlan: SELinuxEnforcingPatchPlan | null = null;
+  public seEnfSession: SELinuxEnforcingSession | null = null;
+  public seEnfSwitchDiff: EnforcingSwitchDiffPlan | null = null;
+  public seEnfBusy = false;
+  public sharedBlocksRepairResult: SharedBlocksRepairResult | null = null;
+  public sharedBlocksRepairBusy = false;
+  public erofsAlgoReport: ErofsAlgoReport | null = null;
+  public fstabInsertExt4Fallback = true;
+  public fstabConsistencyReport: FstabConsistencyReport | null = null;
+  public vendorBootBudget: VendorBootBudgetReport | null = null;
+  public vendorBootMaxBytes = 0;
+  public vendorBootBlockOnOverflow = true;
   private portingLogs: LogEntry[] = [];
   private readonly portingAutoSaveTimers = new Map<string, number>();
   public tarTool = '';

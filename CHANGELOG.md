@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **第 2 阶段专业功能落地（REQ-01 / REQ-03 / REQ-07）**：
+  - **REQ-01（SELinux Enforcing 策略闭环）**：新增候选规则评估（`new` / `existing` / `neverallow_conflict` / `indeterminate`）、`allow` / `dontaudit` 动作切换、同 `(source,target,class)` 原位合并替换（多轮执行零重复）、`neverallow` 冲突写入拦截、写入前快照 + `secilc` / `checkpolicy` / `sepolicy-analyze` 校验失败自动回滚、Enforcing 门禁依据清单及只读 Enforcing 切换 Diff 预览（不静默写入）。
+  - **REQ-03（EROFS / `shared_blocks` / fstab 可验证修复）**：新增 ext4 `shared_blocks`（`0x4000`）安全解除与前后超级块标志 + 全文件 SHA-256 清单 digest 校验；EROFS 回打包缺失 `-z` 压缩参数时返回含可选算法表的明确报错并支持从内核 config / `.ko` 模块探测来源标注；`fstab` 跨 FS（`ext4 → erofs`）支持自动插入 ext4 回退挂载行及与实际分区 FS 类型一致性校验。
+  - **REQ-07（`vendor_boot` 空间预算与超限拦截）**：解析 v3/v4 `vendor_boot` header 与 ramdisk 分片预算，支持手动覆盖分区上限并在勾选「超限禁止回打包」时阻断打包且输出精确超出字节数。
 - **第 1 阶段专业功能落地（REQ-02 / REQ-04 / E1 / E2 / §1 减法）**：
   - **REQ-02（底包 / 供体兼容性预检）**：只读提取供体与底包元信息（型号/SDK/安全补丁/Fingerprint/内核/GKI/Boot Header/AVB Boot Props/A/B/Super Group 预算/Payload Full vs Incremental/EROFS 压缩/Fstab），输出 `pass/warn/fail` 依据表与一键复制 Markdown，支持看板输入卡直读。
   - **REQ-04（Prop 覆盖链与机型一致性）**：按 Android 加载顺序（`default` → `vendor` → `system` → `product` → `system_ext` → `odm`）解析全分区 `.prop` 生效值与冲突链，标注 `5G 开关` / `GSI 兼容` / `功能/版本对齐` 规则标签，提供「取底包/取供体/手动」逐文件 unified diff 预览与快照对齐写入。

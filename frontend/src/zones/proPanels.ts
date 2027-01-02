@@ -436,3 +436,320 @@ export function bindPropOverrideChainEvents(app: OmniForgeApp, root: HTMLElement
     app.render();
   });
 }
+
+// REQ-01: SELinux Enforcing Closed-Loop Patch Queue & Mode Switch Diff
+export function renderSELinuxEnforcingCard(app: OmniForgeApp): string {
+  const se = app.devSELinuxExtract || app.devAnalysis?.selinuxExtract;
+  const rules = se?.rules ?? [];
+  const workTree = app.seEnfWorkTree || app.getActiveEditWorkTree() || '';
+  const cands = app.seEnfCandidates;
+  const plan = app.seEnfPatchPlan;
+  const sess = app.seEnfSession;
+  const sw = app.seEnfSwitchDiff;
+
+  const statusPill = (status: string): string => {
+    if (status === 'existing') return '<span class="of-badge of-badge-global">已有同规则</span>';
+    if (status === 'neverallow_conflict') return '<span class="of-risk-pill of-risk-high">neverallow 冲突</span>';
+    if (status === 'indeterminate') return '<span class="of-risk-pill of-risk-warn">无法判定</span>';
+    return '<span class="of-badge of-badge-scheme">新增/合并</span>';
+  };
+
+  return `
+    <div class="md3-card-filled" id="mod-selinux-enforcing" style="margin-top:10px; padding:12px 14px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+        <div>
+          <strong>SELinux Enforcing 策略闭环队列</strong>
+          <span class="of-setting-sub" style="margin-left:6px;">分类校验 · 同源替换不叠加 · 失败自动回滚</span>
+        </div>
+        <div class="of-super-controls">
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-seenf-action="evaluate" ${app.seEnfBusy || !rules.length ? 'disabled' : ''}>评估候选规则 (${rules.length})</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-seenf-action="preview-switch" ${app.seEnfBusy || !workTree ? 'disabled' : ''}>预览切换 Enforcing Diff（只读）</button>
+        </div>
+      </div>
+
+      <div class="of-grid-2" style="gap:8px; margin-bottom:8px;">
+        <div style="display:flex; gap:6px;">
+          <input type="text" class="md3-input md3-mono" data-seenf-field="workTree" value="${esc(workTree)}" placeholder="目标工作树目录（system / vendor / odm）" style="flex:1;" />
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-seenf-action="pick-wt">选目录</button>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <input type="text" class="md3-input md3-mono" data-seenf-field="targetRelPath" value="${esc(app.seEnfTargetRelPath)}" placeholder="目标策略相对路径（如 etc/selinux/plat_sepolicy.cil）" style="flex:1;" />
+          <select class="md3-input" data-seenf-field="format" style="width:92px;">
+            <option value="cil" ${app.seEnfFormat === 'cil' ? 'selected' : ''}>CIL</option>
+            <option value="te" ${app.seEnfFormat === 'te' ? 'selected' : ''}>TE</option>
+          </select>
+        </div>
+      </div>
+
+      ${
+        cands.length
+          ? `
+        <div class="of-super-partitions" style="max-height:220px; margin-bottom:8px;">
+          <table class="of-table" style="font-size:12px;">
+            <thead>
+              <tr>
+                <th style="width:32px;">选</th>
+                <th style="width:110px;">判定</th>
+                <th style="width:96px;">动作</th>
+                <th>规则</th>
+                <th>说明 / 冲突来源</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${cands
+                .map((c) => {
+                  const disabled = c.status === 'neverallow_conflict' || c.status === 'existing';
+                  const checked = !disabled && app.seEnfSelectedIds.has(c.id);
+                  const act = app.seEnfActionOverrides[c.id] || c.action || 'allow';
+                  return `
+                  <tr>
+                    <td><input type="checkbox" data-seenf-select="${esc(c.id)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} /></td>
+                    <td>${statusPill(c.status)}</td>
+                    <td>
+                      <select class="md3-input" style="height:24px; font-size:11px; padding:0 4px;" data-seenf-act="${esc(c.id)}" ${disabled ? 'disabled' : ''}>
+                        <option value="allow" ${act === 'allow' ? 'selected' : ''}>allow</option>
+                        <option value="dontaudit" ${act === 'dontaudit' ? 'selected' : ''}>dontaudit</option>
+                      </select>
+                    </td>
+                    <td class="md3-mono" style="font-size:11px;">${esc(c.statement || `${c.action} ${c.sourceContext} ${c.targetContext}:${c.tclass}`)}</td>
+                    <td class="of-setting-sub" style="font-size:11px;">
+                      ${esc(c.statusReason || '')}
+                      ${c.conflictFile ? ` · <code>${esc(c.conflictFile)}</code>` : ''}
+                      ${c.existingLineNo ? ` · L${c.existingLineNo}` : ''}
+                    </td>
+                  </tr>`;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="of-super-controls" style="margin-bottom:8px;">
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-seenf-action="select-safe">勾选所有安全新增项</button>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-seenf-action="preview-patch" ${app.seEnfBusy || !app.seEnfSelectedIds.size ? 'disabled' : ''}>预览补丁 Diff (${app.seEnfSelectedIds.size})</button>
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-seenf-action="apply-patch" ${app.seEnfBusy || !plan ? 'disabled' : ''}>应用补丁并校验（失败回滚）</button>
+        </div>
+      `
+          : ''
+      }
+
+      ${
+        plan
+          ? `
+        <div style="margin-top:6px; padding:8px 10px; border-radius:8px; border:1px solid var(--md-sys-color-outline-variant);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+            <span class="md3-mono" style="font-size:12px;">
+              目标：${esc(plan.targetRelPath)} · 新增 ${plan.addedCount} · 替换合并 ${plan.replacedCount} · 已有跳过 ${plan.skippedExistingCount} · 冲突 ${plan.blockedNeverallowCount}
+            </span>
+            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-seenf-action="copy-plan-diff">复制 Diff</button>
+          </div>
+          <pre class="of-diff-box" style="max-height:180px;">${esc(plan.diffText)}</pre>
+        </div>
+      `
+          : ''
+      }
+
+      ${
+        sess
+          ? `
+        <div style="margin-top:8px; padding:8px 10px; border-radius:8px; border:1px solid var(--md-sys-color-outline-variant); background:var(--md-sys-color-surface-container-low);">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:4px;">
+            <span class="of-badge ${sess.canSwitchEnforcing ? 'of-badge-global' : 'of-badge-scheme'}">${sess.canSwitchEnforcing ? '满足切 Enforcing 门禁' : '未满足切 Enforcing 门禁'}</span>
+            <span class="of-setting-sub md3-mono">AVC 哈希 ${esc(sess.avcSnapshotHash.slice(0, 12))} · 校验器 ${esc(sess.validationTool || 'none')} (passed=${String(sess.validationPassed)})</span>
+          </div>
+          <ul style="margin:4px 0 0; padding-left:18px; font-size:12px;">
+            ${sess.gateBasis.map((b) => `<li>${esc(b)}</li>`).join('')}
+          </ul>
+          ${sess.snapshotPath ? `<div class="of-setting-sub md3-mono" style="margin-top:4px;">快照：${esc(sess.snapshotPath)}</div>` : ''}
+        </div>
+      `
+          : ''
+      }
+
+      ${
+        sw
+          ? `
+        <div style="margin-top:8px; padding:8px 10px; border-radius:8px; border:1px solid var(--md-sys-color-outline-variant);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+            <strong>Enforcing 切换只读 Diff（当前模式：<code>${esc(sw.currentMode)}</code> · 不自动写入）</strong>
+            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-seenf-action="copy-switch-diff">复制切换 Diff</button>
+          </div>
+          ${
+            sw.files.length
+              ? sw.files
+                  .map(
+                    (f) => `
+                  <div style="margin-top:6px;">
+                    <div class="md3-mono" style="font-size:11.5px; font-weight:600;">${esc(f.relFile)}</div>
+                    <pre class="of-diff-box" style="max-height:140px;">${esc(f.unifiedDiff)}</pre>
+                  </div>`,
+                  )
+                  .join('')
+              : '<div class="of-setting-sub">工作树未发现 bootconfig.txt / build.prop 中的 permissive 配置项。</div>'
+          }
+        </div>
+      `
+          : ''
+      }
+    </div>
+  `;
+}
+
+export function bindSELinuxEnforcingEvents(app: OmniForgeApp, root: HTMLElement): void {
+  const getRules = () => (app.devSELinuxExtract || app.devAnalysis?.selinuxExtract)?.rules ?? [];
+  const getRawAVC = () => (app.devSELinuxExtract || app.devAnalysis?.selinuxExtract)?.policyText ?? '';
+
+  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-seenf-field]').forEach((el) => {
+    const handler = () => {
+      const k = el.dataset.seenfField;
+      if (k === 'workTree') app.seEnfWorkTree = el.value;
+      else if (k === 'targetRelPath') app.seEnfTargetRelPath = el.value;
+      else if (k === 'format') app.seEnfFormat = el.value === 'te' ? 'te' : 'cil';
+    };
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
+  });
+
+  root.querySelector('[data-seenf-action="pick-wt"]')?.addEventListener('click', async () => {
+    const picked = await Backend.pickDirectoryDialog('选择目标工作树目录', '');
+    if (!picked.ok || !picked.data) return;
+    app.seEnfWorkTree = picked.data;
+    app.render();
+  });
+
+  root.querySelector('[data-seenf-action="evaluate"]')?.addEventListener('click', async () => {
+    const wt = (app.seEnfWorkTree || app.getActiveEditWorkTree() || '').trim();
+    if (!wt) return app.showError({ code: 'OF-1002', userMessage: '请先选择目标工作树目录。' });
+    app.seEnfWorkTree = wt;
+    app.seEnfBusy = true;
+    app.seEnfPatchPlan = null;
+    app.render();
+    try {
+      const res = await Backend.evaluateSELinuxEnforcingCandidates({
+        workTreeRoot: wt,
+        targetRelPath: app.seEnfTargetRelPath.trim(),
+        format: app.seEnfFormat,
+        rules: getRules(),
+        actionOverrides: app.seEnfActionOverrides,
+      });
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.seEnfCandidates = res.data ?? [];
+      app.seEnfSelectedIds.clear();
+      app.showNotice(`已评估 ${app.seEnfCandidates.length} 条候选规则`);
+    } finally {
+      app.seEnfBusy = false;
+      app.render();
+    }
+  });
+
+  root.querySelectorAll<HTMLInputElement>('[data-seenf-select]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const id = cb.dataset.seenfSelect!;
+      if (cb.checked) app.seEnfSelectedIds.add(id);
+      else app.seEnfSelectedIds.delete(id);
+      app.seEnfPatchPlan = null;
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLSelectElement>('[data-seenf-act]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const id = sel.dataset.seenfAct!;
+      app.seEnfActionOverrides[id] = sel.value === 'dontaudit' ? 'dontaudit' : 'allow';
+      app.seEnfPatchPlan = null;
+      app.render();
+    });
+  });
+
+  root.querySelector('[data-seenf-action="select-safe"]')?.addEventListener('click', () => {
+    app.seEnfSelectedIds.clear();
+    for (const c of app.seEnfCandidates) {
+      if (c.status === 'new') app.seEnfSelectedIds.add(c.id);
+    }
+    app.seEnfPatchPlan = null;
+    app.render();
+  });
+
+  root.querySelector('[data-seenf-action="preview-patch"]')?.addEventListener('click', async () => {
+    const wt = (app.seEnfWorkTree || app.getActiveEditWorkTree() || '').trim();
+    if (!wt || !app.seEnfSelectedIds.size) return;
+    app.seEnfBusy = true;
+    app.render();
+    try {
+      const res = await Backend.previewSELinuxEnforcingPatch({
+        workTreeRoot: wt,
+        targetRelPath: app.seEnfTargetRelPath.trim(),
+        format: app.seEnfFormat,
+        rules: getRules(),
+        selectedIds: Array.from(app.seEnfSelectedIds),
+        actionOverrides: app.seEnfActionOverrides,
+      });
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.seEnfPatchPlan = res.data;
+    } finally {
+      app.seEnfBusy = false;
+      app.render();
+    }
+  });
+
+  root.querySelector('[data-seenf-action="apply-patch"]')?.addEventListener('click', async () => {
+    const wt = (app.seEnfWorkTree || app.getActiveEditWorkTree() || '').trim();
+    if (!wt || !app.seEnfSelectedIds.size) return;
+    app.seEnfBusy = true;
+    app.render();
+    try {
+      const res = await Backend.applySELinuxEnforcingPatch({
+        workTreeRoot: wt,
+        targetRelPath: app.seEnfTargetRelPath.trim(),
+        format: app.seEnfFormat,
+        rules: getRules(),
+        selectedIds: Array.from(app.seEnfSelectedIds),
+        actionOverrides: app.seEnfActionOverrides,
+        rawAvcText: getRawAVC(),
+      });
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.seEnfSession = res.data;
+      app.seEnfPatchPlan = null;
+      app.showNotice(`策略补丁已应用并校验：新增 ${res.data.generatedCount} / 替换 ${res.data.replacedCount}`);
+    } finally {
+      app.seEnfBusy = false;
+      app.render();
+    }
+  });
+
+  root.querySelector('[data-seenf-action="preview-switch"]')?.addEventListener('click', async () => {
+    const wt = (app.seEnfWorkTree || app.getActiveEditWorkTree() || '').trim();
+    if (!wt) return;
+    app.seEnfBusy = true;
+    app.render();
+    try {
+      const res = await Backend.previewSELinuxEnforcingSwitch(wt);
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.seEnfSwitchDiff = res.data;
+    } finally {
+      app.seEnfBusy = false;
+      app.render();
+    }
+  });
+
+  root.querySelector('[data-seenf-action="copy-plan-diff"]')?.addEventListener('click', () => {
+    if (app.seEnfPatchPlan?.diffText) {
+      copyText(app, app.seEnfPatchPlan.diffText, 'SELinux 补丁 Diff');
+    }
+  });
+
+  root.querySelector('[data-seenf-action="copy-switch-diff"]')?.addEventListener('click', () => {
+    const merged = (app.seEnfSwitchDiff?.files ?? []).map((f) => f.unifiedDiff).join('\n\n');
+    if (merged) copyText(app, merged, 'Enforcing 切换 Diff');
+  });
+}
