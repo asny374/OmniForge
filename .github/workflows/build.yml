@@ -28,7 +28,8 @@ jobs:
       - name: Prepare vendor and verify patches (E2)
         shell: pwsh
         run: |
-          .\scripts\deps.ps1
+          . .\scripts\deps.ps1
+          Initialize-OmniForgeDeps -RepoRoot (Get-Location).Path
           $patches = Get-ChildItem -Path "patches" -Filter "*.patch" | Sort-Object Name
           foreach ($p in $patches) {
             git apply --reverse --check --ignore-whitespace $p.FullName
