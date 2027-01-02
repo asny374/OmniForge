@@ -51,6 +51,7 @@ import type {
   EnforcingSwitchDiffPlan,
   ErofsAlgoReport,
   FstabConsistencyReport,
+  KnowledgeSearchResult,
   DeviceLogStatus,
   DevicePackageAuditReport,
   DiagnosticBundlePreview,
@@ -110,12 +111,17 @@ import type {
   RecipeCompatibilityReport,
   RecipeEntry,
   RecipePropEditRule,
+  ReleaseNotesExportBundle,
   RootInjectExport,
   SchemeCatalogMeta,
   SchemeDocument,
   SchemeDryRunReport,
   SchemeEntry,
   SchemeMatchResult,
+  SchemeRunCommandsInspection,
+  StructuredReleaseNotes,
+  VintfAlignPatchPlan,
+  VintfAlignReport,
   SELinuxEnforcingPatchPlan,
   SELinuxEnforcingSession,
   SELinuxEvaluatedCandidate,
@@ -186,8 +192,10 @@ import { bindPortingEvents, renderPortingZone } from './zones/porting';
 import {
   bindCompatPreflightEvents,
   bindPropOverrideChainEvents,
+  bindSchemeCommandConfirmModalEvents,
   renderCompatPreflightCard,
   renderPropOverrideChainCard,
+  renderSchemeCommandConfirmModalHtml,
 } from './zones/proPanels';
 import { bindSchemesEvents, renderSchemesZone } from './zones/schemes';
 import { bindSettingsEvents, renderSettingsZone } from './zones/settings';
@@ -498,6 +506,28 @@ export class OmniForgeApp {
   public vendorBootBudget: VendorBootBudgetReport | null = null;
   public vendorBootMaxBytes = 0;
   public vendorBootBlockOnOverflow = true;
+  // Phase 3 state (REQ-05, REQ-06, REQ-08, REQ-09)
+  public vintfPanelOpen = false;
+  public vintfDonorRoot = '';
+  public vintfBaseRoot = '';
+  public vintfFileFilter = '';
+  public vintfIfaceFilter = '';
+  public vintfAlignReport: VintfAlignReport | null = null;
+  public vintfSelections: Record<string, 'donor' | 'base' | 'ignore'> = {};
+  public vintfPatchPlan: VintfAlignPatchPlan | null = null;
+  public vintfBusy = false;
+  public kbQuery = '';
+  public kbResult: KnowledgeSearchResult | null = null;
+  public kbOpen = false;
+  public approvedRunCommandPairs = new Set<string>();
+  public pendingCmdConfirmModal: {
+    title: string;
+    inspection: SchemeRunCommandsInspection;
+    onConfirm: (approvedHashes: string[]) => Promise<void>;
+  } | null = null;
+  public releaseNotesProOpen = false;
+  public releaseNotesDraft: StructuredReleaseNotes | null = null;
+  public releaseNotesBundle: ReleaseNotesExportBundle | null = null;
   private portingLogs: LogEntry[] = [];
   private readonly portingAutoSaveTimers = new Map<string, number>();
   public tarTool = '';
@@ -2727,9 +2757,11 @@ export class OmniForgeApp {
       ${this.onboardingState.open ? renderOnboardingModalHtml(this.onboardingState, this.state.appVersion || '0.0.0-dev') : ''}
       ${this.closePrompt ? renderCloseConfirmDialogHtml(this.closePrompt, this.closePromptRemember) : ''}
       ${this.droppedAnalysis ? this.renderDroppedFileModalHtml(this.droppedAnalysis) : ''}
+      ${this.pendingCmdConfirmModal ? renderSchemeCommandConfirmModalHtml(this) : ''}
     `;
 
     this.bindShellEvents(appRoot);
+    bindSchemeCommandConfirmModalEvents(this, appRoot);
     bindIdePanelEvents(this, appRoot);
     const consoleBodyEl = appRoot.querySelector<HTMLElement>('[data-role="ide-console-body"]');
     if (consoleBodyEl) consoleBodyEl.scrollTop = consoleBodyEl.scrollHeight;
@@ -2928,6 +2960,13 @@ export class OmniForgeApp {
       this.closeQuickSearchInPlace();
       this.openOnboardingModal(0);
       return true;
+    }
+    if (featureId === 'vintf-align-diff') {
+      this.vintfPanelOpen = true;
+    } else if (featureId === 'knowledge-index') {
+      this.kbOpen = true;
+    } else if (featureId === 'structured-release-notes') {
+      this.releaseNotesProOpen = true;
     }
     if (featureId.startsWith('dyn:')) {
       this.featureSearchQuery = '';

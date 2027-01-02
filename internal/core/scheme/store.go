@@ -2,6 +2,7 @@ package scheme
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -149,14 +150,17 @@ func (s *Store) listLocked() ([]Entry, error) {
 			return nil, err
 		}
 		builtinVersions[b.ID] = doc.Meta.Version
+		sum := sha256.Sum256(b.RawYAML)
 		entries = append(entries, Entry{
-			ID:       b.ID,
-			Builtin:  true,
-			ReadOnly: true,
-			Active:   activeID == b.ID,
-			Path:     filepath.Join(s.dir, b.FileName),
-			Document: doc,
-			RawYAML:  string(b.RawYAML),
+			ID:         b.ID,
+			Builtin:    true,
+			ReadOnly:   true,
+			Active:     activeID == b.ID,
+			Source:     "builtin",
+			SourceHash: hex.EncodeToString(sum[:]),
+			Path:       filepath.Join(s.dir, b.FileName),
+			Document:   doc,
+			RawYAML:    string(b.RawYAML),
 		})
 	}
 
@@ -183,14 +187,25 @@ func (s *Store) listLocked() ([]Entry, error) {
 		if err != nil {
 			continue
 		}
+		sum := sha256.Sum256(raw)
+		srcKind := strings.ToLower(strings.TrimSpace(doc.Meta.Source))
+		if srcKind != "imported" && srcKind != "user" {
+			srcKind = "user"
+		}
+		srcHash := strings.TrimSpace(doc.Meta.SourceHash)
+		if srcHash == "" {
+			srcHash = hex.EncodeToString(sum[:])
+		}
 		entry := Entry{
-			ID:       id,
-			Builtin:  false,
-			ReadOnly: false,
-			Active:   activeID == id,
-			Path:     fullPath,
-			Document: doc,
-			RawYAML:  string(raw),
+			ID:         id,
+			Builtin:    false,
+			ReadOnly:   false,
+			Active:     activeID == id,
+			Source:     srcKind,
+			SourceHash: srcHash,
+			Path:       fullPath,
+			Document:   doc,
+			RawYAML:    string(raw),
 		}
 		if baseID := doc.Meta.DerivedFromBuiltin; baseID != "" {
 			if latest, ok := builtinVersions[baseID]; ok && latest != "" && latest != doc.Meta.DerivedBuiltinVersion {
@@ -317,13 +332,20 @@ func (s *Store) CloneBuiltin(builtinID, customName string) (Entry, error) {
 	return s.SaveUserDocument("", cloned)
 }
 
-// ImportFile reads an external YAML file, validates it, and saves it as a user scheme.
+// ImportFile reads an external YAML file, validates it, tags provenance ("imported" + SHA-256), and saves it as a user scheme.
 func (s *Store) ImportFile(sourcePath string) (Entry, error) {
 	raw, err := readBoundedFile(sourcePath, maxSchemeFileBytes)
 	if err != nil {
 		return Entry{}, apperr.Wrap(apperr.CodeInvalidPath, "无法读取要导入的方案文件（或文件超过 1 MiB）。", sourcePath, err)
 	}
-	return s.SaveUserYAML("", raw)
+	doc, err := ParseYAML(raw)
+	if err != nil {
+		return Entry{}, err
+	}
+	sum := sha256.Sum256(raw)
+	doc.Meta.Source = "imported"
+	doc.Meta.SourceHash = hex.EncodeToString(sum[:])
+	return s.SaveUserDocument("", doc)
 }
 
 // ExportFile writes a scheme's YAML content to destPath atomically.

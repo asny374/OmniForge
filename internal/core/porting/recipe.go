@@ -31,6 +31,8 @@ type PortingRecipe struct {
 	Name          string   `json:"name"`
 	PortType      PortType `json:"portType"`
 	Author        string   `json:"author,omitempty"`
+	Source        string   `json:"source,omitempty"`     // builtin | user | imported
+	SourceHash    string   `json:"sourceHash,omitempty"` // SHA-256 hex of imported recipe JSON
 	Version       int      `json:"version"`
 	ChangeSummary string   `json:"changeSummary,omitempty"`
 	ChangeLog     []string `json:"changeLog,omitempty"`
@@ -193,6 +195,28 @@ func SanitizeCardForRecipe(c Card) Card {
 						hadLocalPath = true
 					}
 				}
+			}
+		}
+	}
+
+	// REQ-09: Strip any local absolute paths embedded in release-notes fields on recipe export/re-import.
+	if out.Type == CardOutputReleaseNotes {
+		for _, k := range []string{"donorVersion", "targetVersion", "baseVersion", "requiredBaseVersion", "generatedText", "extraNotes"} {
+			if s, ok := out.Config[k].(string); ok && strings.TrimSpace(s) != "" {
+				out.Config[k] = StripLocalPaths(s)
+			}
+		}
+		for _, k := range []string{"flashCommands", "knownIssues", "wontFix", "rollbackSteps", "changelog"} {
+			if list, ok := out.Config[k].([]any); ok {
+				cleaned := make([]any, 0, len(list))
+				for _, item := range list {
+					if s, ok := item.(string); ok {
+						cleaned = append(cleaned, StripLocalPaths(s))
+					} else {
+						cleaned = append(cleaned, item)
+					}
+				}
+				out.Config[k] = cleaned
 			}
 		}
 	}

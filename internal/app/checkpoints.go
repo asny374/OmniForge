@@ -454,15 +454,41 @@ func (s *Service) resumeSchemeCheckpoint(cp *checkpoint.TaskCheckpoint, tok uint
 	}
 	outRoot := filepath.Dir(cp.OutputDir)
 	confirmed, _ := cp.Params["confirmRunCommand"].(bool)
+	var approvedHashes []string
+	if rawHashes, ok := cp.Params["approvedCommandHashes"].([]any); ok {
+		for _, item := range rawHashes {
+			if str, ok := item.(string); ok && strings.TrimSpace(str) != "" {
+				approvedHashes = append(approvedHashes, strings.TrimSpace(str))
+			}
+		}
+	}
+	// REQ-08: If the scheme contains run_command steps and checkpoint lacks matching approvedCommandHashes,
+	// force fresh confirmation instead of blindly resuming.
+	if confirmed {
+		insp := s.InspectSchemeRunCommandsDetailed(schemeID, rawYAML)
+		if insp.OK && len(insp.Data.Commands) > 0 {
+			approvedSet := make(map[string]bool, len(approvedHashes))
+			for _, h := range approvedHashes {
+				approvedSet[h] = true
+			}
+			for _, cmd := range insp.Data.Commands {
+				if !approvedSet[cmd.Hash] {
+					confirmed = false
+					break
+				}
+			}
+		}
+	}
 
 	return s.runSchemePipelineWithCheckpoint(SchemeRunRequest{
-		SchemeID:          schemeID,
-		RawYAML:           rawYAML,
-		PackagePath:       cp.InputPath,
-		Model:             model,
-		Version:           version,
-		Partitions:        partitions,
-		OutputRoot:        outRoot,
-		ConfirmRunCommand: confirmed,
+		SchemeID:              schemeID,
+		RawYAML:               rawYAML,
+		PackagePath:           cp.InputPath,
+		Model:                 model,
+		Version:               version,
+		Partitions:            partitions,
+		OutputRoot:            outRoot,
+		ConfirmRunCommand:     confirmed,
+		ApprovedCommandHashes: approvedHashes,
 	}, cp.ID, tok)
 }

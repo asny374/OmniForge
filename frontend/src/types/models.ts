@@ -102,6 +102,7 @@ export interface FeedbackPreview {
   targetGitHubUrl: string;
   targetEmail: string;
   redactionNote: string;
+  redactionHits?: RedactionCounts;
 }
 
 export interface FeedbackSMTPConfig {
@@ -417,6 +418,143 @@ export interface VendorBootBudgetReport {
   }>;
 }
 
+export interface RedactionCounts {
+  total: number;
+  credentials: number;
+  serials: number;
+  imeis: number;
+  ips: number;
+  wifiSsids: number;
+  emails: number;
+}
+
+export interface VintfAlignedItem {
+  key: string;
+  interface: string;
+  instance: string;
+  format?: string;
+  donorFile?: string;
+  baseFile?: string;
+  donorVersion?: string;
+  baseVersion?: string;
+  status: 'base_only' | 'donor_only' | 'version_diff' | 'matrix_required_missing' | 'matched';
+  matrixRequiredMissing: boolean;
+  matrixSourceFile?: string;
+  matrixRequiredVersion?: string;
+  donorRawBlock?: string;
+  baseRawBlock?: string;
+}
+
+export interface VintfAlignReport {
+  donorRoot: string;
+  baseRoot: string;
+  donorManifestFiles: string[];
+  baseManifestFiles: string[];
+  matrixFiles: string[];
+  items: VintfAlignedItem[];
+  baseOnlyCount: number;
+  donorOnlyCount: number;
+  versionDiffCount: number;
+  matrixMissingCount: number;
+  matchedCount: number;
+}
+
+export interface VintfAlignSelection {
+  key: string;
+  choice: 'donor' | 'base' | 'ignore';
+}
+
+export interface VintfPatchFileDiff {
+  relPath: string;
+  absPath: string;
+  changedHals: number;
+  unifiedDiff: string;
+}
+
+export interface VintfAlignPatchPlan {
+  baseRoot: string;
+  files: VintfPatchFileDiff[];
+  combinedDiff: string;
+  applied: boolean;
+  snapshotId?: string;
+}
+
+export interface KnowledgeCheckItem {
+  kind: 'prop' | 'path' | 'log' | 'cmd';
+  value: string;
+}
+
+export interface KnowledgeEntry {
+  id: string;
+  symptom: string;
+  area: string;
+  checks: KnowledgeCheckItem[];
+  fixes: string[];
+  confidence: 'verified' | 'unverified' | '存疑' | string;
+  source: string;
+  keywords?: string[];
+  markdown?: string;
+}
+
+export interface KnowledgeSearchResult {
+  query: string;
+  totalCount: number;
+  items: KnowledgeEntry[];
+}
+
+export interface SchemeRunCommandItem {
+  stepIndex: number;
+  cmd: string;
+  args: string[];
+  expandedExample: string;
+  varsUsed: string[];
+  workDir?: string;
+  hash: string;
+  source: string;
+}
+
+export interface SchemeRunCommandsInspection {
+  schemeId?: string;
+  schemeHash: string;
+  source: string;
+  sourceHash?: string;
+  commands: SchemeRunCommandItem[];
+}
+
+export interface StructuredReleaseNotes {
+  donorVersion: string;
+  targetVersion: string;
+  baseVersion: string;
+  flashCommands: string[];
+  wipeData: string;
+  selinuxStatus: 'enforcing' | 'permissive' | 'unknown';
+  knownIssues: string[];
+  wontFix: string[];
+  rollbackSteps: string[];
+  changelog: string[];
+  artifactSha256: Record<string, string>;
+}
+
+export interface ReleaseNotesAuditItem {
+  field: string;
+  label: string;
+  status: 'ok' | 'missing';
+  jumpCardType?: string;
+}
+
+export interface ReleaseNotesAudit {
+  complete: boolean;
+  missingCount: number;
+  items: ReleaseNotesAuditItem[];
+}
+
+export interface ReleaseNotesExportBundle {
+  notes: StructuredReleaseNotes;
+  audit: ReleaseNotesAudit;
+  markdown: string;
+  json: string;
+}
+
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
@@ -545,6 +683,7 @@ export interface DiagnosticBundlePreview {
   entryCount: number;
   taskCount: number;
   redactionNote: string;
+  redactionHits?: RedactionCounts;
 }
 
 export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -1370,6 +1509,8 @@ export interface SchemeEntry {
   builtin: boolean;
   readOnly: boolean;
   active: boolean;
+  source?: string;
+  sourceHash?: string;
   path: string;
   builtinUpdateAvailable?: boolean;
   latestBuiltinVersion?: string;
@@ -1730,6 +1871,7 @@ export interface SchemeRunRequest {
   partitions?: string[];
   outputRoot?: string;
   confirmRunCommand?: boolean;
+  approvedCommandHashes?: string[];
 }
 
 export interface SchemeStepExecution {

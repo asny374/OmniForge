@@ -50,8 +50,9 @@ type SchemeRunRequest struct {
 	Model             string   `json:"model,omitempty"`
 	Version           string   `json:"version,omitempty"`
 	Partitions        []string `json:"partitions,omitempty"`
-	OutputRoot        string   `json:"outputRoot,omitempty"`
-	ConfirmRunCommand bool     `json:"confirmRunCommand,omitempty"`
+	OutputRoot            string   `json:"outputRoot,omitempty"`
+	ConfirmRunCommand     bool     `json:"confirmRunCommand,omitempty"`
+	ApprovedCommandHashes []string `json:"approvedCommandHashes,omitempty"`
 }
 
 // SchemeRunExport wraps a completed scheme pipeline execution with persisted JSON & Markdown reports.
@@ -434,6 +435,15 @@ func (s *Service) executeSchemePipelineInline(ctx context.Context, rep taskqueue
 				ownedCPTok = tok
 				s.markCheckpointStarted(cpID, ownedCPTok)
 			}
+			if prep.req.ConfirmRunCommand {
+				approvedHashes := append([]string(nil), prep.req.ApprovedCommandHashes...)
+				if len(approvedHashes) == 0 {
+					for _, ci := range collectStructuredRunCommands(doc.Pipeline, "user") {
+						approvedHashes = append(approvedHashes, ci.Hash)
+					}
+				}
+				prep.req.ApprovedCommandHashes = approvedHashes
+			}
 			cp := &checkpoint.TaskCheckpoint{
 				SchemaVersion: checkpoint.SchemaVersion,
 				ID:            cpID,
@@ -442,12 +452,13 @@ func (s *Service) executeSchemePipelineInline(ctx context.Context, rep taskqueue
 				InputPath:     pkgPath,
 				OutputDir:     runOutDir,
 				Params: map[string]any{
-					"schemeId":          schemeID,
-					"rawYaml":           prep.req.RawYAML,
-					"model":             model,
-					"version":           version,
-					"partitions":        partitions,
-					"confirmRunCommand": prep.req.ConfirmRunCommand,
+					"schemeId":              schemeID,
+					"rawYaml":               prep.req.RawYAML,
+					"model":                 model,
+					"version":               version,
+					"partitions":            partitions,
+					"confirmRunCommand":     prep.req.ConfirmRunCommand,
+					"approvedCommandHashes": prep.req.ApprovedCommandHashes,
 				},
 				Status: checkpoint.StatusInProgress,
 				Steps:  initSteps,

@@ -68,6 +68,7 @@ import type {
   GAppsInspectResult,
   GlobalSettings,
   ImgToSdatRequest,
+  KnowledgeSearchResult,
   LayerOverrides,
   LogDictEntry,
   LogDictMergeResult,
@@ -113,11 +114,17 @@ import type {
   RecipeCaptureResult,
   RecipeCompatibilityReport,
   RecipeEntry,
+  ReleaseNotesExportBundle,
   RemoteExtractRequest,
   RootInjectAppRequest,
   SchemeCatalogMeta,
   SchemeDocument,
   SchemeDryRunInput,
+  SchemeRunCommandsInspection,
+  StructuredReleaseNotes,
+  VintfAlignPatchPlan,
+  VintfAlignReport,
+  VintfAlignSelection,
   SchemeDryRunReport,
   SchemeEntry,
   SchemeMatchInput,
@@ -780,6 +787,32 @@ interface WailsServiceBinding {
     actualPartitionFS: Record<string, string>,
   ): Promise<ApiResponse<FstabConsistencyReport>>;
   InspectVendorBootBudget(workDir: string, overrideLimitBytes: number): Promise<ApiResponse<VendorBootBudgetReport>>;
+  AlignPortingVintf(
+    donorRoot: string,
+    baseRoot: string,
+    fileFilter: string,
+    ifaceFilter: string,
+  ): Promise<ApiResponse<VintfAlignReport>>;
+  PreviewPortingVintfPatch(
+    donorRoot: string,
+    baseRoot: string,
+    selections: VintfAlignSelection[],
+  ): Promise<ApiResponse<VintfAlignPatchPlan>>;
+  ApplyPortingVintfPatch(
+    boardID: string,
+    cardID: string,
+    donorRoot: string,
+    baseRoot: string,
+    selections: VintfAlignSelection[],
+  ): Promise<ApiResponse<VintfAlignPatchPlan>>;
+  SearchKnowledgeBase(query: string): Promise<ApiResponse<KnowledgeSearchResult>>;
+  AutofillStructuredReleaseNotes(boardID: string, outputDir: string): Promise<ApiResponse<StructuredReleaseNotes>>;
+  ExportStructuredReleaseNotes(notes: StructuredReleaseNotes): Promise<ApiResponse<ReleaseNotesExportBundle>>;
+  InspectSchemeRunCommandsDetailed(
+    schemeID: string,
+    rawYAML: string,
+  ): Promise<ApiResponse<SchemeRunCommandsInspection>>;
+  ResumeTaskWithCommandConfirmation(cpID: string, approvedCommandHashes: string[]): Promise<ApiResponse<string>>;
 }
 
 interface WailsRuntime {
@@ -1517,6 +1550,25 @@ export const Backend = {
     getService().ValidateFstabConsistency(rootDir, relPath, actualPartitionFS),
   inspectVendorBootBudget: (workDir: string, overrideLimitBytes: number) =>
     getService().InspectVendorBootBudget(workDir, overrideLimitBytes),
+  alignPortingVintf: (donorRoot: string, baseRoot: string, fileFilter = '', ifaceFilter = '') =>
+    getService().AlignPortingVintf(donorRoot, baseRoot, fileFilter, ifaceFilter),
+  previewPortingVintfPatch: (donorRoot: string, baseRoot: string, selections: VintfAlignSelection[]) =>
+    getService().PreviewPortingVintfPatch(donorRoot, baseRoot, selections),
+  applyPortingVintfPatch: (
+    boardID: string,
+    cardID: string,
+    donorRoot: string,
+    baseRoot: string,
+    selections: VintfAlignSelection[],
+  ) => getService().ApplyPortingVintfPatch(boardID, cardID, donorRoot, baseRoot, selections),
+  searchKnowledgeBase: (query: string) => getService().SearchKnowledgeBase(query),
+  autofillStructuredReleaseNotes: (boardID: string, outputDir = '') =>
+    getService().AutofillStructuredReleaseNotes(boardID, outputDir),
+  exportStructuredReleaseNotes: (notes: StructuredReleaseNotes) => getService().ExportStructuredReleaseNotes(notes),
+  inspectSchemeRunCommandsDetailed: (schemeID: string, rawYAML: string) =>
+    getService().InspectSchemeRunCommandsDetailed(schemeID, rawYAML),
+  resumeTaskWithCommandConfirmation: (cpID: string, approvedCommandHashes: string[]) =>
+    getService().ResumeTaskWithCommandConfirmation(cpID, approvedCommandHashes),
 
   onCloseRequested(cb: (ev: CloseRequestEvent) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};

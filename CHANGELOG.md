@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **第 3 阶段专业功能落地（REQ-05 / REQ-06 / REQ-08 / REQ-09 / REQ-11）**：
+  - **REQ-05（VINTF / HAL 对齐 Diff）**：按 `(interface, instance, version, format)` 对齐供体与底包的 `manifest*.xml` / `compatibility_matrix*.xml`，标记 framework matrix 必需但目标缺失项、版本差异、仅供体/仅底包项；支持文件名/interface 过滤与最小 XML 文本 Diff（保留命名空间与属性顺序），写入前自动创建快照。
+  - **REQ-06（症状-修法只读检索库）**：内置 13 条可检索移植经验索引（涵盖 `ro.product.mod_device`/5G-A、FOD 偏移、自动亮度曲线、`audio_policy_configuration.xml` 重复、HyperOS 强开 ADB、`/proc/bootprof` 触摸延迟、AOD/通知等），区分 `verified` / `unverified` / `存疑` 置信度，默认折叠且不主动弹窗，支持一键复制 Markdown 及点击检查项直达。
+  - **REQ-08（方案/配方来源与结构化命令确认）**：方案与配方持久化 `source`（`builtin` / `user` / `imported`）与 `sourceHash` 并展示来源徽标；`InspectSchemeRunCommandsDetailed` 返回结构化命令表（含模板变量与示例展开、工作目录、命令哈希）；前端用结构化确认弹窗替代 `window.confirm`，同会话按 `(schemeHash, cmdHash)` 记住确认；断点续做校验 `approvedCommandHashes`，旧版未确认断点自动要求重新确认。
+  - **REQ-09（结构化发布说明）**：固定 11 项专业字段支持从看板/预检/产物自动填充，缺失项以 `[缺失]` 列入非阻断导出前检查清单（支持跳转对应卡片或跳过），导出 Markdown + JSON 并自动剥离本地绝对路径。
+  - **REQ-11（脱敏扩展与隐私默认）**：日志/诊断/反馈导出新增脱敏 `ro.serialno` / `ro.boot.serialno`、IMEI/MEID、IPv4/IPv6、Wi-Fi SSID 与邮箱并在预检界面展示分项命中统计。
 - **第 2 阶段专业功能落地（REQ-01 / REQ-03 / REQ-07）**：
   - **REQ-01（SELinux Enforcing 策略闭环）**：新增候选规则评估（`new` / `existing` / `neverallow_conflict` / `indeterminate`）、`allow` / `dontaudit` 动作切换、同 `(source,target,class)` 原位合并替换（多轮执行零重复）、`neverallow` 冲突写入拦截、写入前快照 + `secilc` / `checkpolicy` / `sepolicy-analyze` 校验失败自动回滚、Enforcing 门禁依据清单及只读 Enforcing 切换 Diff 预览（不静默写入）。
   - **REQ-03（EROFS / `shared_blocks` / fstab 可验证修复）**：新增 ext4 `shared_blocks`（`0x4000`）安全解除与前后超级块标志 + 全文件 SHA-256 清单 digest 校验；EROFS 回打包缺失 `-z` 压缩参数时返回含可选算法表的明确报错并支持从内核 config / `.ko` 模块探测来源标注；`fstab` 跨 FS（`ext4 → erofs`）支持自动插入 ext4 回退挂载行及与实际分区 FS 类型一致性校验。

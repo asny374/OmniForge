@@ -60,11 +60,24 @@ export function renderSchemesZone(app: OmniForgeApp): string {
                   ? item.document.appliesTo.models.join(', ')
                   : '不限机型';
                 const ver = item.document.appliesTo.versionRange || '不限版本';
+                const srcTag =
+                  item.source === 'imported'
+                    ? '外部导入'
+                    : item.builtin || item.source === 'builtin'
+                      ? '内置 · 只读'
+                      : '用户方案';
+                const srcBadgeCls =
+                  item.source === 'imported'
+                    ? 'of-badge-project'
+                    : item.builtin
+                      ? 'of-badge-scheme'
+                      : 'of-badge-global';
                 return `<tr>
                 <td>
                   <strong>${esc(item.document.meta.name)}</strong>
                   <div class="of-setting-sub">
-                    <span class="of-badge ${item.builtin ? 'of-badge-scheme' : 'of-badge-project'}">${item.builtin ? '内置 · 只读' : '用户方案'}</span>
+                    <span class="of-badge ${srcBadgeCls}">${srcTag}</span>
+                    ${item.sourceHash ? `<span class="of-setting-sub md3-mono" style="margin-left:4px; font-size:10.5px;">#${esc(item.sourceHash.slice(0, 8))}</span>` : ''}
                     ${item.active ? '<span class="of-badge of-badge-global" style="margin-left:4px;">当前生效</span>' : ''}
                     ${item.builtinUpdateAvailable ? `<span class="of-alert-error" style="margin-left:4px;">内置版已更新至 ${esc(item.latestBuiltinVersion ?? '')}</span>` : ''}
                   </div>
@@ -938,8 +951,50 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
       const rawYaml = await syncActiveSchemeYaml();
       if (rawYaml === null) return;
       const trimmedYaml = rawYaml.trim();
-      let confirmRunCommand = false;
-      if (typeof Backend.inspectSchemeRunCommands === 'function') {
+      const executeRun = async (confirmRunCommand: boolean, approvedCommandHashes?: string[]) => {
+        const parts = app.schemeRunPartitions
+          .split(/[,，]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const res = await Backend.runSchemePipeline({
+          schemeId: app.selectedSchemeId || undefined,
+          rawYaml: trimmedYaml || undefined,
+          packagePath: app.schemeRunInputPath,
+          model: app.schemeRunModel.trim() || undefined,
+          version: app.schemeRunVersion.trim() || undefined,
+          partitions: parts.length ? parts : undefined,
+          outputRoot: app.unpackOutputRoot || undefined,
+          confirmRunCommand,
+          approvedCommandHashes,
+        });
+        if (res.error) app.showError(res.error);
+      };
+
+      if (typeof Backend.inspectSchemeRunCommandsDetailed === 'function') {
+        const det = await Backend.inspectSchemeRunCommandsDetailed(app.selectedSchemeId || '', trimmedYaml);
+        if (det.error) {
+          app.showError(det.error);
+          return;
+        }
+        if (det.data && det.data.commands.length > 0) {
+          const pairs = app.approvedRunCommandPairs;
+          const allApproved = det.data.commands.every((c) => pairs?.has(`${det.data!.schemeHash}:${c.hash}`));
+          const hashes = det.data.commands.map((c) => c.hash);
+          if (allApproved) {
+            await executeRun(true, hashes);
+            return;
+          }
+          app.pendingCmdConfirmModal = {
+            title: `核对方案外部命令（${det.data.commands.length} 条）`,
+            inspection: det.data,
+            onConfirm: async (approved) => {
+              await executeRun(true, approved);
+            },
+          };
+          app.render();
+          return;
+        }
+      } else if (typeof Backend.inspectSchemeRunCommands === 'function') {
         const cmdCheck = await Backend.inspectSchemeRunCommands(app.selectedSchemeId || '', trimmedYaml);
         if (cmdCheck.error) {
           app.showError(cmdCheck.error);
@@ -948,38 +1003,65 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
         if (cmdCheck.data && cmdCheck.data.length > 0) {
           const listText = cmdCheck.data.map((c, idx) => `${idx + 1}. ${c}`).join('\n');
           const ok = window.confirm(
-            `⚠️ 安全确认：该方案包含 ${cmdCheck.data.length} 条本地外部命令（run_command），将在本机执行：\n\n${listText}\n\n仅在您完全信任该方案来源并核对命令内容后继续。确认执行吗？`,
+            `⚠️ 安全确认：该方案包含 ${cmdCheck.data.length} 条本地外部命令（run_command），将在本机执行：\n\n${listText}\n\n确认执行吗？`,
           );
           if (!ok) {
             app.showNotice('已取消执行包含外部命令（run_command）的方案。');
             return;
           }
-          confirmRunCommand = true;
+          await executeRun(true);
+          return;
         }
       }
-      const parts = app.schemeRunPartitions
-        .split(/[,，]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const res = await Backend.runSchemePipeline({
-        schemeId: app.selectedSchemeId || undefined,
-        rawYaml: trimmedYaml || undefined,
-        packagePath: app.schemeRunInputPath,
-        model: app.schemeRunModel.trim() || undefined,
-        version: app.schemeRunVersion.trim() || undefined,
-        partitions: parts.length ? parts : undefined,
-        outputRoot: app.unpackOutputRoot || undefined,
-        confirmRunCommand,
-      });
-      if (res.error) app.showError(res.error);
+      await executeRun(false);
     });
   });
   // G2: Multi-firmware batch scheme runner
   root.querySelector('[data-action="scheme-batch-run"]')?.addEventListener('click', async () => {
     if (!app.selectedSchemeId) return;
     await app.busyOps.run('scheme:run', async () => {
-      let confirmRunCommand = false;
-      if (typeof Backend.inspectSchemeRunCommands === 'function') {
+      const executeBatch = async (confirmRunCommand: boolean) => {
+        const picked = await Backend.pickMultipleSchemeInputs();
+        if (picked.error) return app.showError(picked.error);
+        if (!picked.data?.length) return;
+        const outRoot = app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '';
+        const res =
+          typeof Backend.runSchemeBatchFoldersConfirmed === 'function'
+            ? await Backend.runSchemeBatchFoldersConfirmed(
+                app.selectedSchemeId,
+                picked.data,
+                outRoot,
+                confirmRunCommand,
+              )
+            : await Backend.runSchemeBatchFolders(app.selectedSchemeId, picked.data, outRoot);
+        if (res.error) return app.showError(res.error);
+        app.showNotice(`已提交多固件批量方案执行任务（${picked.data.length} 份固件）`);
+      };
+
+      if (typeof Backend.inspectSchemeRunCommandsDetailed === 'function') {
+        const det = await Backend.inspectSchemeRunCommandsDetailed(app.selectedSchemeId, '');
+        if (det.error) {
+          app.showError(det.error);
+          return;
+        }
+        if (det.data && det.data.commands.length > 0) {
+          const pairs = app.approvedRunCommandPairs;
+          const allApproved = det.data.commands.every((c) => pairs?.has(`${det.data!.schemeHash}:${c.hash}`));
+          if (allApproved) {
+            await executeBatch(true);
+            return;
+          }
+          app.pendingCmdConfirmModal = {
+            title: `核对批量方案外部命令（${det.data.commands.length} 条）`,
+            inspection: det.data,
+            onConfirm: async () => {
+              await executeBatch(true);
+            },
+          };
+          app.render();
+          return;
+        }
+      } else if (typeof Backend.inspectSchemeRunCommands === 'function') {
         const cmdCheck = await Backend.inspectSchemeRunCommands(app.selectedSchemeId, '');
         if (cmdCheck.error) {
           app.showError(cmdCheck.error);
@@ -988,25 +1070,17 @@ export function bindSchemesEvents(app: OmniForgeApp, root: HTMLElement): void {
         if (cmdCheck.data && cmdCheck.data.length > 0) {
           const listText = cmdCheck.data.map((c, idx) => `${idx + 1}. ${c}`).join('\n');
           const ok = window.confirm(
-            `⚠️ 安全确认：所选批量方案包含 ${cmdCheck.data.length} 条本地外部命令（run_command），将对每份固件在本机执行：\n\n${listText}\n\n确认继续选择固件并执行吗？`,
+            `⚠️ 安全确认：所选批量方案包含 ${cmdCheck.data.length} 条本地外部命令（run_command），将对每份固件在本机执行：\n\n${listText}\n\n确认继续吗？`,
           );
           if (!ok) {
             app.showNotice('已取消执行包含外部命令（run_command）的批量方案。');
             return;
           }
-          confirmRunCommand = true;
+          await executeBatch(true);
+          return;
         }
       }
-      const picked = await Backend.pickMultipleSchemeInputs();
-      if (picked.error) return app.showError(picked.error);
-      if (!picked.data?.length) return;
-      const outRoot = app.unpackOutputRoot || app.state?.settings.paths.projectsDir || '';
-      const res =
-        typeof Backend.runSchemeBatchFoldersConfirmed === 'function'
-          ? await Backend.runSchemeBatchFoldersConfirmed(app.selectedSchemeId, picked.data, outRoot, confirmRunCommand)
-          : await Backend.runSchemeBatchFolders(app.selectedSchemeId, picked.data, outRoot);
-      if (res.error) return app.showError(res.error);
-      app.showNotice(`已提交多固件批量方案执行任务（${picked.data.length} 份固件）`);
+      await executeBatch(false);
     });
   });
 

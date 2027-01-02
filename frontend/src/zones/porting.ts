@@ -18,6 +18,14 @@ import {
   renderReleaseNotesPanelHtml,
 } from './portingShare';
 import { bindPortingPresetsEvents, renderPortingPresetsModalHtml } from './portingPresets';
+import {
+  bindKnowledgeBaseEvents,
+  bindStructuredReleaseNotesEvents,
+  bindVintfAlignEvents,
+  renderKnowledgeBaseCollapsible,
+  renderStructuredReleaseNotesCard,
+  renderVintfAlignCard,
+} from './proPanels';
 
 export const PORTING_COLUMNS: { id: PortingColumnId; label: string; hint: string }[] = [
   { id: 'input', label: '输入', hint: '供体包 / 底包 / GSI / 已有工程' },
@@ -445,6 +453,8 @@ export function renderPortingZone(app: OmniForgeApp, externalInspector = false):
       <div class="of-kanban-toolbar-right">
         <button type="button" class="of-kanban-act-btn" data-porting-action="open-presets-modal">方案预设库</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="run-compat-preflight">兼容性预检</button>
+        <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-vintf-align">VINTF 对齐</button>
+        <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-release-notes-pro">发布说明</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="toggle-snapshots">快照时间轴</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="validate-board">配置检查</button>
         <button type="button" class="of-kanban-act-btn" data-porting-action="open-share-modal">分享配方</button>
@@ -777,6 +787,9 @@ export function renderPortingZone(app: OmniForgeApp, externalInspector = false):
         ${drawerHtml}
       </div>
       ${logDrawerHtml}
+      ${renderVintfAlignCard(app)}
+      ${renderStructuredReleaseNotesCard(app)}
+      ${renderKnowledgeBaseCollapsible(app)}
       ${bottomBarHtml}
       ${renderPortingShareModalHtml(app)}
       ${renderPortingPresetsModalHtml(app)}
@@ -824,6 +837,37 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
       app.render();
     });
   });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="toggle-vintf-align"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.vintfPanelOpen = !app.vintfPanelOpen;
+      const board = app.getActivePortingBoard();
+      if (app.vintfPanelOpen && board) {
+        if (!app.vintfDonorRoot) {
+          const dCard = board.cards.find((c) => c.type === 'input_donor');
+          const dPath = String(dCard?.config?.unpackedRoot || dCard?.config?.sourcePath || '');
+          if (dPath) app.vintfDonorRoot = dPath;
+        }
+        if (!app.vintfBaseRoot) {
+          const bCard = board.cards.find((c) => c.type === 'input_base');
+          const bPath = String(bCard?.config?.unpackedRoot || bCard?.config?.sourcePath || '');
+          if (bPath) app.vintfBaseRoot = bPath;
+        }
+      }
+      app.render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-porting-action="toggle-release-notes-pro"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      app.releaseNotesProOpen = !app.releaseNotesProOpen;
+      app.render();
+    });
+  });
+
+  bindVintfAlignEvents(app, root);
+  bindStructuredReleaseNotesEvents(app, root);
+  bindKnowledgeBaseEvents(app, root);
 
   root.querySelectorAll<HTMLButtonElement>('[data-porting-action="run-compat-preflight"]').forEach((btn) => {
     btn.addEventListener('click', async () => {

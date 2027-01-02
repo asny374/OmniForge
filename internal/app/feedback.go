@@ -59,9 +59,10 @@ type FeedbackPreview struct {
 	DeviceLogTotalBytes  int64    `json:"deviceLogTotalBytes"`
 	TaskCount            int      `json:"taskCount"`
 	EstimatedBundleFiles []string `json:"estimatedBundleFiles"`
-	TargetGitHubURL      string   `json:"targetGitHubUrl"`
-	TargetEmail          string   `json:"targetEmail"`
-	RedactionNote        string   `json:"redactionNote"`
+	TargetGitHubURL      string                 `json:"targetGitHubUrl"`
+	TargetEmail          string                 `json:"targetEmail"`
+	RedactionNote        string                 `json:"redactionNote"`
+	RedactionHits        applog.RedactionCounts `json:"redactionHits"`
 }
 
 // FeedbackSMTPConfig holds optional user-supplied SMTP credentials for direct email dispatch with full-log ZIP attachment.
@@ -219,6 +220,15 @@ func (s *Service) PreviewFeedbackBundle() Response[FeedbackPreview] {
 	if s.queue != nil {
 		taskCount = len(s.queue.List())
 	}
+	var hits applog.RedactionCounts
+	for _, e := range entries {
+		_, c1 := applog.RedactPrivacyData(e.Message)
+		hits.Add(c1)
+		if e.Detail != "" {
+			_, c2 := applog.RedactPrivacyData(e.Detail)
+			hits.Add(c2)
+		}
+	}
 
 	return okResp(FeedbackPreview{
 		AppLogFileCount:      len(appLogPaths),
@@ -231,7 +241,8 @@ func (s *Service) PreviewFeedbackBundle() Response[FeedbackPreview] {
 		EstimatedBundleFiles: bundleFiles,
 		TargetGitHubURL:      "https://github.com/" + FeedbackGitHubRepo + "/issues",
 		TargetEmail:          FeedbackDeveloperEmail,
-		RedactionNote:        "上传/打包前会自动将本机用户目录路径脱敏为 %USERPROFILE%，并将已知密码、Token、Keystore 凭据替换为 ***；发送前仍可检查日志包内容。",
+		RedactionNote:        "打包/上传前自动脱敏本机路径（%USERPROFILE%）、密码/Token、ro.serialno、IMEI/MEID、IP、Wi-Fi SSID 与邮箱。",
+		RedactionHits:        hits,
 	})
 }
 

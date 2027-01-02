@@ -63,10 +63,11 @@ type diagnosticRuntimeEnv struct {
 
 // DiagnosticBundlePreview describes the files that will be packaged into a diagnostic ZIP archive.
 type DiagnosticBundlePreview struct {
-	Files         []string `json:"files"`
-	EntryCount    int      `json:"entryCount"`
-	TaskCount     int      `json:"taskCount"`
-	RedactionNote string   `json:"redactionNote"`
+	Files         []string               `json:"files"`
+	EntryCount    int                    `json:"entryCount"`
+	TaskCount     int                    `json:"taskCount"`
+	RedactionNote string                 `json:"redactionNote"`
+	RedactionHits applog.RedactionCounts `json:"redactionHits"`
 }
 
 type pathReplacement struct {
@@ -185,7 +186,8 @@ func (r *diagnosticRedactor) redactText(input string) string {
 			out = strings.ReplaceAll(out, rule.from, rule.to)
 		}
 	}
-	return applog.RedactCredentials(out)
+	redacted, _ := applog.RedactPrivacyData(out)
+	return redacted
 }
 
 func replaceAllFold(s, old, replacement string) string {
@@ -239,14 +241,24 @@ func (s *Service) PreviewDiagnosticBundle(filter applog.Filter) Response[Diagnos
 	if runtime.GOOS == "windows" {
 		homePlaceholder = "%USERPROFILE%"
 	}
+	var hits applog.RedactionCounts
+	for _, e := range entries {
+		_, c1 := applog.RedactPrivacyData(e.Message)
+		hits.Add(c1)
+		if e.Detail != "" {
+			_, c2 := applog.RedactPrivacyData(e.Detail)
+			hits.Add(c2)
+		}
+	}
 	return okResp(DiagnosticBundlePreview{
 		Files:      files,
 		EntryCount: len(entries),
 		TaskCount:  taskCount,
 		RedactionNote: fmt.Sprintf(
-			"导出前会自动将用户主目录路径替换为 %s，并将数据/工程/日志目录脱敏为相对结构；分享前仍请检查并移除残留的私人固件文件名。",
+			"导出前自动脱敏主目录（%s）、凭据、设备序列号（ro.serialno）、IMEI/MEID、IP、Wi-Fi SSID 与邮箱。",
 			homePlaceholder,
 		),
+		RedactionHits: hits,
 	})
 }
 

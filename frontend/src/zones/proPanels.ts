@@ -753,3 +753,570 @@ export function bindSELinuxEnforcingEvents(app: OmniForgeApp, root: HTMLElement)
     if (merged) copyText(app, merged, 'Enforcing 切换 Diff');
   });
 }
+
+// REQ-05: VINTF / HAL Alignment Diff Card
+export function renderVintfAlignCard(app: OmniForgeApp): string {
+  if (!app.vintfPanelOpen) return '';
+  const rep = app.vintfAlignReport;
+  const plan = app.vintfPatchPlan;
+  const badgeFor = (st: string): string => {
+    if (st === 'matrix_required_missing') return '<span class="of-risk-pill of-risk-high">Matrix 必需缺失</span>';
+    if (st === 'version_diff') return '<span class="of-risk-pill of-risk-warn">版本差异</span>';
+    if (st === 'donor_only') return '<span class="of-badge of-badge-scheme">仅供体</span>';
+    if (st === 'base_only') return '<span class="of-badge of-badge-global">仅底包</span>';
+    return '<span class="of-badge of-badge-global">一致</span>';
+  };
+  return `
+    <div class="md3-card" id="mod-vintf-align" style="margin:10px 0;">
+      <div class="md3-card-header">
+        <div>
+          <h3 class="md3-card-title">VINTF / HAL 对齐 Diff</h3>
+          <p class="md3-card-desc">按 (interface, instance, version, format) 对齐 manifest & compatibility_matrix，仅改目标块并保留命名空间与属性顺序。</p>
+        </div>
+        <div class="of-super-controls">
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-vintf-action="scan" ${app.vintfBusy ? 'disabled' : ''}>${app.vintfBusy ? '扫描中…' : '扫描对齐'}</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-vintf-action="close">收起</button>
+        </div>
+      </div>
+
+      <div class="of-grid-2" style="gap:8px; margin-bottom:8px;">
+        <div style="display:flex; gap:6px;">
+          <input type="text" class="md3-input md3-mono" data-vintf-field="donorRoot" value="${esc(app.vintfDonorRoot)}" placeholder="供体已解包目录" style="flex:1;" />
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-vintf-pick="donor">选目录</button>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <input type="text" class="md3-input md3-mono" data-vintf-field="baseRoot" value="${esc(app.vintfBaseRoot)}" placeholder="底包/目标已解包目录" style="flex:1;" />
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-vintf-pick="base">选目录</button>
+        </div>
+        <input type="search" class="md3-input" data-vintf-field="fileFilter" value="${esc(app.vintfFileFilter)}" placeholder="按文件名过滤（如 manifest_oplus_aon.xml）" />
+        <input type="search" class="md3-input" data-vintf-field="ifaceFilter" value="${esc(app.vintfIfaceFilter)}" placeholder="按 interface 过滤（如 IAonService / audio）" />
+      </div>
+
+      ${
+        rep
+          ? `
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
+          <span class="of-badge of-badge-project">Matrix 缺失 ${rep.matrixMissingCount}</span>
+          <span class="of-badge of-badge-scheme">版本差异 ${rep.versionDiffCount}</span>
+          <span class="of-badge of-badge-scheme">仅供体 ${rep.donorOnlyCount}</span>
+          <span class="of-badge of-badge-global">仅底包 ${rep.baseOnlyCount}</span>
+          <span class="of-badge of-badge-global">一致 ${rep.matchedCount}</span>
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-vintf-action="preview" ${app.vintfBusy ? 'disabled' : ''}>预览最小 XML Diff</button>
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-vintf-action="apply" ${app.vintfBusy || !plan || !plan.files.length ? 'disabled' : ''}>写入并创建快照</button>
+        </div>
+        <div class="of-super-partitions" style="max-height:240px;">
+          <table class="of-table" style="font-size:12px;">
+            <thead>
+              <tr><th>状态</th><th>Interface / Instance</th><th>格式</th><th>供体 / 底包版本</th><th>来源文件</th><th style="width:104px;">处理</th></tr>
+            </thead>
+            <tbody>
+              ${rep.items
+                .slice(0, 150)
+                .map((it) => {
+                  const choice = app.vintfSelections[it.key] || 'ignore';
+                  const canTakeDonor = Boolean(it.donorRawBlock);
+                  return `
+                  <tr>
+                    <td>${badgeFor(it.status)}</td>
+                    <td class="md3-mono" style="font-size:11px;"><strong>${esc(it.interface)}</strong><div class="of-setting-sub">/${esc(it.instance)}</div></td>
+                    <td class="md3-mono">${esc(it.format || '—')}</td>
+                    <td class="md3-mono">${esc(it.donorVersion || '—')} / ${esc(it.baseVersion || '—')}</td>
+                    <td class="md3-mono of-setting-sub" style="font-size:11px;">${esc(it.baseFile || it.donorFile || it.matrixSourceFile || '—')}</td>
+                    <td>
+                      <select class="md3-input" style="height:26px; font-size:11px;" data-vintf-choice="${esc(it.key)}">
+                        <option value="ignore" ${choice === 'ignore' ? 'selected' : ''}>忽略</option>
+                        <option value="base" ${choice === 'base' ? 'selected' : ''}>取底包</option>
+                        ${canTakeDonor ? `<option value="donor" ${choice === 'donor' ? 'selected' : ''}>取供体</option>` : ''}
+                      </select>
+                    </td>
+                  </tr>`;
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `
+          : `<div class="of-setting-sub">指定供体与底包工作树目录后点击「扫描对齐」。</div>`
+      }
+
+      ${
+        plan
+          ? `
+        <div style="margin-top:8px; padding:8px 10px; border-radius:8px; border:1px solid var(--md-sys-color-outline-variant);">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
+            <strong>${plan.applied ? `已写入 ${plan.files.length} 个文件（快照 ${esc(plan.snapshotId || '—')}）` : `最小 XML Diff 预览（${plan.files.length} 个文件）`}</strong>
+            <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-vintf-action="copy-diff">复制 Diff</button>
+          </div>
+          <pre class="of-diff-box" style="max-height:180px;">${esc(plan.combinedDiff || '无变更')}</pre>
+        </div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+export function bindVintfAlignEvents(app: OmniForgeApp, root: HTMLElement): void {
+  root.querySelector('[data-vintf-action="close"]')?.addEventListener('click', () => {
+    app.vintfPanelOpen = false;
+    app.render();
+  });
+  root.querySelectorAll<HTMLInputElement>('[data-vintf-field]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const k = inp.dataset.vintfField;
+      if (k === 'donorRoot') app.vintfDonorRoot = inp.value;
+      else if (k === 'baseRoot') app.vintfBaseRoot = inp.value;
+      else if (k === 'fileFilter') app.vintfFileFilter = inp.value;
+      else if (k === 'ifaceFilter') app.vintfIfaceFilter = inp.value;
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-vintf-pick]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const which = btn.dataset.vintfPick;
+      const picked = await Backend.pickDirectoryDialog(
+        which === 'donor' ? '选择供体工作树' : '选择底包/目标工作树',
+        '',
+      );
+      if (!picked.ok || !picked.data) return;
+      if (which === 'donor') app.vintfDonorRoot = picked.data;
+      else app.vintfBaseRoot = picked.data;
+      app.render();
+    });
+  });
+  root.querySelector('[data-vintf-action="scan"]')?.addEventListener('click', async () => {
+    app.vintfBusy = true;
+    app.vintfPatchPlan = null;
+    app.render();
+    try {
+      const res = await Backend.alignPortingVintf(
+        app.vintfDonorRoot.trim(),
+        app.vintfBaseRoot.trim(),
+        app.vintfFileFilter.trim(),
+        app.vintfIfaceFilter.trim(),
+      );
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.vintfAlignReport = res.data;
+    } finally {
+      app.vintfBusy = false;
+      app.render();
+    }
+  });
+  root.querySelectorAll<HTMLSelectElement>('[data-vintf-choice]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const key = sel.dataset.vintfChoice!;
+      const v = sel.value === 'donor' || sel.value === 'base' ? sel.value : 'ignore';
+      app.vintfSelections[key] = v;
+      app.vintfPatchPlan = null;
+    });
+  });
+  const buildSelections = () =>
+    Object.entries(app.vintfSelections)
+      .filter(([, choice]) => choice !== 'ignore')
+      .map(([key, choice]) => ({ key, choice }));
+
+  root.querySelector('[data-vintf-action="preview"]')?.addEventListener('click', async () => {
+    const res = await Backend.previewPortingVintfPatch(
+      app.vintfDonorRoot.trim(),
+      app.vintfBaseRoot.trim(),
+      buildSelections(),
+    );
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    app.vintfPatchPlan = res.data;
+    app.render();
+  });
+  root.querySelector('[data-vintf-action="apply"]')?.addEventListener('click', async () => {
+    const board = app.getActivePortingBoard();
+    const res = await Backend.applyPortingVintfPatch(
+      board?.id || 'manual',
+      'vintf_align',
+      app.vintfDonorRoot.trim(),
+      app.vintfBaseRoot.trim(),
+      buildSelections(),
+    );
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    app.vintfPatchPlan = res.data;
+    app.showNotice(`VINTF 对齐已写入 ${res.data.files.length} 个文件（快照 ${res.data.snapshotId || '—'}）`);
+    app.render();
+  });
+  root.querySelector('[data-vintf-action="copy-diff"]')?.addEventListener('click', () => {
+    if (app.vintfPatchPlan?.combinedDiff) copyText(app, app.vintfPatchPlan.combinedDiff, 'VINTF XML Diff');
+  });
+}
+
+// REQ-06: Read-Only Symptom-Fix Knowledge Index (collapsed by default; never auto-pops)
+export function renderKnowledgeBaseCollapsible(app: OmniForgeApp): string {
+  const items = app.kbResult?.items ?? [];
+  return `
+    <details class="md3-card" id="mod-knowledge-base" style="margin:10px 0;" ${app.kbOpen ? 'open' : ''}>
+      <summary style="cursor:pointer; font-weight:600; font-size:13.5px; display:flex; align-items:center; justify-content:space-between; gap:8px;" data-kb-summary>
+        <span>症状-修法检索库（只读索引 · 默认折叠）</span>
+        <span class="of-setting-sub">prop 键 / 文件路径 / 日志关键字 / 症状词</span>
+      </summary>
+      <div style="margin-top:10px;">
+        <div class="of-super-controls" style="margin-bottom:8px;">
+          <input type="search" class="md3-input md3-mono" style="flex:1; min-width:220px;" data-kb-query value="${esc(app.kbQuery)}" placeholder="输入 ro.product.mod_device / audio_policy_configuration.xml / bootprof / 5G-A …" />
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-kb-action="search">检索</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-kb-action="show-all">列出全部</button>
+        </div>
+        ${
+          items.length
+            ? `<div style="display:flex; flex-direction:column; gap:8px; max-height:300px; overflow:auto;">
+                ${items
+                  .map(
+                    (it) => `
+                  <div style="padding:8px 10px; border-radius:8px; border:1px solid var(--md-sys-color-outline-variant); background:var(--md-sys-color-surface-container-low); font-size:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <div>
+                        <strong>${esc(it.symptom)}</strong>
+                        <span class="of-badge of-badge-global" style="margin-left:6px;">${esc(it.area)}</span>
+                        <span class="of-badge ${it.confidence === 'verified' ? 'of-badge-global' : 'of-badge-project'}">${esc(it.confidence)}</span>
+                      </div>
+                      <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-kb-copy-md="${esc(it.id)}">复制 Markdown</button>
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">
+                      ${it.checks
+                        .map(
+                          (ck) =>
+                            `<button type="button" class="of-chip md3-mono" style="height:24px; font-size:11px;" data-kb-locate-kind="${esc(ck.kind)}" data-kb-locate-val="${esc(ck.value)}" title="点击复制或定位到检查项">[${esc(ck.kind)}] ${esc(ck.value)}</button>`,
+                        )
+                        .join('')}
+                    </div>
+                    <ul style="margin:6px 0 0; padding-left:18px; color:var(--md-sys-color-on-surface-variant);">
+                      ${it.fixes.map((fx) => `<li>${esc(fx)}</li>`).join('')}
+                    </ul>
+                  </div>`,
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="of-setting-sub">输入关键词后按回车或点击「检索」。</div>`
+        }
+      </div>
+    </details>
+  `;
+}
+
+export function bindKnowledgeBaseEvents(app: OmniForgeApp, root: HTMLElement): void {
+  const detailsEl = root.querySelector<HTMLDetailsElement>('#mod-knowledge-base');
+  detailsEl?.addEventListener('toggle', () => {
+    app.kbOpen = detailsEl.open;
+    if (detailsEl.open && !app.kbResult) {
+      void Backend.searchKnowledgeBase(app.kbQuery).then((res) => {
+        if (res.ok && res.data) {
+          app.kbResult = res.data;
+          app.render();
+        }
+      });
+    }
+  });
+  const runSearch = async (q: string) => {
+    app.kbQuery = q;
+    app.kbOpen = true;
+    const res = await Backend.searchKnowledgeBase(q);
+    if (res.ok && res.data) {
+      app.kbResult = res.data;
+      app.render();
+    }
+  };
+  const inp = root.querySelector<HTMLInputElement>('[data-kb-query]');
+  inp?.addEventListener('input', () => {
+    app.kbQuery = inp.value;
+  });
+  inp?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      void runSearch(inp.value);
+    }
+  });
+  root.querySelector('[data-kb-action="search"]')?.addEventListener('click', () => {
+    void runSearch(app.kbQuery);
+  });
+  root.querySelector('[data-kb-action="show-all"]')?.addEventListener('click', () => {
+    void runSearch('');
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-kb-copy-md]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.kbCopyMd;
+      const entry = (app.kbResult?.items ?? []).find((x) => x.id === id);
+      if (entry?.markdown) copyText(app, entry.markdown, entry.id);
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-kb-locate-val]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.kbLocateKind || '';
+      const val = btn.dataset.kbLocateVal || '';
+      if (kind === 'prop') {
+        app.propChainFilter = val;
+        copyText(app, val, val);
+        void app.jumpToFeatureById('prop-override-chain');
+      } else {
+        copyText(app, val, val);
+      }
+    });
+  });
+}
+
+// REQ-09: Structured Release Notes Card (non-blocking pre-export checklist + Markdown/JSON)
+export function renderStructuredReleaseNotesCard(app: OmniForgeApp): string {
+  if (!app.releaseNotesProOpen) return '';
+  const d = app.releaseNotesDraft ?? {
+    donorVersion: '',
+    targetVersion: '',
+    baseVersion: '',
+    flashCommands: [],
+    wipeData: '',
+    selinuxStatus: 'unknown' as const,
+    knownIssues: [],
+    wontFix: [],
+    rollbackSteps: [],
+    changelog: [],
+    artifactSha256: {},
+  };
+  const bundle = app.releaseNotesBundle;
+  return `
+    <div class="md3-card" id="mod-release-notes-pro" style="margin:10px 0;">
+      <div class="md3-card-header">
+        <div>
+          <h3 class="md3-card-title">结构化发布说明</h3>
+          <p class="md3-card-desc">缺失项仅在检查清单标为 [缺失]（可跳过，不阻断导出）；自动剥离本地路径并导出 Markdown + JSON。</p>
+        </div>
+        <div class="of-super-controls">
+          <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-rnpro-action="autofill">从看板 / 预检自动填充</button>
+          <button type="button" class="md3-btn md3-btn-filled md3-btn-sm" data-rnpro-action="export">生成 Markdown + JSON</button>
+          <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-rnpro-action="close">收起</button>
+        </div>
+      </div>
+
+      <div class="of-grid-2" style="gap:8px;">
+        <label class="of-param-field"><strong>供体版本</strong><input type="text" class="md3-input" data-rnpro-field="donorVersion" value="${esc(d.donorVersion)}" /></label>
+        <label class="of-param-field"><strong>目标版本</strong><input type="text" class="md3-input" data-rnpro-field="targetVersion" value="${esc(d.targetVersion)}" /></label>
+        <label class="of-param-field"><strong>底包版本</strong><input type="text" class="md3-input" data-rnpro-field="baseVersion" value="${esc(d.baseVersion)}" /></label>
+        <div style="display:flex; gap:8px;">
+          <label class="of-param-field" style="flex:1;"><strong>是否清数据</strong>
+            <select class="md3-input" data-rnpro-field="wipeData">
+              <option value="" ${!d.wipeData ? 'selected' : ''}>未填</option>
+              <option value="required" ${d.wipeData === 'required' ? 'selected' : ''}>必须清数据</option>
+              <option value="optional" ${d.wipeData === 'optional' ? 'selected' : ''}>建议清数据</option>
+              <option value="not_required" ${d.wipeData === 'not_required' ? 'selected' : ''}>无需清数据</option>
+            </select>
+          </label>
+          <label class="of-param-field" style="flex:1;"><strong>SELinux 状态</strong>
+            <select class="md3-input" data-rnpro-field="selinuxStatus">
+              <option value="unknown" ${d.selinuxStatus === 'unknown' ? 'selected' : ''}>unknown</option>
+              <option value="enforcing" ${d.selinuxStatus === 'enforcing' ? 'selected' : ''}>enforcing</option>
+              <option value="permissive" ${d.selinuxStatus === 'permissive' ? 'selected' : ''}>permissive</option>
+            </select>
+          </label>
+        </div>
+        <label class="of-param-field"><strong>刷法命令（每行一条）</strong><textarea class="md3-input md3-mono" rows="3" data-rnpro-field="flashCommands">${esc(d.flashCommands.join('\n'))}</textarea></label>
+        <label class="of-param-field"><strong>回退 / 救砖方法（每行一条）</strong><textarea class="md3-input" rows="3" data-rnpro-field="rollbackSteps">${esc(d.rollbackSteps.join('\n'))}</textarea></label>
+        <label class="of-param-field"><strong>已知问题（每行一条）</strong><textarea class="md3-input" rows="2" data-rnpro-field="knownIssues">${esc(d.knownIssues.join('\n'))}</textarea></label>
+        <label class="of-param-field"><strong>不修项（每行一条）</strong><textarea class="md3-input" rows="2" data-rnpro-field="wontFix">${esc(d.wontFix.join('\n'))}</textarea></label>
+        <label class="of-param-field" style="grid-column:1 / -1;"><strong>更新记录（每行一条）</strong><textarea class="md3-input" rows="2" data-rnpro-field="changelog">${esc(d.changelog.join('\n'))}</textarea></label>
+      </div>
+
+      ${
+        bundle
+          ? `
+        <div style="margin-top:10px; padding:8px 10px; border-radius:8px; border:1px solid var(--md-sys-color-outline-variant);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+            <div>
+              <strong>导出前检查清单（非阻断）</strong>
+              <span class="of-badge ${bundle.audit.missingCount === 0 ? 'of-badge-global' : 'of-badge-scheme'}" style="margin-left:6px;">
+                ${bundle.audit.missingCount === 0 ? '全部字段齐备' : `缺失 ${bundle.audit.missingCount} 项（可跳过）`}
+              </span>
+            </div>
+            <div class="of-super-controls">
+              <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-rnpro-action="copy-md">复制 Markdown</button>
+              <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-rnpro-action="copy-json">复制 JSON</button>
+            </div>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+            ${bundle.audit.items
+              .map(
+                (it) =>
+                  `<button type="button" class="of-chip" style="height:24px; font-size:11px;" data-rnpro-jump-card="${esc(it.jumpCardType || '')}">${it.status === 'missing' ? '[缺失] ' : '✓ '}${esc(it.label)}</button>`,
+              )
+              .join('')}
+          </div>
+          <div class="of-grid-2" style="gap:8px;">
+            <textarea class="md3-input md3-mono" rows="7" readonly style="font-size:11px;">${esc(bundle.markdown)}</textarea>
+            <textarea class="md3-input md3-mono" rows="7" readonly style="font-size:11px;">${esc(bundle.json)}</textarea>
+          </div>
+        </div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+export function bindStructuredReleaseNotesEvents(app: OmniForgeApp, root: HTMLElement): void {
+  const ensureDraft = () => {
+    if (!app.releaseNotesDraft) {
+      app.releaseNotesDraft = {
+        donorVersion: '',
+        targetVersion: '',
+        baseVersion: '',
+        flashCommands: [],
+        wipeData: '',
+        selinuxStatus: 'unknown',
+        knownIssues: [],
+        wontFix: [],
+        rollbackSteps: [],
+        changelog: [],
+        artifactSha256: {},
+      };
+    }
+    return app.releaseNotesDraft;
+  };
+  root.querySelector('[data-rnpro-action="close"]')?.addEventListener('click', () => {
+    app.releaseNotesProOpen = false;
+    app.render();
+  });
+  root
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[data-rnpro-field]')
+    .forEach((el) => {
+      const handler = () => {
+        const d = ensureDraft();
+        const k = el.dataset.rnproField!;
+        const splitLines = (v: string) =>
+          v
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+        if (k === 'donorVersion') d.donorVersion = el.value;
+        else if (k === 'targetVersion') d.targetVersion = el.value;
+        else if (k === 'baseVersion') d.baseVersion = el.value;
+        else if (k === 'wipeData') d.wipeData = el.value;
+        else if (k === 'selinuxStatus') {
+          d.selinuxStatus = el.value === 'enforcing' || el.value === 'permissive' ? el.value : 'unknown';
+        } else if (k === 'flashCommands') d.flashCommands = splitLines(el.value);
+        else if (k === 'knownIssues') d.knownIssues = splitLines(el.value);
+        else if (k === 'wontFix') d.wontFix = splitLines(el.value);
+        else if (k === 'rollbackSteps') d.rollbackSteps = splitLines(el.value);
+        else if (k === 'changelog') d.changelog = splitLines(el.value);
+      };
+      el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
+    });
+  root.querySelector('[data-rnpro-action="autofill"]')?.addEventListener('click', async () => {
+    const board = app.getActivePortingBoard();
+    const res = await Backend.autofillStructuredReleaseNotes(board?.id || '', app.unpackOutputRoot || '');
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    app.releaseNotesDraft = res.data;
+    const exp = await Backend.exportStructuredReleaseNotes(res.data);
+    if (exp.ok) app.releaseNotesBundle = exp.data;
+    app.render();
+  });
+  root.querySelector('[data-rnpro-action="export"]')?.addEventListener('click', async () => {
+    const res = await Backend.exportStructuredReleaseNotes(ensureDraft());
+    if (!res.ok) {
+      if (res.error) app.showError(res.error);
+      return;
+    }
+    app.releaseNotesBundle = res.data;
+    app.render();
+  });
+  root.querySelector('[data-rnpro-action="copy-md"]')?.addEventListener('click', () => {
+    if (app.releaseNotesBundle?.markdown) copyText(app, app.releaseNotesBundle.markdown, '发布说明 Markdown');
+  });
+  root.querySelector('[data-rnpro-action="copy-json"]')?.addEventListener('click', () => {
+    if (app.releaseNotesBundle?.json) copyText(app, app.releaseNotesBundle.json, '发布说明 JSON');
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-rnpro-jump-card]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cardType = btn.dataset.rnproJumpCard;
+      const board = app.getActivePortingBoard();
+      if (!board || !cardType) return;
+      const found = board.cards.find((c) => c.type === cardType);
+      if (found) {
+        app.portingSelectedCardId = found.id;
+        app.render();
+      }
+    });
+  });
+}
+
+// REQ-08: Structured run_command Confirmation Modal (replaces window.confirm)
+export function renderSchemeCommandConfirmModalHtml(app: OmniForgeApp): string {
+  const modal = app.pendingCmdConfirmModal;
+  if (!modal) return '';
+  const insp = modal.inspection;
+  const srcLabel = insp.source === 'builtin' ? '内置' : insp.source === 'imported' ? '外部导入' : '用户自建';
+  return `
+    <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="cmd-confirm-title">
+      <div class="md3-dialog" style="max-width:760px; width:min(94vw, 760px);">
+        <div class="of-modal-head">
+          <div>
+            <h3 id="cmd-confirm-title" style="margin:0;">${esc(modal.title)}</h3>
+            <div class="of-setting-sub md3-mono" style="margin-top:2px;">
+              来源：<span class="of-badge ${insp.source === 'imported' ? 'of-badge-project' : 'of-badge-scheme'}">${esc(srcLabel)}</span>
+              · 方案哈希 <code>${esc(insp.schemeHash)}</code> · 同会话内同一命令哈希不再重复弹窗
+            </div>
+          </div>
+          <button type="button" class="of-icon-btn" data-cmdconfirm-action="cancel" aria-label="取消">✕</button>
+        </div>
+        <div class="of-super-partitions" style="max-height:320px; margin:10px 0;">
+          <table class="of-table" style="font-size:12px;">
+            <thead>
+              <tr><th>#</th><th>命令与参数</th><th>示例展开</th><th>引用变量 / 工作目录</th><th>哈希</th></tr>
+            </thead>
+            <tbody>
+              ${insp.commands
+                .map(
+                  (c, idx) => `
+                <tr>
+                  <td class="md3-mono">${idx + 1}</td>
+                  <td class="md3-mono" style="word-break:break-all;">${esc([c.cmd, ...(c.args ?? [])].join(' '))}</td>
+                  <td class="md3-mono of-setting-sub" style="word-break:break-all;">${esc(c.expandedExample)}</td>
+                  <td class="md3-mono of-setting-sub" style="font-size:11px;">
+                    ${c.varsUsed?.length ? `变量：${esc(c.varsUsed.join(', '))}<br>` : ''}
+                    ${c.workDir ? `目录：${esc(c.workDir)}` : '默认目录'}
+                  </td>
+                  <td class="md3-mono">${esc(c.hash)}</td>
+                </tr>`,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="md3-dialog-actions">
+          <button type="button" class="md3-btn md3-btn-outlined" data-cmdconfirm-action="cancel">取消</button>
+          <button type="button" class="md3-btn md3-btn-filled" data-cmdconfirm-action="approve">确认并执行（本会话记住）</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function bindSchemeCommandConfirmModalEvents(app: OmniForgeApp, root: HTMLElement): void {
+  const modal = app.pendingCmdConfirmModal;
+  if (!modal) return;
+  root.querySelectorAll('[data-cmdconfirm-action="cancel"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      app.pendingCmdConfirmModal = null;
+      app.showNotice('已取消执行包含外部命令（run_command）的方案。');
+      app.render();
+    });
+  });
+  root.querySelector('[data-cmdconfirm-action="approve"]')?.addEventListener('click', async () => {
+    const active = app.pendingCmdConfirmModal;
+    if (!active) return;
+    const hashes = active.inspection.commands.map((c) => c.hash);
+    for (const h of hashes) {
+      app.approvedRunCommandPairs.add(`${active.inspection.schemeHash}:${h}`);
+    }
+    app.pendingCmdConfirmModal = null;
+    app.render();
+    await active.onConfirm(hashes);
+  });
+}

@@ -82,6 +82,8 @@ type Meta struct {
 	Author                string `yaml:"author,omitempty" json:"author"`
 	Description           string `yaml:"description,omitempty" json:"description"`
 	Version               string `yaml:"version,omitempty" json:"version,omitempty"`
+	Source                string `yaml:"source,omitempty" json:"source,omitempty"`          // builtin | user | imported
+	SourceHash            string `yaml:"source_hash,omitempty" json:"sourceHash,omitempty"` // SHA-256 of imported YAML
 	DerivedFromBuiltin    string `yaml:"derived_from_builtin,omitempty" json:"derivedFromBuiltin,omitempty"`
 	DerivedBuiltinVersion string `yaml:"derived_builtin_version,omitempty" json:"derivedBuiltinVersion,omitempty"`
 }
@@ -129,6 +131,8 @@ type Entry struct {
 	Builtin                bool     `json:"builtin"`
 	ReadOnly               bool     `json:"readOnly"`
 	Active                 bool     `json:"active"`
+	Source                 string   `json:"source"`     // builtin | user | imported
+	SourceHash             string   `json:"sourceHash"` // SHA-256 hex of raw YAML
 	Path                   string   `json:"path"`
 	BuiltinUpdateAvailable bool     `json:"builtinUpdateAvailable,omitempty"`
 	LatestBuiltinVersion   string   `json:"latestBuiltinVersion,omitempty"`
