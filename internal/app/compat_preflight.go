@@ -32,10 +32,13 @@ func (s *Service) RunPortingCompatPreflight(donorPath, basePath string) Response
 
 // RunBoardCompatPreflight runs REQ-02 preflight using the active donor & base input cards of a porting board.
 func (s *Service) RunBoardCompatPreflight(boardID string) Response[porting.CompatPreflightReport] {
+	s.workspaceMu.RLock()
 	if s.portingStore == nil {
+		s.workspaceMu.RUnlock()
 		return errResp[porting.CompatPreflightReport](s.logger, "compat", apperr.New(apperr.CodeInternalError, "移植看板存储未初始化。", ""))
 	}
 	board, err := s.portingStore.Get(boardID)
+	s.workspaceMu.RUnlock()
 	if err != nil {
 		return errResp[porting.CompatPreflightReport](s.logger, "compat", err)
 	}

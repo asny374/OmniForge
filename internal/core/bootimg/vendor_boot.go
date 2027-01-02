@@ -863,37 +863,22 @@ func UnpackVendorBootToDir(srcPath, outDir string) (VendorBootUnpackResult, erro
 	return res, nil
 }
 
-// RepackVendorBootFromDir repacks an unpacked vendor_boot v3/v4 directory into outDir,
-// syncing edited cmdline, bootconfig, and ramdisk files (including patched fstab.*),
-// verifying the result with ParseVendorBootFile and publishing via atomic os.Rename.
-func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOptions) (VendorBootRepackResult, error) {
+// assembleVendorBootFromDir loads vendor-boot-meta.json, safely resolves every sub-path inside workDir,
+// encodes current on-disk ramdisk(s), DTB, and bootconfig, and builds the exact in-memory image bytes.
+func assembleVendorBootFromDir(workDir string, opts VendorBootRepackOptions) (*ParsedVendorBoot, VendorBootMeta, []byte, error) {
 	cleanWork := filepath.Clean(workDir)
 	metaRaw, err := os.ReadFile(filepath.Join(cleanWork, VendorBootMetaFileName))
 	if err != nil {
-		return VendorBootRepackResult{}, apperr.Wrap(apperr.CodeContextMissing, "目录中缺少 vendor-boot-meta.json，请选择有效的 vendor_boot 解包目录。", cleanWork, err)
+		return nil, VendorBootMeta{}, nil, apperr.Wrap(apperr.CodeContextMissing, "目录中缺少 vendor-boot-meta.json，请选择有效的 vendor_boot 解包目录。", cleanWork, err)
 	}
 	var meta VendorBootMeta
 	if err := json.Unmarshal(metaRaw, &meta); err != nil || meta.SchemaVersion != 1 {
-		return VendorBootRepackResult{}, apperr.Wrap(apperr.CodeConfigParseFailed, "vendor-boot-meta.json 格式无效。", cleanWork, err)
+		return nil, VendorBootMeta{}, nil, apperr.Wrap(apperr.CodeConfigParseFailed, "vendor-boot-meta.json 格式无效。", cleanWork, err)
 	}
-
-	cleanOutDir := filepath.Clean(outDir)
-	if err := os.MkdirAll(cleanOutDir, 0o755); err != nil {
-		return VendorBootRepackResult{}, apperr.Wrap(apperr.CodeImageRepackFailed, "无法创建 vendor_boot 输出目录。", cleanOutDir, err)
-	}
-
-	outName := strings.TrimSpace(opts.OutputName)
-	if outName == "" {
-		outName = "vendor_boot-repacked.img"
-	}
-	if err := validateSingleOutputFilename(outName); err != nil {
-		return VendorBootRepackResult{}, err
-	}
-	finalPath := filepath.Join(cleanOutDir, outName)
 
 	absWork, err := filepath.Abs(cleanWork)
 	if err != nil {
-		return VendorBootRepackResult{}, apperr.Wrap(apperr.CodeInvalidPath, "无法解析 vendor_boot 工作目录路径。", cleanWork, err)
+		return nil, VendorBootMeta{}, nil, apperr.Wrap(apperr.CodeInvalidPath, "无法解析 vendor_boot 工作目录路径。", cleanWork, err)
 	}
 	realWork, _ := filepath.EvalSymlinks(absWork)
 	resolveWorkSubpath := func(rawRel string) (string, error) {
@@ -938,7 +923,7 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 
 	dtb, err := readOpt("dtb")
 	if err != nil {
-		return VendorBootRepackResult{}, err
+		return nil, VendorBootMeta{}, nil, err
 	}
 
 	var bootconfig []byte
@@ -948,7 +933,7 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 		} else {
 			bcFile, bcErr := readOpt(VendorBootconfigFileName)
 			if bcErr != nil {
-				return VendorBootRepackResult{}, bcErr
+				return nil, VendorBootMeta{}, nil, bcErr
 			}
 			bootconfig = bcFile
 		}
@@ -995,55 +980,93 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 			if frag.Extracted && frag.ExtractedDir != "" && frag.ManifestFile != "" {
 				fragDir, dErr := resolveWorkSubpath(frag.ExtractedDir)
 				if dErr != nil {
-					return VendorBootRepackResult{}, dErr
+					return nil, VendorBootMeta{}, nil, dErr
 				}
 				fragMan, mErr := resolveWorkSubpath(frag.ManifestFile)
 				if mErr != nil {
-					return VendorBootRepackResult{}, mErr
+					return nil, VendorBootMeta{}, nil, mErr
 				}
 				entries, cErr := collectCPIOEntriesFromDir(fragDir, fragMan)
 				if cErr != nil {
-					return VendorBootRepackResult{}, cErr
+					return nil, VendorBootMeta{}, nil, cErr
 				}
 				fragBytes, err = EncodeRamdiskEntries(entries, pickFmt(frag.Format))
 				if err != nil {
-					return VendorBootRepackResult{}, err
+					return nil, VendorBootMeta{}, nil, err
 				}
 			} else if frag.RawFile != "" {
 				fragBytes, err = readOpt(frag.RawFile)
 				if err != nil {
-					return VendorBootRepackResult{}, err
+					return nil, VendorBootMeta{}, nil, err
 				}
 			}
+			frag.Size = uint32(len(fragBytes))
 			pv.VendorRamdiskTable[i] = frag
 			pv.Fragments[i] = fragBytes
 		}
 	} else {
 		if meta.RamdiskExtracted {
-			entries, cErr := collectCPIOEntriesFromDir(
-				filepath.Join(cleanWork, VendorRamdiskDirName),
-				filepath.Join(cleanWork, VendorRamdiskManifestName),
-			)
+			ramDir, dErr := resolveWorkSubpath(VendorRamdiskDirName)
+			if dErr != nil {
+				return nil, VendorBootMeta{}, nil, dErr
+			}
+			ramMan, mErr := resolveWorkSubpath(VendorRamdiskManifestName)
+			if mErr != nil {
+				return nil, VendorBootMeta{}, nil, mErr
+			}
+			entries, cErr := collectCPIOEntriesFromDir(ramDir, ramMan)
 			if cErr != nil {
-				return VendorBootRepackResult{}, cErr
+				return nil, VendorBootMeta{}, nil, cErr
 			}
 			pv.VendorRamdisk, err = EncodeRamdiskEntries(entries, pickFmt(meta.Info.RamdiskFormat))
 			if err != nil {
-				return VendorBootRepackResult{}, err
+				return nil, VendorBootMeta{}, nil, err
 			}
 		} else {
 			pv.VendorRamdisk, err = readOpt("vendor_ramdisk.raw")
 			if err != nil {
-				return VendorBootRepackResult{}, err
+				return nil, VendorBootMeta{}, nil, err
 			}
 		}
 	}
 
+	budgetLimit := opts.MaxPartitionBytes
+	if budgetLimit <= 0 {
+		budgetLimit = meta.Info.FileSize
+	}
 	var padSize int64
-	if opts.PadToOriginal && meta.Info.FileSize > 0 {
-		padSize = meta.Info.FileSize
+	if opts.PadToOriginal && budgetLimit > 0 {
+		padSize = budgetLimit
 	}
 	built, err := pv.Build(padSize)
+	if err != nil {
+		return nil, VendorBootMeta{}, nil, err
+	}
+	return pv, meta, built, nil
+}
+
+// RepackVendorBootFromDir repacks an unpacked vendor_boot v3/v4 directory into outDir,
+// syncing edited cmdline, bootconfig, and ramdisk files (including patched fstab.*),
+// verifying the result with ParseVendorBootFile and publishing via atomic os.Rename.
+func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOptions) (VendorBootRepackResult, error) {
+	cleanOutDir := filepath.Clean(outDir)
+	if err := os.MkdirAll(cleanOutDir, 0o755); err != nil {
+		return VendorBootRepackResult{}, apperr.Wrap(apperr.CodeImageRepackFailed, "无法创建 vendor_boot 输出目录。", cleanOutDir, err)
+	}
+
+	outName := strings.TrimSpace(opts.OutputName)
+	if outName == "" {
+		outName = "vendor_boot-repacked.img"
+	}
+	if err := validateSingleOutputFilename(outName); err != nil {
+		return VendorBootRepackResult{}, err
+	}
+	finalPath := filepath.Join(cleanOutDir, outName)
+
+	// Build unpadded first to accurately check real footprint against budgetLimit even when PadToOriginal is set.
+	unpaddedOpts := opts
+	unpaddedOpts.PadToOriginal = false
+	pv, meta, unpaddedBuilt, err := assembleVendorBootFromDir(workDir, unpaddedOpts)
 	if err != nil {
 		return VendorBootRepackResult{}, err
 	}
@@ -1052,13 +1075,23 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 	if budgetLimit <= 0 {
 		budgetLimit = meta.Info.FileSize
 	}
-	if opts.BlockOnOverflow && budgetLimit > 0 && int64(len(built)) > budgetLimit {
-		overflow := int64(len(built)) - budgetLimit
+	if opts.BlockOnOverflow && budgetLimit > 0 && int64(len(unpaddedBuilt)) > budgetLimit {
+		overflow := int64(len(unpaddedBuilt)) - budgetLimit
 		return VendorBootRepackResult{}, apperr.New(
 			apperr.CodeBlocked,
-			fmt.Sprintf("vendor_boot 打包体积超出分区上限：当前 %d 字节，上限 %d 字节，超出 %d 字节，已拦截打包。", len(built), budgetLimit, overflow),
-			fmt.Sprintf("current=%d limit=%d overflow=%d", len(built), budgetLimit, overflow),
+			fmt.Sprintf("vendor_boot 打包体积超出分区上限：当前 %d 字节，上限 %d 字节，超出 %d 字节，已拦截打包。", len(unpaddedBuilt), budgetLimit, overflow),
+			fmt.Sprintf("current=%d limit=%d overflow=%d", len(unpaddedBuilt), budgetLimit, overflow),
 		)
+	}
+
+	built := unpaddedBuilt
+	var padSize int64
+	if opts.PadToOriginal && budgetLimit > 0 && int64(len(unpaddedBuilt)) <= budgetLimit {
+		padSize = budgetLimit
+		built, err = pv.Build(padSize)
+		if err != nil {
+			return VendorBootRepackResult{}, err
+		}
 	}
 
 	tmpFile, err := os.CreateTemp(cleanOutDir, ".vendor-boot-repack-*.tmp")
@@ -1099,10 +1132,10 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 	origBytes := meta.Info.FileSize
 	var overflowBytes int64
 	var warnings []string
-	if origBytes > 0 && verified.Info.FileSize > origBytes {
-		overflowBytes = verified.Info.FileSize - origBytes
-		warnings = append(warnings, fmt.Sprintf("重打包 vendor_boot 体积（%d 字节，其中 vendor_ramdisk=%d 字节）超出原镜像大小（%d 字节），超出 %d 字节，请精简 ramdisk 后再刷入。",
-			verified.Info.FileSize, ramdiskTotal, origBytes, overflowBytes))
+	if budgetLimit > 0 && int64(len(unpaddedBuilt)) > budgetLimit {
+		overflowBytes = int64(len(unpaddedBuilt)) - budgetLimit
+		warnings = append(warnings, fmt.Sprintf("重打包 vendor_boot 体积（%d 字节，其中 vendor_ramdisk=%d 字节）超出分区预算上限（%d 字节），超出 %d 字节，请精简 ramdisk 后再刷入。",
+			len(unpaddedBuilt), ramdiskTotal, budgetLimit, overflowBytes))
 	}
 	return VendorBootRepackResult{
 		ImagePath:          finalPath,
@@ -1121,17 +1154,14 @@ func RepackVendorBootFromDir(workDir, outDir string, opts VendorBootRepackOption
 	}, nil
 }
 
-// InspectVendorBootBudget parses vendor-boot-meta.json and calculates current ramdisk/image size
-// against partition budget limit (overrideLimitBytes if >0, else original image size) (REQ-07).
+// InspectVendorBootBudget assembles the current on-disk v3/v4 vendor_boot contents in memory
+// (CPIO + compression + live DTB + bootconfig + exact page alignment) and checks against
+// partition budget limit (overrideLimitBytes if >0, else original image size) (REQ-07).
 func InspectVendorBootBudget(workDir string, overrideLimitBytes int64) (VendorBootBudgetReport, error) {
 	cleanWork := filepath.Clean(workDir)
-	metaRaw, err := os.ReadFile(filepath.Join(cleanWork, VendorBootMetaFileName))
+	pv, meta, built, err := assembleVendorBootFromDir(cleanWork, VendorBootRepackOptions{PadToOriginal: false})
 	if err != nil {
-		return VendorBootBudgetReport{}, apperr.Wrap(apperr.CodeContextMissing, "目录中缺少 vendor-boot-meta.json。", cleanWork, err)
-	}
-	var meta VendorBootMeta
-	if err := json.Unmarshal(metaRaw, &meta); err != nil || meta.SchemaVersion != 1 {
-		return VendorBootBudgetReport{}, apperr.Wrap(apperr.CodeConfigParseFailed, "vendor-boot-meta.json 格式无效。", cleanWork, err)
+		return VendorBootBudgetReport{}, err
 	}
 
 	limit := overrideLimitBytes
@@ -1141,33 +1171,19 @@ func InspectVendorBootBudget(workDir string, overrideLimitBytes int64) (VendorBo
 		limitSource = "original_image"
 	}
 
-	var ramdiskEst int64
-	frags := make([]VendorRamdiskEntryInfo, len(meta.Fragments))
-	copy(frags, meta.Fragments)
-	if meta.Info.HeaderVersion == 4 && len(frags) > 0 {
-		for i, f := range frags {
-			if f.Extracted && f.ExtractedDir != "" {
-				var dirBytes int64
-				_ = filepath.WalkDir(filepath.Join(cleanWork, filepath.FromSlash(f.ExtractedDir)), func(_ string, d os.DirEntry, wErr error) error {
-					if wErr == nil && !d.IsDir() {
-						if info, iErr := d.Info(); iErr == nil {
-							dirBytes += info.Size()
-						}
-					}
-					return nil
-				})
-				if dirBytes > 0 {
-					frags[i].Size = uint32(dirBytes)
-				}
-			}
-			ramdiskEst += int64(frags[i].Size)
+	var ramdiskTotal int64
+	var frags []VendorRamdiskEntryInfo
+	if meta.Info.HeaderVersion == 4 && len(pv.VendorRamdiskTable) > 0 {
+		frags = make([]VendorRamdiskEntryInfo, len(pv.VendorRamdiskTable))
+		copy(frags, pv.VendorRamdiskTable)
+		for _, f := range frags {
+			ramdiskTotal += int64(f.Size)
 		}
 	} else {
-		ramdiskEst = int64(meta.Info.VendorRamdiskSize)
+		ramdiskTotal = int64(len(pv.VendorRamdisk))
 	}
 
-	headerAndDTB := int64(meta.Info.HeaderSize) + int64(meta.Info.DTBSize) + int64(meta.Info.BootconfigSize) + int64(meta.Info.VendorRamdiskTableSize)
-	estimated := headerAndDTB + ramdiskEst
+	estimated := int64(len(built))
 	var remaining, overflow int64
 	overBudget := false
 	if limit > 0 {
@@ -1185,7 +1201,7 @@ func InspectVendorBootBudget(workDir string, overrideLimitBytes int64) (VendorBo
 		PartitionLimit:    limit,
 		LimitSource:       limitSource,
 		OriginalImageSize: meta.Info.FileSize,
-		RamdiskTotalBytes: ramdiskEst,
+		RamdiskTotalBytes: ramdiskTotal,
 		EstimatedBytes:    estimated,
 		RemainingBytes:    remaining,
 		OverflowBytes:     overflow,

@@ -276,15 +276,7 @@ export interface PropAlignResult {
   snapshotDir?: string;
 }
 
-export interface SELinuxEvaluatedCandidate {
-  id: string;
-  sourceContext: string;
-  targetContext: string;
-  tclass: string;
-  permissions: string[];
-  occurrences: number;
-  group: string;
-  risk: string;
+export interface SELinuxEvaluatedCandidate extends SELinuxAllowRule {
   action: 'allow' | 'dontaudit';
   status: 'new' | 'existing' | 'neverallow_conflict' | 'indeterminate';
   statusReason?: string;
@@ -298,16 +290,7 @@ export interface SELinuxEnforcingRequest {
   workTreeRoot: string;
   targetRelPath: string;
   format?: string;
-  rules: Array<{
-    id: string;
-    sourceContext: string;
-    targetContext: string;
-    tclass: string;
-    permissions: string[];
-    occurrences?: number;
-    group?: string;
-    risk?: string;
-  }>;
+  rules: SELinuxAllowRule[];
   selectedIds?: string[];
   actionOverrides?: Record<string, 'allow' | 'dontaudit'>;
   rawAvcText?: string;
@@ -941,6 +924,7 @@ export interface ErofsRepackOptions {
   compressor: string;
   pclusterBytes: number;
   outputFileName: string;
+  allowCrossFs?: boolean;
 }
 
 export interface UnpackedBootMeta {
@@ -2500,6 +2484,7 @@ export interface TaskCheckpoint {
   title: string;
   inputPath: string;
   outputDir: string;
+  params?: Record<string, unknown>;
   status: 'in_progress' | 'interrupted' | 'failed' | 'completed';
   percent: number;
   completedCount: number;
@@ -2674,6 +2659,10 @@ export interface VendorBootRepackOptions {
 export interface VendorBootRepackResult {
   imagePath: string;
   imageBytes: number;
+  originalImageBytes?: number;
+  ramdiskTotalBytes?: number;
+  overflowBytes?: number;
+  warnings?: string[];
   imageSha256: string;
   headerVersion: number;
   cmdline?: string;

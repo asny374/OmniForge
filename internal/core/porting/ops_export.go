@@ -641,5 +641,3 @@ func addFileToZip(zw *zip.Writer, srcPath, zipName string, method uint16) error 
 	_, err = io.Copy(w, f)
 	return err
 }
-
-// SearchWorkTreeFilesByName searches rootDir for regular files matching targetBaseName (case-insensitive)

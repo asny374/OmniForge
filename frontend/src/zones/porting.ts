@@ -1077,6 +1077,7 @@ export function bindPortingEvents(app: OmniForgeApp, root: HTMLElement): void {
         app.portingSnapshotBarOpen = false;
         app.portingELFReport = null;
         app.portingLastExport = null;
+        app.resetPortingBoardProState();
         app.showNotice(`已克隆看板（保留本地路径配置）：「${res.data.name}」`);
         app.render();
       }

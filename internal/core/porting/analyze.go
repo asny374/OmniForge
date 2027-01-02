@@ -330,12 +330,25 @@ func populateFromPayload(insp *payload.PayloadInspection, out *InputInspection) 
 	out.IncrementalReasons = append([]string(nil), insp.IncrementalReasons...)
 	out.IncrementalNotice = insp.IncrementalNotice
 	if insp.DynamicPartitionMetadata != nil {
-		var budget int64
+		// On Virtual A/B devices, dynamic partition groups include both *_a and *_b slots that share
+		// the same physical super partition. Sum per-slot (a vs b vs unslotted) and take the max slot
+		// instead of double-counting both slots.
+		var slotA, slotB, unslotted int64
 		for _, g := range insp.DynamicPartitionMetadata.Groups {
-			if g.Size > 0 {
-				budget += int64(g.Size)
+			if g.Size == 0 {
+				continue
+			}
+			lowName := strings.ToLower(strings.TrimSpace(g.Name))
+			switch {
+			case strings.HasSuffix(lowName, "_a"):
+				slotA += int64(g.Size)
+			case strings.HasSuffix(lowName, "_b"):
+				slotB += int64(g.Size)
+			default:
+				unslotted += int64(g.Size)
 			}
 		}
+		budget := unslotted + max(slotA, slotB)
 		if budget > 0 {
 			out.SuperBudgetBytes = budget
 		}

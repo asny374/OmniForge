@@ -477,10 +477,11 @@ pipeline:
 
 	// Run 1: unpack_image + run_command (counter) succeed; gate run_command fails because gateFile doesn't exist yet.
 	run1 := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
-		RawYAML:           schemeYAML,
-		PackagePath:       sparseImg,
-		OutputRoot:        filepath.Join(root, "out"),
-		ConfirmRunCommand: true,
+		RawYAML:               schemeYAML,
+		PackagePath:           sparseImg,
+		OutputRoot:            filepath.Join(root, "out"),
+		ConfirmRunCommand:     true,
+		ApprovedCommandHashes: inspectApprovedCmdHashes(t, svc, "", schemeYAML),
 	}))
 	if run1.Status != taskqueue.StatusFailed {
 		t.Fatalf("expected run 1 to fail at gate step, got %+v", run1.Status)

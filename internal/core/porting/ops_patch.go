@@ -487,19 +487,32 @@ func ApplyPropPresetRules(targetRoot string, rules []PropPresetRule, snaps *Snap
 
 // ApplyPropDecisions writes user-selected PropDiffItem choices onto targetRoot's .prop files.
 func ApplyPropDecisions(targetRoot string, items []PropDiffItem, snaps *SnapshotStore, snap *SnapshotManifest) ([]string, error) {
-	if strings.TrimSpace(targetRoot) == "" {
+	cleanTarget := filepath.Clean(strings.TrimSpace(targetRoot))
+	if cleanTarget == "" || cleanTarget == "." {
 		return nil, apperr.New(apperr.CodeInvalidPath, "Prop 合并未指定目标工作树目录。", "")
 	}
-	// Discover actual .prop file paths keyed by normalized group
+	// Discover actual .prop file paths keyed by normalized group (skipping symlinks/junctions)
 	groupToFiles := make(map[string][]string)
-	_ = filepath.WalkDir(targetRoot, func(p string, d iofs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	_ = filepath.WalkDir(cleanTarget, func(p string, d iofs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		if !strings.HasSuffix(strings.ToLower(d.Name()), ".prop") {
 			return nil
 		}
-		rel, rErr := filepath.Rel(targetRoot, p)
+		if safepath.EnsureSafeTarget(cleanTarget, p) != nil {
+			return nil
+		}
+		rel, rErr := filepath.Rel(cleanTarget, p)
 		if rErr != nil {
 			return nil
 		}
@@ -507,6 +520,9 @@ func ApplyPropDecisions(targetRoot string, items []PropDiffItem, snaps *Snapshot
 		groupToFiles[g] = append(groupToFiles[g], p)
 		return nil
 	})
+	for g := range groupToFiles {
+		sort.Strings(groupToFiles[g])
+	}
 
 	byGroup := make(map[string][]PropDiffItem)
 	for _, it := range items {
@@ -602,10 +618,13 @@ func ApplyPropDecisions(targetRoot string, items []PropDiffItem, snaps *Snapshot
 		}
 
 		if modified {
+			if err := safepath.EnsureSafeTarget(cleanTarget, propFile); err != nil {
+				return changed, apperr.Wrap(apperr.CodeInvalidPath, "Prop 目标路径越界或为符号链接/联接点，已拒绝写入。", propFile, err)
+			}
 			if err := snaps.RecordBeforeWrite(snap, propFile); err != nil {
 				return changed, err
 			}
-			if err := os.WriteFile(propFile, []byte(strings.Join(outLines, "\n")+"\n"), 0o644); err != nil {
+			if err := safepath.WriteFileInRoot(cleanTarget, propFile, []byte(strings.Join(outLines, "\n")+"\n"), 0o644); err != nil {
 				return changed, apperr.Wrap(apperr.CodeStateSaveFailed, "写回 Prop 文件失败。", propFile, err)
 			}
 			changed = append(changed, propFile)

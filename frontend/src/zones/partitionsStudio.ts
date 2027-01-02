@@ -22,7 +22,7 @@ import type {
   VendorBootRepackResult,
 } from '../types/models';
 import { renderAVBOverview } from '../ui/avbRenderers';
-import { esc, formatBytes } from '../ui/format';
+import { esc, formatBytes, formatTaskProgressMeta } from '../ui/format';
 
 const STUDIO_TASK_KINDS = new Set([
   'smart_unpack',
@@ -126,7 +126,7 @@ export function renderActiveStudioTasksBanner(tasks: TaskSnapshot[]): string {
               <span class="of-badge of-badge-global md3-mono">${t.percent.toFixed(0)}%</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:12px; opacity:0.9;">${esc(t.stageText)} · ${t.elapsedMs} ms</span>
+              <span style="font-size:12px; opacity:0.9;">${esc(formatTaskProgressMeta(t))}</span>
               <button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-cancel-task="${esc(t.id)}">取消</button>
             </div>
           </div>
@@ -697,23 +697,35 @@ export function renderPartitionStudioCard(
                     <div style="display:flex; gap:6px;">
                       <select class="md3-input" style="flex:1;" data-repack-field="erofsCompressor">
                         <option value="" ${app.erofsCompressor === '' ? 'selected' : ''}>沿用原压缩参数${selected?.compressor ? `（${esc(selected.compressor)}）` : '（缺省将报错）'}</option>
-                        ${
-                          app.erofsAlgoReport?.options?.length
-                            ? app.erofsAlgoReport.options
-                                .map(
-                                  (o) =>
-                                    `<option value="${esc(o.algo)}" ${app.erofsCompressor === o.algo ? 'selected' : ''}>${esc(o.algo)} [${esc(o.source)}${o.detail ? ` · ${esc(o.detail)}` : ''}]</option>`,
-                                )
-                                .join('')
-                            : `
-                        <option value="lz4hc,4" ${app.erofsCompressor === 'lz4hc,4' ? 'selected' : ''}>lz4hc,4 [默认内置]</option>
-                        <option value="lz4hc,9" ${app.erofsCompressor === 'lz4hc,9' ? 'selected' : ''}>lz4hc,9 [默认内置]</option>
-                        <option value="lz4hc,12" ${app.erofsCompressor === 'lz4hc,12' ? 'selected' : ''}>lz4hc,12 [默认内置]</option>
-                        <option value="lz4" ${app.erofsCompressor === 'lz4' ? 'selected' : ''}>lz4 [默认内置]</option>
-                        <option value="lzma" ${app.erofsCompressor === 'lzma' ? 'selected' : ''}>lzma [需内核支持]</option>
-                        <option value="zstd" ${app.erofsCompressor === 'zstd' ? 'selected' : ''}>zstd [需内核支持]</option>
-                        <option value="none" ${app.erofsCompressor === 'none' ? 'selected' : ''}>none [无压缩]</option>`
-                        }
+                        ${(() => {
+                          const opts = app.erofsAlgoReport?.options ?? [];
+                          const fallback = [
+                            { algo: 'lz4hc,4', source: '默认内置', detail: '' },
+                            { algo: 'lz4hc,9', source: '默认内置', detail: '' },
+                            { algo: 'lz4hc,12', source: '默认内置', detail: '' },
+                            { algo: 'lz4', source: '默认内置', detail: '' },
+                            { algo: 'lzma', source: '需内核支持', detail: '' },
+                            { algo: 'zstd', source: '需内核支持', detail: '' },
+                            { algo: 'none', source: '无压缩', detail: '' },
+                          ];
+                          const merged = opts.length ? [...opts] : fallback;
+                          const seen = new Set(merged.map((o) => o.algo));
+                          for (const d of fallback) {
+                            if (!seen.has(d.algo)) {
+                              seen.add(d.algo);
+                              merged.push(d);
+                            }
+                          }
+                          if (app.erofsCompressor && !seen.has(app.erofsCompressor)) {
+                            merged.unshift({ algo: app.erofsCompressor, source: '当前指定', detail: '' });
+                          }
+                          return merged
+                            .map(
+                              (o) =>
+                                `<option value="${esc(o.algo)}" ${app.erofsCompressor === o.algo ? 'selected' : ''}>${esc(o.algo)} [${esc(o.source)}${o.detail ? ` · ${esc(o.detail)}` : ''}]</option>`,
+                            )
+                            .join('');
+                        })()}
                       </select>
                       <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-action="studio-probe-erofs-algos" title="扫描内核 config / .ko 模块推导可用算法与来源">探测算法</button>
                     </div>
@@ -1612,8 +1624,13 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
             return `
       <div class="md3-card-filled" style="padding:10px 14px; margin-top:10px;">
         <p style="margin:0 0 4px;">
-          <strong>Vendor_Boot 回打包校验通过</strong> · Header v${lastVendorRepack.headerVersion} · ${formatBytes(lastVendorRepack.imageBytes)} · 分片 ${lastVendorRepack.fragmentCount}
+          <strong>Vendor_Boot 回打包校验通过</strong> · Header v${lastVendorRepack.headerVersion} · ${formatBytes(lastVendorRepack.imageBytes)} · 分片 ${lastVendorRepack.fragmentCount}${lastVendorRepack.overflowBytes && lastVendorRepack.overflowBytes > 0 ? ` · <span style="color:var(--md-sys-color-error);">超出预算 ${formatBytes(lastVendorRepack.overflowBytes)}</span>` : ''}
         </p>
+        ${
+          lastVendorRepack.warnings?.length
+            ? `<ul class="of-alert-error" style="margin:4px 0 6px; padding-left:18px; font-size:12px;">${lastVendorRepack.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>`
+            : ''
+        }
         <p class="of-setting-sub md3-mono of-prop-path" style="margin:0 0 4px;">Cmdline：${lastVendorRepack.cmdline ? esc(lastVendorRepack.cmdline) : '（已清空）'}</p>
         <p class="of-setting-sub md3-mono of-prop-path" style="margin:0 0 6px;">${esc(lastVendorRepack.imagePath)} · SHA-256 ${esc(lastVendorRepack.imageSha256)}</p>
         <div class="of-super-controls">
@@ -1737,11 +1754,13 @@ export function renderBootStudioCard(app: OmniForgeApp, tasks: TaskSnapshot[], o
             ${
               app.fstabConsistencyReport
                 ? `<div class="md3-card-filled" style="margin-top:8px; font-size:12px;">
-                    <div style="font-weight:700;">类型一致性校验：${app.fstabConsistencyReport.consistent ? '全部一致' : `发现 ${app.fstabConsistencyReport.issues.length} 处不一致`}</div>
+                    <div style="font-weight:700;">类型一致性校验（已核对 ${app.fstabConsistencyReport.checked} 个分区）：${app.fstabConsistencyReport.consistent ? '全部一致' : `发现 ${app.fstabConsistencyReport.issues.length} 处不一致`}</div>
                     ${
                       app.fstabConsistencyReport.issues.length
                         ? `<ul style="margin:4px 0 0; padding-left:16px;">${app.fstabConsistencyReport.issues.map((is) => `<li><code>${esc(is.mountPoint)}</code> (L${is.line})：fstab=<code>${esc(is.fstabType)}</code> ≠ 实际=<code>${esc(is.actualType)}</code></li>`).join('')}</ul>`
-                        : '<div class="of-setting-sub" style="margin-top:3px;">已校验所有已解包分区在 fstab 中存在对应 fs_type 挂载行。</div>'
+                        : app.fstabConsistencyReport.checked === 0
+                          ? '<div class="of-setting-sub" style="margin-top:3px; color:var(--md-sys-color-error);">未匹配到任何已解包分区（请先解包对应分区镜像后再核对）。</div>'
+                          : '<div class="of-setting-sub" style="margin-top:3px;">已校验所有匹配的已解包分区在 fstab 中存在对应 fs_type 挂载行。</div>'
                     }
                   </div>`
                 : ''
@@ -1812,6 +1831,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
       return;
     }
     app.studioQuickInspect = res.data;
+    app.sharedBlocksRepairResult = null;
     app.render();
   });
 
@@ -1825,7 +1845,12 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     btn.addEventListener('click', async () => {
       const src = btn.dataset.studioUnshareBlocks!;
       if (!src || app.sharedBlocksRepairBusy) return;
-      const outPath = src.replace(/\.img$/i, '') + '.unshared.img';
+      const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+      const baseName = (src.split(/[\\/]/).pop() || 'partition.img').replace(/\.img$/i, '');
+      const outDir = (app.unpackOutputRoot || '').trim().replace(/[\\/]+$/, '');
+      const outPath = outDir
+        ? `${outDir}/${baseName}.unshared-${ts}.img`
+        : `${src.replace(/\.img$/i, '')}.unshared-${ts}.img`;
       app.sharedBlocksRepairBusy = true;
       app.render();
       try {
@@ -2442,12 +2467,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     btn.addEventListener('click', () => {
       const dir = btn.dataset.vbootSelect!;
       app.selectedVendorBootWorkDir = dir;
-      const item = (app.vendorBootWorkDirs ?? []).find((v) => v.workDir === dir);
-      app.vendorBootCmdline = item?.cmdline ?? '';
-      app.vendorBootClearCmdline = false;
-      app.vendorBootConfig = item?.bootconfig ?? '';
-      app.vendorBootUseConfig = false;
-      app.vendorBootRamdiskFmt = 'keep';
+      app.syncVendorBootWorkDirDraft(dir);
       app.render();
     });
   });
@@ -2483,8 +2503,11 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
         } else if (f === 'ramdiskFormat') app.vendorBootRamdiskFmt = el.value;
         else if (f === 'useBootconfig') app.vendorBootUseConfig = (el as HTMLInputElement).checked;
         else if (f === 'padToOriginal') app.vendorBootPadOriginal = (el as HTMLInputElement).checked;
-        else if (f === 'maxPartitionBytes') app.vendorBootMaxBytes = Math.max(0, Number(el.value) || 0);
-        else if (f === 'blockOnOverflow') app.vendorBootBlockOnOverflow = (el as HTMLInputElement).checked;
+        else if (f === 'maxPartitionBytes') {
+          app.vendorBootMaxBytes = Math.max(0, Number(el.value) || 0);
+          const selDir = app.selectedVendorBootWorkDir || app.vendorBootWorkDirs?.[0]?.workDir || '';
+          if (selDir) void app.refreshVendorBootBudget(selDir);
+        } else if (f === 'blockOnOverflow') app.vendorBootBlockOnOverflow = (el as HTMLInputElement).checked;
       };
       const isChange = el.tagName === 'SELECT' || (el as HTMLInputElement).type === 'checkbox';
       el.addEventListener(isChange ? 'change' : 'input', handler);
@@ -2537,6 +2560,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     app.fstabFiles = [];
     app.selectedFstabRelPath = '';
     app.fstabLastPatch = null;
+    app.fstabConsistencyReport = null;
     app.render();
   });
   root.querySelector('[data-action="fstab-pick-dir"]')?.addEventListener('click', async () => {
@@ -2550,6 +2574,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     app.fstabFiles = [];
     app.selectedFstabRelPath = '';
     app.fstabLastPatch = null;
+    app.fstabConsistencyReport = null;
     app.render();
   });
   root.querySelector('[data-action="fstab-scan"]')?.addEventListener('click', async () => {
@@ -2559,6 +2584,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     app.fstabFiles = res.data ?? [];
     app.selectedFstabRelPath = app.fstabFiles[0]?.relPath ?? '';
     app.fstabLastPatch = null;
+    app.fstabConsistencyReport = null;
     if (!app.fstabFiles.length) app.showNotice('该目录下未发现 fstab.* 文件。');
     app.render();
   });
@@ -2566,6 +2592,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     btn.addEventListener('click', () => {
       app.selectedFstabRelPath = btn.dataset.fstabSelect!;
       app.fstabLastPatch = null;
+      app.fstabConsistencyReport = null;
       app.render();
     });
   });
@@ -2600,6 +2627,10 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
         actualMap[wt.partition] = wt.filesystem;
       }
     }
+    if (Object.keys(actualMap).length === 0) {
+      app.showNotice('当前工程中尚无已解包分区工作树，无法比对 fstab 文件系统类型，请先解包至少一个分区镜像。');
+      return;
+    }
     const res = await Backend.validateFstabConsistency(app.fstabRootDir, sel.relPath, actualMap);
     if (!res.ok) {
       if (res.error) app.showError(res.error);
@@ -2631,6 +2662,7 @@ export function bindPartitionsStudioEvents(app: OmniForgeApp, root: HTMLElement)
     if (res.error) return app.showError(res.error);
     if (res.data) {
       app.fstabLastPatch = res.data;
+      app.fstabConsistencyReport = null;
       const rescanned = await Backend.scanFstabInDir(app.fstabRootDir);
       if (rescanned.ok && rescanned.data) app.fstabFiles = rescanned.data;
       if (res.data.changedLines > 0) {

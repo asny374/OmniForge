@@ -55,7 +55,7 @@ func TestSnapshotRevertsEarlierWritesWhenLaterTargetIsLinked(t *testing.T) {
 				},
 			}}
 			b := porting.Board{ID: "board", Cards: []porting.Card{c}}
-			_, id, err := svc.executeSinglePortingCard(context.Background(), &b, &b.Cards[0], nil, "", "", nil)
+			_, id, err := svc.executeSinglePortingCard(context.Background(), &b, &b.Cards[0], nil, "", "", nil, nil)
 			if err == nil {
 				outside, readErr := os.ReadFile(keep)
 				checkSnapshotCard(t, readErr)

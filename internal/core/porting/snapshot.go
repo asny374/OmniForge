@@ -129,10 +129,6 @@ func validateTargetWithinRoots(targetPath string, allowedRoots []string) (string
 	if err != nil {
 		return "", apperr.Wrap(apperr.CodeInvalidPath, "无法解析快照目标路径。", targetPath, err)
 	}
-	// Refuse symlink/junction target file itself.
-	if err := safepath.CheckNoLinks(cleanTarget); err != nil {
-		return "", err
-	}
 	// Resolve any symlink/junction on existing ancestors so parent traversal cannot escape.
 	realTarget, err := resolveRealPathWithAncestors(cleanTarget)
 	if err != nil {
@@ -153,6 +149,10 @@ func validateTargetWithinRoots(targetPath string, allowedRoots []string) (string
 		}
 		rel, relErr := filepath.Rel(realRoot, realTarget)
 		if relErr == nil && rel != "." && filepath.IsLocal(rel) {
+			// Verify no symlinks/junctions exist INSIDE root..target (while permitting OS junctions above root).
+			if err := safepath.EnsureSafeTarget(absRoot, cleanTarget); err != nil {
+				return "", err
+			}
 			return cleanTarget, nil
 		}
 	}
@@ -551,8 +551,8 @@ func restoreEntries(dir string, entries []SnapshotEntry, allowedRoots []string) 
 	}
 
 	for idx, op := range ops {
-		if err := safepath.CheckNoLinks(op.targetPath); err != nil {
-			return rollbackApplied(err, op.targetPath)
+		if _, vErr := validateTargetWithinRoots(op.targetPath, allowedRoots); vErr != nil {
+			return rollbackApplied(vErr, op.targetPath)
 		}
 		uRec := undoRecord{targetPath: op.targetPath}
 		if st, sErr := os.Lstat(op.targetPath); sErr == nil {

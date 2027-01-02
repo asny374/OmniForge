@@ -122,3 +122,66 @@ func TestReq05VintfAlignMinimalXMLDiffPreservesNamespacesAndReparses(t *testing.
 		t.Fatalf("re-parse after patch mismatch: %+v", afterRep.Items)
 	}
 }
+
+func TestReq05VintfMultiInterfacePreservationCommentsAndHistoricalFCM(t *testing.T) {
+	donorRoot := t.TempDir()
+	baseRoot := t.TempDir()
+	donorDir := filepath.Join(donorRoot, "vendor", "etc", "vintf")
+	baseDir := filepath.Join(baseRoot, "vendor", "etc", "vintf")
+	matDir := filepath.Join(donorRoot, "system", "etc", "vintf")
+	for _, d := range []string{donorDir, baseDir, matDir} {
+		_ = os.MkdirAll(d, 0o755)
+	}
+
+	// Commented HAL must be ignored; multi-interface <hal> has IAudio + IEffect.
+	donorXML := `<manifest version="1.0" type="device">
+    <!-- <hal format="aidl"><name>fake.commented.hal</name><version>9</version><interface><name>IFake</name><instance>default</instance></interface></hal> -->
+    <hal format="aidl">
+        <name>android.hardware.audio</name>
+        <version>2</version>
+        <interface><name>IAudio</name><instance>default</instance></interface>
+        <interface><name>IEffect</name><instance>default</instance></interface>
+    </hal>
+</manifest>`
+	baseXML := `<manifest version="1.0" type="device">
+    <hal format="aidl">
+        <name>android.hardware.audio</name>
+        <version>1</version>
+        <interface><name>IAudio</name><instance>default</instance></interface>
+        <interface><name>IEffect</name><instance>default</instance></interface>
+    </hal>
+</manifest>`
+	// Historical FCM level 3 requires IOldHal, but newer FCM level 8 does not -> IOldHal must NOT be flagged missing!
+	_ = os.WriteFile(filepath.Join(matDir, "compatibility_matrix.3.xml"), []byte(`<compatibility-matrix version="1.0" type="framework" level="3"><hal format="hidl" optional="false"><name>android.hardware.old</name><version>1.0</version><interface><name>IOld</name><instance>default</instance></interface></hal></compatibility-matrix>`), 0o644)
+	_ = os.WriteFile(filepath.Join(matDir, "compatibility_matrix.8.xml"), []byte(`<compatibility-matrix version="1.0" type="framework" level="8"></compatibility-matrix>`), 0o644)
+	_ = os.WriteFile(filepath.Join(donorDir, "manifest.xml"), []byte(donorXML), 0o644)
+	_ = os.WriteFile(filepath.Join(baseDir, "manifest.xml"), []byte(baseXML), 0o644)
+
+	rep := AlignVintfDiff(donorRoot, baseRoot, "", "")
+	for _, it := range rep.Items {
+		if strings.Contains(it.Interface, "IFake") {
+			t.Fatalf("XML comment HAL should have been stripped: %+v", it)
+		}
+		if strings.Contains(it.Interface, "IOld") {
+			t.Fatalf("superseded historical FCM.3 HAL should not trigger missing: %+v", it)
+		}
+	}
+
+	// Select ONLY IAudio for donor update -> sibling IEffect MUST remain intact in base manifest.xml!
+	var audioKey string
+	for _, it := range rep.Items {
+		if it.Interface == "android.hardware.audio::IAudio" {
+			audioKey = it.Key
+		}
+	}
+	if audioKey == "" {
+		t.Fatalf("missing IAudio item in %+v", rep.Items)
+	}
+	plan, err := BuildVintfAlignmentPatchPlan(donorRoot, baseRoot, []VintfAlignSelection{{Key: audioKey, Choice: "donor"}})
+	if err != nil || len(plan.Files) != 1 {
+		t.Fatalf("BuildVintfAlignmentPatchPlan failed: %+v err=%v", plan, err)
+	}
+	if !strings.Contains(plan.Files[0].PatchedXML, "IEffect") {
+		t.Fatalf("sibling interface IEffect was wiped when patching IAudio:\n%s", plan.Files[0].PatchedXML)
+	}
+}

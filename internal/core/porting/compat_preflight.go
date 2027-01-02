@@ -3,6 +3,7 @@ package porting
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -176,14 +177,12 @@ func extractCompatProfile(ctx context.Context, rawPath, role string) (CompatSour
 		prof.FieldSources["payloadKind"] = fmt.Sprintf("payload.bin(minor=%d,partial=%v)", insp.MinorVersion, insp.PartialUpdate)
 	}
 
-	for _, p := range insp.Partitions {
-		if p.InSuper {
-			prof.DynamicPartitions = true
-		}
-	}
-	if insp.SuperBudgetBytes > 0 {
+	// Determine DynamicPartitions strictly from concrete evidence (super.img, payload dynamic metadata,
+	// ro.boot.dynamic_partitions, or fstab logical flag) rather than guessing from partition names alone.
+	if insp.Kind == "super_img" || insp.SuperBudgetBytes > 0 {
 		prof.SuperPhysicalBytes = insp.SuperBudgetBytes
 		prof.DynamicPartitions = true
+		prof.FieldSources["dynamicPartitions"] = fmt.Sprintf("InspectInputSource(%s)", filepath.Base(insp.SourcePath))
 	}
 
 	// If source is an unpacked directory, extract deep metadata from props, super.img, boot/vendor_boot, fstab, and EROFS images.
@@ -206,6 +205,12 @@ func enrichCompatProfileFromDir(ctx context.Context, rootDir string, prof *Compa
 	var propFiles []propFileSpec
 	_ = filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		rel, rErr := filepath.Rel(rootDir, p)
@@ -319,6 +324,12 @@ func enrichCompatProfileFromDir(ctx context.Context, rootDir string, prof *Compa
 		if walkErr != nil {
 			return nil
 		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		rel, rErr := filepath.Rel(rootDir, p)
 		if rErr != nil {
 			return nil
@@ -349,40 +360,23 @@ func enrichCompatProfileFromDir(ctx context.Context, rootDir string, prof *Compa
 							fstabFmtSet[ft] = true
 						}
 					}
+					if len(fields) >= 5 {
+						for _, tok := range strings.Split(strings.ToLower(fields[4]), ",") {
+							if strings.TrimSpace(tok) == "logical" {
+								prof.DynamicPartitions = true
+								if prof.FieldSources["dynamicPartitions"] == "" {
+									prof.FieldSources["dynamicPartitions"] = slashRel + " (logical flag)"
+								}
+							}
+						}
+					}
 				}
 			}
 		}
 
 		// super.img group & budget inspection
-		if baseLower == "super.img" && len(prof.SuperGroups) == 0 {
-			if sImg, lErr := superimage.Open(ctx, p, 0); lErr == nil {
-				lp := sImg.Layout
-				prof.DynamicPartitions = true
-				if lp.LogicalBytes > 0 {
-					prof.SuperPhysicalBytes = lp.LogicalBytes
-					prof.FieldSources["superPhysicalBytes"] = slashRel + " (lpdump)"
-				}
-				groupParts := map[string][]string{}
-				groupUsed := map[string]int64{}
-				for _, part := range lp.Partitions {
-					groupParts[part.Group] = append(groupParts[part.Group], part.Name)
-					groupUsed[part.Group] += part.SizeBytes
-				}
-				for _, g := range lp.Groups {
-					if g.Name == "default" && len(groupParts[g.Name]) == 0 {
-						continue
-					}
-					parts := groupParts[g.Name]
-					sort.Strings(parts)
-					prof.SuperGroups = append(prof.SuperGroups, CompatSuperGroup{
-						Name:       g.Name,
-						MaxBytes:   int64(g.MaximumBytes),
-						UsedBytes:  groupUsed[g.Name],
-						Partitions: parts,
-					})
-				}
-				_ = sImg.Close()
-			}
+		if strings.HasPrefix(baseLower, "super") && strings.HasSuffix(baseLower, ".img") && len(prof.SuperGroups) == 0 {
+			inspectSuperCompat(ctx, p, slashRel, prof)
 		}
 
 		// boot.img / init_boot.img inspection (header version, kernel banner, GKI, AVB boot props)
@@ -424,9 +418,61 @@ func enrichCompatProfileFromDir(ctx context.Context, rootDir string, prof *Compa
 	sort.Strings(prof.ErofsAlgos)
 }
 
+func inspectSuperCompat(ctx context.Context, imgPath, rel string, prof *CompatSourceProfile) {
+	const lpPartAttrDisabled uint32 = 1 << 3
+	sImg, lErr := superimage.Open(ctx, imgPath, 0)
+	if lErr != nil {
+		return
+	}
+	defer sImg.Close()
+
+	lp := sImg.Layout
+	prof.DynamicPartitions = true
+	if prof.FieldSources["dynamicPartitions"] == "" {
+		prof.FieldSources["dynamicPartitions"] = rel + " (lpdump)"
+	}
+
+	var usableBytes int64
+	if len(lp.Devices) > 0 && lp.Devices[0].SizeBytes > lp.Devices[0].FirstSector*512 {
+		usableBytes = int64(lp.Devices[0].SizeBytes - lp.Devices[0].FirstSector*512)
+	} else if lp.LogicalBytes > 0 {
+		usableBytes = lp.LogicalBytes
+	}
+	if usableBytes > 0 {
+		prof.SuperPhysicalBytes = usableBytes
+		prof.FieldSources["superPhysicalBytes"] = rel + " (lpdump usable)"
+	}
+
+	groupParts := map[string][]string{}
+	groupUsed := map[string]int64{}
+	for _, part := range lp.Partitions {
+		// Exclude LP_PARTITION_ATTR_DISABLED Virtual A/B snapshot placeholders from active budget.
+		if part.Attributes&lpPartAttrDisabled != 0 {
+			continue
+		}
+		groupParts[part.Group] = append(groupParts[part.Group], part.Name)
+		groupUsed[part.Group] += part.SizeBytes
+	}
+	for _, g := range lp.Groups {
+		if g.Name == "default" && len(groupParts[g.Name]) == 0 {
+			continue
+		}
+		parts := groupParts[g.Name]
+		sort.Strings(parts)
+		prof.SuperGroups = append(prof.SuperGroups, CompatSuperGroup{
+			Name:       g.Name,
+			MaxBytes:   int64(g.MaximumBytes),
+			UsedBytes:  groupUsed[g.Name],
+			Partitions: parts,
+		})
+	}
+}
+
 func enrichCompatProfileFromFile(ctx context.Context, filePath string, prof *CompatSourceProfile) {
 	baseLower := strings.ToLower(filepath.Base(filePath))
-	if strings.HasPrefix(baseLower, "boot") && strings.HasSuffix(baseLower, ".img") {
+	if strings.HasPrefix(baseLower, "super") && strings.HasSuffix(baseLower, ".img") {
+		inspectSuperCompat(ctx, filePath, filepath.Base(filePath), prof)
+	} else if strings.HasPrefix(baseLower, "boot") && strings.HasSuffix(baseLower, ".img") {
 		inspectBootCompat(ctx, filePath, filepath.Base(filePath), prof)
 	} else if strings.HasPrefix(baseLower, "vendor_boot") && strings.HasSuffix(baseLower, ".img") {
 		inspectVendorBootCompat(filePath, filepath.Base(filePath), prof)
@@ -446,20 +492,21 @@ func inspectBootCompat(ctx context.Context, imgPath, rel string, prof *CompatSou
 	if pb, err := bootimg.ParseFile(imgPath); err == nil {
 		prof.BootHeaderVersion = pb.Info.HeaderVersion
 		prof.FieldSources["bootHeaderVersion"] = rel
-		if pb.Info.KernelBanner != "" {
-			prof.KernelVersion = pb.Info.KernelBanner
-			if m := reLinuxVer.FindStringSubmatch(pb.Info.KernelBanner); len(m) == 2 {
+		banner := strings.TrimSpace(pb.Info.KernelBanner)
+		if banner != "" && banner != "未读到" {
+			prof.KernelVersion = banner
+			if m := reLinuxVer.FindStringSubmatch(banner); len(m) == 2 {
 				prof.KernelVersion = m[1]
 			}
 			prof.FieldSources["kernelVersion"] = rel + " (kernel banner)"
-			if reGKIKern.MatchString(pb.Info.KernelBanner) {
+			if reGKIKern.MatchString(banner) {
 				prof.IsGKI = true
 				prof.FieldSources["isGki"] = rel + " (kernel banner)"
 			}
 		}
 	}
 	if avbInfo, err := avb.InspectImage(ctx, imgPath); err == nil && avbInfo.Footer != nil {
-		bootProps := extractBootAVBProps(imgPath)
+		bootProps := extractBootAVBProps(imgPath, int64(avbInfo.Footer.VBMetaOffset), int64(avbInfo.Footer.VBMetaBytes))
 		if len(bootProps) > 0 {
 			prof.BootAVBProps = bootProps
 			prof.FieldSources["bootAvbProps"] = rel + " (AVB footer)"
@@ -469,7 +516,7 @@ func inspectBootCompat(ctx context.Context, imgPath, rel string, prof *CompatSou
 
 var reAVBBootProp = regexp.MustCompile(`(com\.android\.build\.boot\.[a-zA-Z0-9_.-]+)\x00([^\x00]{1,128})\x00`)
 
-func extractBootAVBProps(imgPath string) map[string]string {
+func extractBootAVBProps(imgPath string, vbmetaOffset, vbmetaSize int64) map[string]string {
 	f, err := os.Open(imgPath)
 	if err != nil {
 		return nil
@@ -479,12 +526,28 @@ func extractBootAVBProps(imgPath string) map[string]string {
 	if err != nil || st.Size() <= 0 {
 		return nil
 	}
-	readLen := int64(65536)
-	if st.Size() < readLen {
-		readLen = st.Size()
+	var readOff, readLen int64
+	if vbmetaOffset >= 0 && vbmetaOffset < st.Size() && vbmetaSize > 0 {
+		readOff = vbmetaOffset
+		readLen = vbmetaSize
+		if readLen > 256*1024 {
+			readLen = 256 * 1024
+		}
+		if readOff+readLen > st.Size() {
+			readLen = st.Size() - readOff
+		}
+	} else {
+		readLen = 65536
+		if st.Size() < readLen {
+			readLen = st.Size()
+		}
+		readOff = st.Size() - readLen
+	}
+	if readLen <= 0 {
+		return nil
 	}
 	buf := make([]byte, readLen)
-	if _, err := f.ReadAt(buf, st.Size()-readLen); err != nil {
+	if _, err := f.ReadAt(buf, readOff); err != nil && err != io.EOF {
 		return nil
 	}
 	matches := reAVBBootProp.FindAllSubmatch(buf, 16)

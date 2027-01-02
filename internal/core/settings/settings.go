@@ -282,6 +282,11 @@ func ValidateAndNormalize(s *GlobalSettings, baseDataDir string) error {
 	} else {
 		s.Paths.ZipalignPath = ""
 	}
+	if strings.TrimSpace(s.Paths.SecilcPath) != "" {
+		s.Paths.SecilcPath = sysinfo.ExpandLongPath(strings.TrimSpace(s.Paths.SecilcPath))
+	} else {
+		s.Paths.SecilcPath = ""
+	}
 
 	if s.Updates.PeriodicCheckHours < 0 {
 		s.Updates.PeriodicCheckHours = 0
@@ -521,16 +526,27 @@ func (m *Manager) saveLocked() error {
 	header := "# OmniForge 全局设置文件 (人类可读 YAML，支持手动查看与备份)\n"
 	content := append([]byte(header), raw...)
 
-	tmpPath := m.configPath + ".tmp"
-	if err := os.WriteFile(tmpPath, content, 0o644); err != nil {
+	tmpFile, err := os.CreateTemp(dir, ".settings-*.tmp")
+	if err != nil {
+		return apperr.Wrap(apperr.CodeStateSaveFailed, "创建临时设置文件失败。", fmt.Sprintf("dir=%s", dir), err)
+	}
+	tmpPath := tmpFile.Name()
+	if _, err := tmpFile.Write(content); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
 		return apperr.Wrap(apperr.CodeStateSaveFailed, "写入临时设置文件失败。", fmt.Sprintf("tmp=%s", tmpPath), err)
 	}
-	if err := os.Rename(tmpPath, m.configPath); err != nil {
-		// On Windows, fallback to remove+rename if target file attributes block atomic replace
-		_ = os.Remove(m.configPath)
-		if err2 := os.Rename(tmpPath, m.configPath); err2 != nil {
-			return apperr.Wrap(apperr.CodeStateSaveFailed, "替换全局设置文件失败。", fmt.Sprintf("path=%s", m.configPath), err2)
-		}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return apperr.Wrap(apperr.CodeStateSaveFailed, "刷盘临时设置文件失败。", fmt.Sprintf("tmp=%s", tmpPath), err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return apperr.Wrap(apperr.CodeStateSaveFailed, "关闭临时设置文件失败。", fmt.Sprintf("tmp=%s", tmpPath), err)
+	}
+	if err := replaceFileAtomic(tmpPath, m.configPath); err != nil {
+		return apperr.Wrap(apperr.CodeStateSaveFailed, "替换全局设置文件失败。", fmt.Sprintf("path=%s", m.configPath), err)
 	}
 	return nil
 }

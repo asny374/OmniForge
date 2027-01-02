@@ -91,11 +91,25 @@ func TestReq04OverrideChainLoadOrderAndSelectiveAlign(t *testing.T) {
 	if applied.SnapshotDir == "" {
 		t.Fatal("expected SnapshotDir on non-dry-run align")
 	}
+	// Snapshot must live OUTSIDE TargetRoot so unpacked partition worktrees are never polluted!
+	if rel, rErr := filepath.Rel(root, applied.SnapshotDir); rErr == nil && filepath.IsLocal(rel) {
+		t.Fatalf("propedit snapshot must NEVER be stored inside TargetRoot: %s", applied.SnapshotDir)
+	}
 	after, err := AnalyzeOverrideChain(root)
 	if err != nil {
 		t.Fatalf("re-analyze failed: %v", err)
 	}
 	if !after.ConsistentAll || after.ConflictCount != 0 {
 		t.Fatalf("expected 0 conflicts and ConsistentAll=true after alignment, got conflicts=%d consistent=%v", after.ConflictCount, after.ConsistentAll)
+	}
+
+	// Reject newline/NUL prop injection in ManualValues!
+	if _, err := PlanOrApplyConsistencyAlign(PropAlignRequest{
+		TargetRoot:   root,
+		Mode:         "manual",
+		ManualValues: map[string]string{"ro.product.model": "Evil\nro.debuggable=1"},
+		DryRun:       true,
+	}); err == nil {
+		t.Fatal("expected newline injection in ManualValues to be rejected")
 	}
 }

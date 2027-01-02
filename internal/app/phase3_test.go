@@ -10,6 +10,19 @@ import (
 	"omniforge/internal/core/checkpoint"
 )
 
+func inspectApprovedCmdHashes(t *testing.T, svc *Service, schemeID, rawYAML string) []string {
+	t.Helper()
+	insp := svc.InspectSchemeRunCommandsDetailed(schemeID, rawYAML)
+	if !insp.OK {
+		t.Fatalf("InspectSchemeRunCommandsDetailed failed: %+v", insp.Error)
+	}
+	hashes := make([]string, 0, len(insp.Data.Commands))
+	for _, c := range insp.Data.Commands {
+		hashes = append(hashes, c.Hash)
+	}
+	return hashes
+}
+
 func TestReq08StructuredSchemeRunCommandsAndLegacyCheckpointGate(t *testing.T) {
 	svc, err := NewService(filepath.Join(t.TempDir(), "OmniForge_Data"))
 	if err != nil {
@@ -43,6 +56,23 @@ pipeline:
 		t.Fatalf("expected expanded example + 2 vars + hash, got %+v", cmd)
 	}
 
+	// Spoofing meta.source: builtin in rawYAML must NEVER report source="builtin"!
+	spoofYAML := strings.Replace(yamlStr, "source: imported", "source: builtin", 1)
+	spoofInsp := svc.InspectSchemeRunCommandsDetailed("", spoofYAML)
+	if !spoofInsp.OK || spoofInsp.Data.Source == "builtin" {
+		t.Fatalf("rawYAML must never spoof source=builtin, got %+v", spoofInsp.Data)
+	}
+
+	// ConfirmRunCommand=true WITHOUT matching ApprovedCommandHashes must be REJECTED!
+	bypassRes := svc.RunSchemePipeline(SchemeRunRequest{
+		RawYAML:           yamlStr,
+		OutputRoot:        t.TempDir(),
+		ConfirmRunCommand: true,
+	})
+	if bypassRes.OK {
+		t.Fatalf("expected RunSchemePipeline with ConfirmRunCommand=true and empty ApprovedCommandHashes to be blocked")
+	}
+
 	// Legacy checkpoint with confirmRunCommand=true but NO approvedCommandHashes -> must be blocked on ResumeTask!
 	cpID := "cp-req08-legacy"
 	outDir := filepath.Join(t.TempDir(), "out")
@@ -65,6 +95,12 @@ pipeline:
 	res := svc.ResumeTaskCheckpoint(cpID)
 	if res.OK {
 		t.Fatalf("expected legacy checkpoint without approvedCommandHashes to be blocked on resume")
+	}
+
+	// ResumeTaskWithCommandConfirmation with WRONG hash must fail WITHOUT mutating checkpoint!
+	badConfirm := svc.ResumeTaskWithCommandConfirmation(cpID, []string{"deadbeefdeadbeef"})
+	if badConfirm.OK {
+		t.Fatalf("expected wrong command hash in ResumeTaskWithCommandConfirmation to be rejected")
 	}
 }
 

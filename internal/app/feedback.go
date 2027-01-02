@@ -216,18 +216,18 @@ func (s *Service) PreviewFeedbackBundle() Response[FeedbackPreview] {
 		bundleFiles = append(bundleFiles, "device-logs/"+filepath.Base(p))
 	}
 
-	taskCount := 0
+	var tasks []taskqueue.TaskSnapshot
 	if s.queue != nil {
-		taskCount = len(s.queue.List())
+		tasks = s.queue.List()
 	}
 	var hits applog.RedactionCounts
-	for _, e := range entries {
-		_, c1 := applog.RedactPrivacyData(e.Message)
-		hits.Add(c1)
-		if e.Detail != "" {
-			_, c2 := applog.RedactPrivacyData(e.Detail)
-			hits.Add(c2)
-		}
+	accumulateEntryRedactionHits(&hits, entries)
+	accumulateTaskRedactionHits(&hits, tasks)
+	for _, p := range appLogPaths {
+		accumulateFileRedactionHits(&hits, p, feedbackMaxAppLogFileBytes)
+	}
+	for _, p := range devLogPaths {
+		accumulateFileRedactionHits(&hits, p, feedbackMaxDeviceLogFileBytes)
 	}
 
 	return okResp(FeedbackPreview{
@@ -237,7 +237,7 @@ func (s *Service) PreviewFeedbackBundle() Response[FeedbackPreview] {
 		UserActionCount:      userActions,
 		DeviceLogFileCount:   len(devLogPaths),
 		DeviceLogTotalBytes:  devLogTotal,
-		TaskCount:            taskCount,
+		TaskCount:            len(tasks),
 		EstimatedBundleFiles: bundleFiles,
 		TargetGitHubURL:      "https://github.com/" + FeedbackGitHubRepo + "/issues",
 		TargetEmail:          FeedbackDeveloperEmail,
@@ -300,7 +300,14 @@ func (s *Service) SubmitFeedback(req FeedbackSubmissionRequest) Response[Feedbac
 		return errResp[FeedbackSubmissionResult](s.logger, "feedback", apperr.New(apperr.CodeInvalidPath, "请填写问题现象或功能建议详情。", "empty description"))
 	}
 
-	s.logger.Info("feedback", fmt.Sprintf("开始准备反馈提交：[%s] %s（渠道=%s，附带全部日志=%v）", kindLabelCN(kind), req.Title, channel, req.IncludeAllLogs), "")
+	// REQ-11: Redact local paths, tokens, serials, IMEIs, IPs, SSIDs, and emails pasted into user feedback text.
+	redactor := s.newDiagnosticRedactor()
+	safeReq := req
+	safeReq.Title = redactor.redactText(req.Title)
+	safeReq.Description = redactor.redactText(req.Description)
+	safeReq.StepsToReproduce = redactor.redactText(req.StepsToReproduce)
+
+	s.logger.Info("feedback", fmt.Sprintf("开始准备反馈提交：[%s] %s（渠道=%s，附带全部日志=%v）", kindLabelCN(kind), safeReq.Title, channel, req.IncludeAllLogs), "")
 
 	var bundle *feedbackBundleStats
 	if req.IncludeAllLogs {
@@ -310,19 +317,22 @@ func (s *Service) SubmitFeedback(req FeedbackSubmissionRequest) Response[Feedbac
 		}
 		zipName := fmt.Sprintf("omniforge-feedback-%s-%04x.zip", time.Now().Format("20060102-150405"), feedbackZipSeq.Add(1)&0xffff)
 		zipPath := filepath.Join(feedbackDir, zipName)
-		built, err := s.buildFeedbackBundleZip(zipPath, req)
+		built, err := s.buildFeedbackBundleZip(zipPath, safeReq)
 		if err != nil {
 			return errResp[FeedbackSubmissionResult](s.logger, "feedback", err)
 		}
 		bundle = built
 	} else {
-		redactor := s.newDiagnosticRedactor()
 		envSnap := s.collectDiagnosticRuntimeEnv(redactor)
-		reportMD := buildFeedbackMarkdownReport(req, envSnap, "", "", 0, 0)
+		reportMD := buildFeedbackMarkdownReport(safeReq, envSnap, "", "", 0, 0)
 		bundle = &feedbackBundleStats{
 			ReportMarkdown: reportMD,
 		}
 	}
+	// Dispatch using redacted title/description across GitHub URL, GitHub API, mailto, Gmail, and SMTP.
+	req.Title = safeReq.Title
+	req.Description = safeReq.Description
+	req.StepsToReproduce = safeReq.StepsToReproduce
 
 	res := FeedbackSubmissionResult{
 		Channel:           channel,
@@ -794,9 +804,11 @@ func readRedactedTextFile(srcPath string, maxBytes int64, redactor *diagnosticRe
 	}
 	var r io.Reader = f
 	truncatedPrefix := ""
+	seeked := false
 	if maxBytes > 0 && st.Size() > maxBytes {
 		// Read the tail (latest logs) when file exceeds maxBytes.
 		if _, sErr := f.Seek(st.Size()-maxBytes, io.SeekStart); sErr == nil {
+			seeked = true
 			truncatedPrefix = fmt.Sprintf("...(earlier %d bytes omitted; showing latest %d bytes)\n", st.Size()-maxBytes, maxBytes)
 		}
 		r = io.LimitReader(f, maxBytes)
@@ -805,7 +817,15 @@ func readRedactedTextFile(srcPath string, maxBytes int64, redactor *diagnosticRe
 	if err != nil {
 		return "", err
 	}
-	return truncatedPrefix + redactor.redactText(string(raw)), nil
+	text := string(raw)
+	// When seeking into the middle of a large file, drop the truncated partial first line so we
+	// never split a multi-byte UTF-8 rune or leave the trailing half of a secret unredacted!
+	if seeked {
+		if nl := strings.IndexByte(text, '\n'); nl >= 0 && nl+1 < len(text) {
+			text = text[nl+1:]
+		}
+	}
+	return truncatedPrefix + redactor.redactText(text), nil
 }
 
 func tailLines(lines []string, limit int) string {

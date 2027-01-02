@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -170,12 +171,15 @@ func (s *Store) listLocked() ([]Entry, error) {
 		return nil, apperr.Wrap(apperr.CodeStateSaveFailed, "无法读取用户方案目录。", userDir, err)
 	}
 	var userItems []Entry
+	seenUserID := make(map[string]bool)
+	// Sort dir entries so .yaml deterministically takes precedence over .yml on same-stem collision.
+	slices.SortFunc(dirEntries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	for _, de := range dirEntries {
 		if de.IsDir() || !isSchemeYAMLFile(de.Name()) {
 			continue
 		}
 		id := strings.TrimSuffix(de.Name(), filepath.Ext(de.Name()))
-		if !safeIDRe.MatchString(id) || s.isBuiltinID(id) {
+		if !safeIDRe.MatchString(id) || s.isBuiltinID(id) || seenUserID[id] {
 			continue
 		}
 		fullPath := filepath.Join(userDir, de.Name())
@@ -187,15 +191,13 @@ func (s *Store) listLocked() ([]Entry, error) {
 		if err != nil {
 			continue
 		}
+		seenUserID[id] = true
 		sum := sha256.Sum256(raw)
 		srcKind := strings.ToLower(strings.TrimSpace(doc.Meta.Source))
 		if srcKind != "imported" && srcKind != "user" {
 			srcKind = "user"
 		}
-		srcHash := strings.TrimSpace(doc.Meta.SourceHash)
-		if srcHash == "" {
-			srcHash = hex.EncodeToString(sum[:])
-		}
+		srcHash := hex.EncodeToString(sum[:])
 		entry := Entry{
 			ID:         id,
 			Builtin:    false,
@@ -298,6 +300,8 @@ func (s *Store) saveUserLockedEntry(id string, doc Document, rawYAML []byte) (En
 	if err := atomicWriteFile(targetPath, rawYAML); err != nil {
 		return Entry{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法保存用户方案文件。", targetPath, err)
 	}
+	// Remove stale .yml twin if an older migration left targetID.yml alongside targetID.yaml.
+	_ = os.Remove(filepath.Join(userDir, targetID+".yml"))
 	entries, err := s.listLocked()
 	if err != nil {
 		return Entry{}, err
@@ -546,13 +550,30 @@ func atomicWriteFile(path string, data []byte) error {
 		_ = tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(path)
+		bak := fmt.Sprintf("%s.swapbak-%d", path, time.Now().UnixNano())
+		moved := false
+		if _, stErr := os.Lstat(path); stErr == nil {
+			if mvErr := os.Rename(path, bak); mvErr != nil {
+				return mvErr
+			}
+			moved = true
+		}
 		if err2 := os.Rename(tmpName, path); err2 != nil {
+			if moved {
+				_ = os.Rename(bak, path)
+			}
 			return err2
+		}
+		if moved {
+			_ = os.Remove(bak)
 		}
 	}
 	ok = true

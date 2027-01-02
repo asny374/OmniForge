@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"omniforge/internal/core/apperr"
+	"omniforge/internal/core/safepath"
 )
 
 // VintfHALEntry represents one parsed <hal> block from Android VINTF XML.
@@ -89,22 +90,35 @@ func ScanVintfDiff(donorRoot, baseRoot string) VintfDiffReport {
 func scanVintfTree(root string) ([]string, map[string]VintfHALEntry) {
 	hals := make(map[string]VintfHALEntry)
 	var files []string
-	if strings.TrimSpace(root) == "" {
+	cleanRoot := filepath.Clean(strings.TrimSpace(root))
+	if cleanRoot == "" || cleanRoot == "." {
 		return files, hals
 	}
-	_ = filepath.WalkDir(root, func(p string, d iofs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	_ = filepath.WalkDir(cleanRoot, func(p string, d iofs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		slash := strings.ToLower(filepath.ToSlash(p))
 		if !strings.HasSuffix(slash, ".xml") || !strings.Contains(slash, "/vintf/") {
 			return nil
 		}
+		if safepath.EnsureSafeTarget(cleanRoot, p) != nil {
+			return nil
+		}
 		raw, rErr := os.ReadFile(p)
 		if rErr != nil {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, p)
+		rel, _ := filepath.Rel(cleanRoot, p)
 		files = append(files, filepath.ToSlash(rel))
 		for _, blk := range vintfHalBlockRe.FindAllString(string(raw), -1) {
 			nm := vintfNameRe.FindStringSubmatch(blk)
@@ -130,12 +144,13 @@ func scanVintfTree(root string) ([]string, map[string]VintfHALEntry) {
 
 // ApplyVintfMerge applies VINTF merge/relaxation options onto targetRoot with snapshot protection.
 func ApplyVintfMerge(donorRoot, targetRoot string, mergeMissingHals, relaxMatrix bool, snaps *SnapshotStore, snap *SnapshotManifest) ([]string, error) {
-	if strings.TrimSpace(targetRoot) == "" {
+	cleanTarget := filepath.Clean(strings.TrimSpace(targetRoot))
+	if cleanTarget == "" || cleanTarget == "." {
 		return nil, apperr.New(apperr.CodeInvalidPath, "VINTF 处理未指定目标工作树目录。", "")
 	}
 	var changed []string
 	_, donorHals := scanVintfTree(donorRoot)
-	targetFiles, targetHals := scanVintfTree(targetRoot)
+	targetFiles, targetHals := scanVintfTree(cleanTarget)
 
 	if mergeMissingHals && len(donorHals) > 0 {
 		// Append missing donor HAL blocks into the first target manifest.xml (or create fragment)
@@ -150,12 +165,15 @@ func ApplyVintfMerge(donorRoot, targetRoot string, mergeMissingHals, relaxMatrix
 			manifestPath := ""
 			for _, rel := range targetFiles {
 				if strings.Contains(strings.ToLower(rel), "manifest") {
-					manifestPath = filepath.Join(targetRoot, filepath.FromSlash(rel))
+					manifestPath = filepath.Join(cleanTarget, filepath.FromSlash(rel))
 					break
 				}
 			}
 			if manifestPath == "" {
-				manifestPath = filepath.Join(targetRoot, "etc", "vintf", "manifest", "omniforge_porting_hals.xml")
+				manifestPath = filepath.Join(cleanTarget, "etc", "vintf", "manifest", "omniforge_porting_hals.xml")
+			}
+			if err := safepath.EnsureSafeTarget(cleanTarget, manifestPath); err != nil {
+				return changed, apperr.Wrap(apperr.CodeInvalidPath, "VINTF manifest 路径越界或命中符号链接/联接点。", manifestPath, err)
 			}
 			if err := snaps.RecordBeforeWrite(snap, manifestPath); err != nil {
 				return changed, err
@@ -167,10 +185,10 @@ func ApplyVintfMerge(donorRoot, targetRoot string, mergeMissingHals, relaxMatrix
 			} else {
 				nextText = "<manifest version=\"1.0\" type=\"framework\">\n" + strings.Join(missingBlocks, "\n") + "\n</manifest>\n"
 			}
-			if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
+			if err := safepath.MkdirAllInRoot(cleanTarget, filepath.Dir(manifestPath), 0o755); err != nil {
 				return changed, err
 			}
-			if err := os.WriteFile(manifestPath, []byte(nextText), 0o644); err != nil {
+			if err := safepath.WriteFileInRoot(cleanTarget, manifestPath, []byte(nextText), 0o644); err != nil {
 				return changed, err
 			}
 			changed = append(changed, manifestPath)
@@ -182,7 +200,10 @@ func ApplyVintfMerge(donorRoot, targetRoot string, mergeMissingHals, relaxMatrix
 			if !strings.Contains(strings.ToLower(rel), "matrix") {
 				continue
 			}
-			full := filepath.Join(targetRoot, filepath.FromSlash(rel))
+			full := filepath.Join(cleanTarget, filepath.FromSlash(rel))
+			if err := safepath.EnsureSafeTarget(cleanTarget, full); err != nil {
+				return changed, apperr.Wrap(apperr.CodeInvalidPath, "VINTF matrix 路径越界或命中符号链接/联接点。", full, err)
+			}
 			raw, err := os.ReadFile(full)
 			if err != nil {
 				continue
@@ -193,7 +214,7 @@ func ApplyVintfMerge(donorRoot, targetRoot string, mergeMissingHals, relaxMatrix
 				if err := snaps.RecordBeforeWrite(snap, full); err != nil {
 					return changed, err
 				}
-				if err := os.WriteFile(full, []byte(updated), 0o644); err != nil {
+				if err := safepath.WriteFileInRoot(cleanTarget, full, []byte(updated), 0o644); err != nil {
 					return changed, err
 				}
 				changed = append(changed, full)
@@ -203,6 +224,7 @@ func ApplyVintfMerge(donorRoot, targetRoot string, mergeMissingHals, relaxMatrix
 	return changed, nil
 }
 
+// InspectVintfHals compares donor and base VINTF HAL entries for all HALs matching any substring in filters
 // (or all HALs when filters is empty), including same-version matches so read-only checks (C4) show both sides.
 func InspectVintfHals(donorRoot, baseRoot string, filters []string) VintfDiffReport {
 	donorFiles, donorHals := scanVintfTree(donorRoot)

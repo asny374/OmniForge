@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"omniforge/internal/core/apperr"
@@ -15,6 +16,12 @@ import (
 )
 
 const checkpointsDir = "checkpoints"
+
+var checkpointIDSeq atomic.Uint64
+
+func (s *Service) nextCheckpointID(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano(), checkpointIDSeq.Add(1))
+}
 
 type activeCheckpointClaim struct {
 	token   uint64
@@ -354,10 +361,19 @@ func (s *Service) resumePayloadExtractCheckpoint(cp *checkpoint.TaskCheckpoint, 
 
 		var repRes *payload.ExtractReport
 		if len(remaining) > 0 {
+			var skippedBytes int64
+			for _, p := range extractedParts {
+				skippedBytes += p.SizeBytes
+			}
 			rep.Report(5, fmt.Sprintf("断点续做：已验证跳过 %d 个已完成分区，继续提取剩余 %d 个分区", len(skipMap), len(remaining)))
 			subRes, eErr := payload.ExtractPartitions(ctx, cp.InputPath, remaining, cp.OutputDir, payload.ExtractOptions{
 				XZToolPath:       strings.TrimSpace(xzTool),
 				AllowIncremental: allowIncremental,
+				OnByteProgress: func(done, total int64) {
+					if br, ok := rep.(taskqueue.ByteProgressReporter); ok {
+						br.ReportBytes(skippedBytes+done, skippedBytes+total, "")
+					}
+				},
 				OnPartitionDone: func(p payload.ExtractedPartition) {
 					if _, mErr := s.checkpoints.MarkStep(cp.ID, p.Name, func(st *checkpoint.StepRecord) {
 						st.Status = checkpoint.StepCompleted
@@ -462,20 +478,14 @@ func (s *Service) resumeSchemeCheckpoint(cp *checkpoint.TaskCheckpoint, tok uint
 			}
 		}
 	}
-	// REQ-08: If the scheme contains run_command steps and checkpoint lacks matching approvedCommandHashes,
-	// force fresh confirmation instead of blindly resuming.
+	// REQ-08: Fail CLOSED if scheme inspection fails or if checkpoint lacks matching approvedCommandHashes.
 	if confirmed {
 		insp := s.InspectSchemeRunCommandsDetailed(schemeID, rawYAML)
-		if insp.OK && len(insp.Data.Commands) > 0 {
-			approvedSet := make(map[string]bool, len(approvedHashes))
-			for _, h := range approvedHashes {
-				approvedSet[h] = true
-			}
-			for _, cmd := range insp.Data.Commands {
-				if !approvedSet[cmd.Hash] {
-					confirmed = false
-					break
-				}
+		if !insp.OK {
+			confirmed = false
+		} else if len(insp.Data.Commands) > 0 {
+			if verifyApprovedCommandHashes(insp.Data.Commands, approvedHashes) != nil {
+				confirmed = false
 			}
 		}
 	}

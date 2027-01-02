@@ -19,8 +19,8 @@ func (s *Service) ListPortingPresets() Response[[]porting.PortingPreset] {
 // ApplyPortingPresetsToBoard inserts the selected preset cards/rules into an existing Kanban board
 // and persists the updated board. Every inserted card remains editable, reorderable, and deletable.
 func (s *Service) ApplyPortingPresetsToBoard(boardID string, presetIDs []string) Response[porting.PresetApplyResult] {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
+	s.workspaceMu.Lock()
+	defer s.workspaceMu.Unlock()
 	if s.portingStore == nil {
 		return errResp[porting.PresetApplyResult](s.logger, "porting", apperr.New(apperr.CodeInternalError, "移植看板存储未初始化。", ""))
 	}
@@ -78,8 +78,8 @@ func (s *Service) BuildPortingDependencyAutofill(targetRoot, donorRoot string, s
 // ApplyPortingDependencyAutofillToBoard builds an ELF dependency autofill plan and inserts a ready-to-review
 // CardModifyFilePatch card into the specified porting board (N7, G1 complete form).
 func (s *Service) ApplyPortingDependencyAutofillToBoard(boardID, targetRoot, donorRoot string, specificRelPaths []string) Response[porting.DependencyAutofillPlan] {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
+	s.workspaceMu.Lock()
+	defer s.workspaceMu.Unlock()
 	if s.portingStore == nil {
 		return errResp[porting.DependencyAutofillPlan](s.logger, "porting", apperr.New(apperr.CodeInternalError, "移植看板存储未初始化。", ""))
 	}

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"omniforge/internal/core/applog"
 )
 
 // BootTimelineStage describes one milestone stage and its elapsed delta during Android boot (E5).
@@ -127,22 +129,46 @@ func parseLogcatTimeMs(ts string) int64 {
 }
 
 var (
-	redactIMEIRe   = regexp.MustCompile(`\b\d{15,17}\b`)
+	redactIMEI15Re = regexp.MustCompile(`\b\d{15}\b`)
 	redactMACRe    = regexp.MustCompile(`\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b`)
-	redactEmailRe  = regexp.MustCompile(`[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}`)
-	redactIPv4Re   = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	redactSerialRe = regexp.MustCompile(`(?i)(ro\.serialno|ro\.boot\.serialno|androidboot\.serialno)\s*[=:]\s*([^\s,\]]+)`)
-	redactWinUser  = regexp.MustCompile(`(?i)([A-Z]:[\\/]Users[\\/])([^\\/\s]+)`)
+	redactWinUser  = regexp.MustCompile(`(?i)([A-Z]:[\\/]Users[\\/])([^\\/\s"']+)`)
+	redactUnixUser = regexp.MustCompile(`(/(?:Users|home)/)([^/\s"']+)`)
 )
 
-// RedactSensitiveLogText strips IMEI, MAC, email, IPv4, device serials, and Windows usernames (E1).
+func isValidLuhn15(digits string) bool {
+	if len(digits) != 15 {
+		return false
+	}
+	sum := 0
+	for i := 0; i < 15; i++ {
+		d := int(digits[i] - '0')
+		if d < 0 || d > 9 {
+			return false
+		}
+		if i%2 == 1 {
+			d *= 2
+			if d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+	}
+	return sum%10 == 0
+}
+
+// RedactSensitiveLogText strips credentials, IMEI/MEID, MAC, email, IPv4/IPv6, Wi-Fi SSID,
+// device serials, and local usernames without corrupting ROM version numbers or timestamps (E1/REQ-11).
 func RedactSensitiveLogText(in string) string {
-	s := redactSerialRe.ReplaceAllString(in, "$1=[REDACTED_SERIAL]")
-	s = redactEmailRe.ReplaceAllString(s, "[REDACTED_EMAIL]")
+	s, _ := applog.RedactPrivacyData(in)
 	s = redactMACRe.ReplaceAllString(s, "[REDACTED_MAC]")
-	s = redactIPv4Re.ReplaceAllString(s, "[REDACTED_IP]")
-	s = redactIMEIRe.ReplaceAllString(s, "[REDACTED_ID]")
+	s = redactIMEI15Re.ReplaceAllStringFunc(s, func(m string) string {
+		if isValidLuhn15(m) {
+			return "[REDACTED_IMEI]"
+		}
+		return m
+	})
 	s = redactWinUser.ReplaceAllString(s, "${1}[REDACTED_USER]")
+	s = redactUnixUser.ReplaceAllString(s, "${1}[REDACTED_USER]")
 	return s
 }
 
@@ -196,7 +222,7 @@ func BuildRedactedHelpBundleMarkdown(info *DeviceInfo, analysis LogAnalysis) str
 		limit := min(20, len(analysis.Crashes))
 		for i := 0; i < limit; i++ {
 			c := analysis.Crashes[i]
-			fmt.Fprintf(&sb, "- `#%d` [%s] **%s** `%s`: %s\n", c.LineID, c.Timestamp, c.Kind, c.Tag, RedactSensitiveLogText(c.Summary))
+			fmt.Fprintf(&sb, "- `#%d` [%s] **%s** `%s`: %s\n", c.LineID, c.Timestamp, c.Kind, c.Tag, redactWithSerial(c.Summary, info))
 		}
 		sb.WriteString("\n")
 	}
@@ -207,7 +233,7 @@ func BuildRedactedHelpBundleMarkdown(info *DeviceInfo, analysis LogAnalysis) str
 		for i := 0; i < limit; i++ {
 			seg := analysis.BootFailureSegments[i]
 			fmt.Fprintf(&sb, "### %s (#%d–#%d · %s)\n\n```text\n%s\n```\n\n",
-				seg.Title, seg.StartLineID, seg.EndLineID, seg.Reason, RedactSensitiveLogText(strings.Join(seg.Lines, "\n")))
+				seg.Title, seg.StartLineID, seg.EndLineID, seg.Reason, redactWithSerial(strings.Join(seg.Lines, "\n"), info))
 		}
 	}
 

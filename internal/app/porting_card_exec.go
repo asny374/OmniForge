@@ -33,6 +33,7 @@ func (s *Service) executeSinglePortingCard(
 	fallbackAVBKeyPath string,
 	fallbackAVBKeySHA string,
 	approved scriptApprovals,
+	alreadyLocked map[string]bool,
 ) (result porting.CardRunSummary, snapshotID string, runErr error) {
 	var snap *porting.SnapshotManifest
 	// A later target can be rejected after earlier writes. Undo them using the
@@ -544,8 +545,9 @@ func (s *Service) executeSinglePortingCard(
 				card.ID,
 			)
 		}
-		if !permissive && policyFile == "" && len(selectedRuleIDs) == 0 && !verifySecilc {
-			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 卡片未开启 Permissive、未导入策略补丁、未勾选 avc 候选规则且未开启 secilc 编译验证，请先配置或关闭此卡开关。", card.ID)
+		hasAvcRulesToApply := len(selectedRuleIDs) > 0 && len(parsedRules) > 0
+		if !permissive && policyFile == "" && !hasAvcRulesToApply && !verifySecilc {
+			return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "SELinux 卡片未开启 Permissive、未导入策略补丁、未勾选有效 avc 候选规则且未开启 secilc 编译验证，请先配置或关闭此卡开关。", card.ID)
 		}
 		snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 		var changed []string
@@ -553,18 +555,21 @@ func (s *Service) executeSinglePortingCard(
 		var cilToVerify string
 		if permissive {
 			cfgDst := filepath.Join(targetWorkTree, "etc", "selinux", "omniforge_selinux_mode.conf")
+			if err := safepath.EnsureSafeTarget(targetWorkTree, cfgDst); err != nil {
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeInvalidPath, "SELinux 模式配置路径越界或命中符号链接/联接点。", cfgDst, err)
+			}
 			if rErr := s.portingSnaps.RecordBeforeWrite(snap, cfgDst); rErr != nil {
 				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 SELinux 配置快照失败，已停止。", cfgDst, rErr)
 			}
-			if err := os.MkdirAll(filepath.Dir(cfgDst), 0o755); err != nil {
+			if err := safepath.MkdirAllInRoot(targetWorkTree, filepath.Dir(cfgDst), 0o755); err != nil {
 				return porting.CardRunSummary{}, "", err
 			}
-			if err := os.WriteFile(cfgDst, []byte("SELINUX=permissive\nANDROIDBOOT_CMDLINE_APPEND=androidboot.selinux=permissive\n"), 0o644); err != nil {
+			if err := safepath.WriteFileInRoot(targetWorkTree, cfgDst, []byte("SELINUX=permissive\nANDROIDBOOT_CMDLINE_APPEND=androidboot.selinux=permissive\n"), 0o644); err != nil {
 				return porting.CardRunSummary{}, "", err
 			}
 			changed = append(changed, cfgDst)
 		}
-		if len(selectedRuleIDs) > 0 && len(parsedRules) > 0 {
+		if hasAvcRulesToApply {
 			prev, pErr := devicelog.BuildSELinuxPatchPreview(targetWorkTree, targetPolicyRel, cfgStr(card.Config, "targetPolicyFormat"), parsedRules, selectedRuleIDs)
 			if pErr != nil {
 				return porting.CardRunSummary{}, "", pErr
@@ -585,6 +590,9 @@ func (s *Service) executeSinglePortingCard(
 		}
 		if policyFile != "" {
 			dst := filepath.Join(targetWorkTree, "etc", "selinux", filepath.Base(policyFile))
+			if err := safepath.EnsureSafeTarget(targetWorkTree, dst); err != nil {
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeInvalidPath, "SELinux 策略补丁目标路径越界或命中符号链接/联接点。", dst, err)
+			}
 			if rErr := s.portingSnaps.RecordBeforeWrite(snap, dst); rErr != nil {
 				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录 SELinux 补丁快照失败，已停止。", dst, rErr)
 			}
@@ -592,10 +600,10 @@ func (s *Service) executeSinglePortingCard(
 			if rErr != nil {
 				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeFileNotFound, "找不到 SELinux 策略补丁文件。", policyFile, rErr)
 			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			if err := safepath.MkdirAllInRoot(targetWorkTree, filepath.Dir(dst), 0o755); err != nil {
 				return porting.CardRunSummary{}, "", err
 			}
-			if err := os.WriteFile(dst, raw, 0o644); err != nil {
+			if err := safepath.WriteFileInRoot(targetWorkTree, dst, raw, 0o644); err != nil {
 				return porting.CardRunSummary{}, "", err
 			}
 			changed = append(changed, dst)
@@ -604,8 +612,15 @@ func (s *Service) executeSinglePortingCard(
 		secilcNote := ""
 		if verifySecilc {
 			if cilToVerify == "" {
-				rel := firstNonEmptyStr(targetPolicyRel, "etc/selinux/plat_sepolicy.cil")
-				cilToVerify = filepath.Join(targetWorkTree, filepath.FromSlash(strings.TrimLeft(rel, "/")))
+				rel := strings.TrimLeft(strings.ReplaceAll(firstNonEmptyStr(targetPolicyRel, "etc/selinux/plat_sepolicy.cil"), "\\", "/"), "/")
+				relOS := filepath.FromSlash(rel)
+				if rel == "" || strings.Contains(rel, "..") || strings.Contains(rel, ":") || !filepath.IsLocal(relOS) {
+					return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, "secilc 验证目标相对路径非法或包含路径穿越。", targetPolicyRel)
+				}
+				cilToVerify = filepath.Join(targetWorkTree, relOS)
+			}
+			if err := safepath.EnsureSafeTarget(targetWorkTree, cilToVerify); err != nil {
+				return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeInvalidPath, "secilc 验证目标路径越出工作树或命中符号链接/联接点。", cilToVerify, err)
 			}
 			extPaths := s.externalToolPaths()
 			vRes, vErr := devicelog.VerifySELinuxWithSecilc(ctx, extPaths.SecilcPath, extPaths.ToolsWorkDir, cilToVerify)
@@ -730,9 +745,19 @@ func (s *Service) executeSinglePortingCard(
 		mode := firstNonEmptyStr(cfgStr(card.Config, "mode"), "module")
 		partName := filepath.Base(wt)
 		if mode == "remove" {
+			cleanWT := filepath.Clean(wt)
 			snap = s.portingSnaps.Begin(board.ID, card.ID, card.Title)
 			for _, rel := range targets {
-				if rErr := s.portingSnaps.RecordBeforeWrite(snap, filepath.Join(wt, filepath.FromSlash(rel))); rErr != nil {
+				normRel := strings.TrimLeft(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "/")
+				relOS := filepath.FromSlash(normRel)
+				if normRel == "" || strings.Contains(normRel, "..") || strings.Contains(normRel, ":") || !filepath.IsLocal(relOS) {
+					return porting.CardRunSummary{}, "", apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("预装精简目标路径非法或存在目录穿越：%q", rel), rel)
+				}
+				targetAbs := filepath.Join(cleanWT, relOS)
+				if err := safepath.EnsureSafeTarget(cleanWT, targetAbs); err != nil {
+					return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeInvalidPath, fmt.Sprintf("预装精简目标路径越界或命中符号链接/联接点：%q", rel), rel, err)
+				}
+				if rErr := s.portingSnaps.RecordBeforeWrite(snap, targetAbs); rErr != nil {
 					return porting.CardRunSummary{}, "", apperr.Wrap(apperr.CodeStateSaveFailed, "记录精简删除前快照失败，已中止删除以免无法回滚。", rel, rErr)
 				}
 			}
@@ -870,7 +895,7 @@ func (s *Service) executeSinglePortingCard(
 			}
 		}
 		erofsComp := strings.TrimSpace(cfgStr(card.Config, "erofsCompressor"))
-		repackedParts, repackedComps, externalEditWarnings, rErr := s.repackModifiedBoardWorkTrees(ctx, board, donorRoot, baseRoot, erofsComp, replMap, rep)
+		repackedParts, repackedComps, externalEditWarnings, rErr := s.repackModifiedBoardWorkTrees(ctx, board, donorRoot, baseRoot, erofsComp, replMap, rep, alreadyLocked)
 		if rErr != nil {
 			return porting.CardRunSummary{}, "", rErr
 		}

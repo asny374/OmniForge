@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -149,7 +150,7 @@ func ExportMigrationPack(destZipPath, dataRoot, settingsPath, schemesUserDir, re
 		Format:         MigrationPackFormat,
 		SchemaVersion:  CurrentSchemaVersion,
 		ExportedAt:     now,
-		SourceDataRoot: sysinfo.ExpandLongPath(dataRoot),
+		SourceDataRoot: filepath.Base(sysinfo.ExpandLongPath(dataRoot)),
 		SchemeCount:    schemeCount,
 		RecipeCount:    recipeCount,
 	}
@@ -205,12 +206,15 @@ func ImportMigrationPack(
 
 	var (
 		hasManifest   bool
+		hasSettings   bool
 		manifest      MigrationManifest
 		settingsBytes []byte
 		schemes       = make(map[string][]byte)
 		schemesNorm   = make(map[string]string)
+		schemesStem   = make(map[string]string)
 		recipes       = make(map[string][]byte)
 		recipesNorm   = make(map[string]string)
+		recipesStem   = make(map[string]string)
 		totalRead     int64
 	)
 
@@ -249,11 +253,18 @@ func ImportMigrationPack(
 
 		switch {
 		case cleaned == "manifest.json":
+			if hasManifest {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, "迁移包包含重复的 manifest.json 条目，已中止导入。", srcZipPath)
+			}
 			if err := json.Unmarshal(data, &manifest); err != nil {
 				return MigrationImportResult{}, apperr.Wrap(apperr.CodeCorruptedInput, "迁移包 manifest.json 格式无效。", srcZipPath, err)
 			}
 			hasManifest = true
 		case cleaned == "config/settings.yaml":
+			if hasSettings {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, "迁移包包含重复的 config/settings.yaml 条目，已中止导入。", srcZipPath)
+			}
+			hasSettings = true
 			settingsBytes = data
 		case strings.HasPrefix(cleaned, "schemes/user/"):
 			base := path.Base(cleaned)
@@ -267,7 +278,15 @@ func ImportMigrationPack(
 			if prev, dup := schemesNorm[normKey]; dup {
 				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含 Windows 大小写/别名冲突的方案文件：%q 与 %q。", prev, base), zf.Name)
 			}
+			stem := strings.TrimSuffix(normKey, path.Ext(normKey))
+			if prev, dup := schemesStem[stem]; dup {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含同 ID 不同扩展名冲突的方案文件：%q 与 %q。", prev, base), zf.Name)
+			}
+			if !validMigrationSchemeStem(strings.TrimSuffix(base, path.Ext(base))) {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包方案 ID %q 包含非法字符。", strings.TrimSuffix(base, path.Ext(base))), zf.Name)
+			}
 			schemesNorm[normKey] = base
+			schemesStem[stem] = base
 			schemes[base] = data
 		case strings.HasPrefix(cleaned, "recipes/"):
 			base := path.Base(cleaned)
@@ -281,7 +300,12 @@ func ImportMigrationPack(
 			if prev, dup := recipesNorm[normKey]; dup {
 				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含 Windows 大小写/别名冲突的配方文件：%q 与 %q。", prev, base), zf.Name)
 			}
+			stem := strings.TrimSuffix(normKey, path.Ext(normKey))
+			if prev, dup := recipesStem[stem]; dup {
+				return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含同 ID 不同扩展名冲突的配方文件：%q 与 %q。", prev, base), zf.Name)
+			}
 			recipesNorm[normKey] = base
+			recipesStem[stem] = base
 			recipes[base] = data
 		default:
 			return MigrationImportResult{}, apperr.New(apperr.CodeCorruptedInput, fmt.Sprintf("迁移包包含非预期条目 %q，已中止导入。", cleaned), zf.Name)
@@ -301,7 +325,14 @@ func ImportMigrationPack(
 	var missingPaths []string
 	if len(settingsBytes) > 0 {
 		s := GlobalSettings{
-			Updates:  UpdatesConfig{CheckOnStartup: true},
+			RepackDefaults: RepackDefaults{
+				VerifyAfterRepack: true,
+			},
+			Updates: UpdatesConfig{
+				CheckOnStartup:         true,
+				AutoPromptOnNewVersion: true,
+				PeriodicCheckHours:     6,
+			},
 			Behavior: DefaultBehaviorConfig(),
 		}
 		if err := yaml.Unmarshal(settingsBytes, &s); err != nil {
@@ -320,6 +351,11 @@ func ImportMigrationPack(
 			{"工程目录", s.Paths.ProjectsDir},
 			{"日志目录", s.Logging.LogDir},
 			{"工具目录", s.Paths.ToolsWorkDir},
+			{"magiskboot 路径", s.Paths.MagiskbootPath},
+			{"aapt2 路径", s.Paths.Aapt2Path},
+			{"apksigner 路径", s.Paths.ApksignerPath},
+			{"zipalign 路径", s.Paths.ZipalignPath},
+			{"secilc 路径", s.Paths.SecilcPath},
 		} {
 			p := strings.TrimSpace(chk.path)
 			if p == "" {
@@ -402,7 +438,7 @@ func ImportMigrationPack(
 		}
 	}
 
-	// Write imported files atomically without losing existing target on failure (BUG-007 / BUG-025)
+	// Write imported files atomically with full rollback on mid-import failure (BUG-007 / BUG-025)
 	writeAtomic := func(dst string, data []byte) error {
 		dir := filepath.Dir(dst)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -418,11 +454,35 @@ func ImportMigrationPack(
 			_ = os.Remove(tmp)
 			return wErr
 		}
+		if sErr := tmpFile.Sync(); sErr != nil {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmp)
+			return sErr
+		}
 		if cErr := tmpFile.Close(); cErr != nil {
 			_ = os.Remove(tmp)
 			return cErr
 		}
 		return replaceFileAtomic(tmp, dst)
+	}
+
+	type writtenOp struct {
+		dst       string
+		backupRel string
+	}
+	var written []writtenOp
+	rollbackWritten := func() {
+		for i := len(written) - 1; i >= 0; i-- {
+			w := written[i]
+			if backupCreated && w.backupRel != "" {
+				bakPath := filepath.Join(backupRoot, w.backupRel)
+				if orig, err := os.ReadFile(bakPath); err == nil {
+					_ = writeAtomic(w.dst, orig)
+					continue
+				}
+			}
+			_ = os.Remove(w.dst)
+		}
 	}
 
 	if parsedSettings != nil {
@@ -432,18 +492,26 @@ func ImportMigrationPack(
 		}
 		header := "# OmniForge 全局设置文件 (人类可读 YAML，支持手动查看与备份)\n"
 		if err := writeAtomic(settingsPath, append([]byte(header), rawOut...)); err != nil {
+			rollbackWritten()
 			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入导入的 settings.yaml 失败。", settingsPath, err)
 		}
+		written = append(written, writtenOp{dst: settingsPath, backupRel: filepath.Join("config", "settings.yaml")})
 	}
 	for name, raw := range schemes {
-		if err := writeAtomic(filepath.Join(schemesUserDir, name), raw); err != nil {
-			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("写入导入方案 %s 失败。", name), name, err)
+		dst := filepath.Join(schemesUserDir, name)
+		if err := writeAtomic(dst, raw); err != nil {
+			rollbackWritten()
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("写入导入方案 %s 失败（已回滚之前写入的条目）。", name), name, err)
 		}
+		written = append(written, writtenOp{dst: dst, backupRel: filepath.Join("schemes", "user", name)})
 	}
 	for name, raw := range recipes {
-		if err := writeAtomic(filepath.Join(recipesDir, name), raw); err != nil {
-			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("写入导入配方 %s 失败。", name), name, err)
+		dst := filepath.Join(recipesDir, name)
+		if err := writeAtomic(dst, raw); err != nil {
+			rollbackWritten()
+			return MigrationImportResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, fmt.Sprintf("写入导入配方 %s 失败（已回滚之前写入的条目）。", name), name, err)
 		}
+		written = append(written, writtenOp{dst: dst, backupRel: filepath.Join("recipes", name)})
 	}
 
 	resBackup := ""
@@ -466,6 +534,12 @@ var windowsReservedNames = map[string]bool{
 	"con": true, "prn": true, "aux": true, "nul": true,
 	"com1": true, "com2": true, "com3": true, "com4": true, "com5": true, "com6": true, "com7": true, "com8": true, "com9": true,
 	"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true, "lpt5": true, "lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
+}
+
+var migrationSchemeStemRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+func validMigrationSchemeStem(stem string) bool {
+	return migrationSchemeStemRe.MatchString(stem)
 }
 
 func normalizeWindowsFileKey(name string) (string, error) {

@@ -90,29 +90,40 @@ func TestE3WailsBindingParityWithGoService(t *testing.T) {
 		t.Errorf("WailsServiceBinding parameter count drift vs Go *Service: %v", arityMismatches)
 	}
 
-	// 4. Report Go *Service exported RPCs missing from WailsServiceBinding (excluding non-RPC lifecycle/wiring methods).
+	// 4. Enforce that every exported Go *Service method is either bound in WailsServiceBinding
+	// or explicitly listed as a non-RPC lifecycle/wiring method or headless file-path variant.
 	nonRPCAllowlist := map[string]bool{
-		"Startup":                       true,
-		"Shutdown":                      true,
-		"DomReady":                      true,
-		"BeforeClose":                   true,
-		"Close":                         true,
-		"HandleCloseRequest":            true,
-		"NotifyTrayAction":              true,
-		"SetTrayHooks":                  true,
-		"SetFileRevealer":               true,
-		"SetURLOpener":                  true,
-		"SetUpdateClient":               true,
-		"SetFeedbackHTTPClient":         true,
-		"SetAppVersion":                 true,
-		"Logger":                        true,
-		"Settings":                      true,
-		"DataRoot":                      true,
-		"Queue":                         true,
-		"Submit":                        true,
-		"DispatchDroppedFiles":          true,
-		"InspectImageQuick":             true,
-		"EmitWindowCloseConfirmRequest": true,
+		// Wails lifecycle hooks (called from main.go, not JS frontend)
+		"Startup":     true,
+		"Shutdown":    true,
+		"BeforeClose": true,
+		// Headless file-path variants whose *Dialog / *To / *WithOptions counterparts are bound in WailsServiceBinding
+		"AuditFastbootHashes":         true,
+		"BuildDiagnosticBundleZip":    true,
+		"ExportDebloatPresetFile":     true,
+		"ExportDeviceLogs":            true,
+		"ExportFilteredDeviceLogs":    true,
+		"ExportProjectAuditToFile":    true,
+		"ExportRecipeFile":            true,
+		"ExportSchemeFile":            true,
+		"ExportSettingsMigrationPack": true,
+		"ImportDebloatPresetFile":     true,
+		"ImportRecipeFile":            true,
+		"ImportSchemeFile":            true,
+		"ImportSettingsMigrationPack": true,
+		"LoadDeviceLogFile":           true,
+		"RepackFastboot":              true,
+		"UnpackPartition":             true,
+	}
+	var staleAllowlist []string
+	for name := range nonRPCAllowlist {
+		if _, exists := goMethods[name]; !exists {
+			staleAllowlist = append(staleAllowlist, name)
+		}
+	}
+	sort.Strings(staleAllowlist)
+	if len(staleAllowlist) > 0 {
+		t.Errorf("nonRPCAllowlist contains dead/renamed methods not on *Service: %v", staleAllowlist)
 	}
 	var missingInTS []string
 	for name := range goMethods {
@@ -125,7 +136,7 @@ func TestE3WailsBindingParityWithGoService(t *testing.T) {
 	}
 	sort.Strings(missingInTS)
 	if len(missingInTS) > 0 {
-		t.Logf("Notice: %d exported Go *Service methods not bound in WailsServiceBinding: %v", len(missingInTS), missingInTS)
+		t.Errorf("exported Go *Service RPCs missing from WailsServiceBinding (bind in backend.ts or explicitly allowlist): %v", missingInTS)
 	}
 }
 

@@ -53,6 +53,7 @@ import type {
   FlashTemplateBundle,
   FlashTemplateOptions,
   FstabConsistencyReport,
+  KnowledgeEntry,
   KnowledgeSearchResult,
   DeviceLogStatus,
   DevicePackageAuditReport,
@@ -162,6 +163,7 @@ import {
   formatBytes,
   renderLiveTaskBanner,
   renderROMInfoSummary,
+  formatTaskProgressMeta,
   taskStatusLabel,
 } from './ui/format';
 import {
@@ -488,6 +490,7 @@ export class OmniForgeApp {
   public propChainAlignMode: 'base' | 'donor' | 'manual' = 'base';
   public propChainDonorRoot = '';
   public propChainAlignPreview: PropAlignResult | null = null;
+  public propChainManualText = '';
   public propChainBusy = false;
   // Phase 2 state (REQ-01, REQ-03, REQ-07)
   public seEnfWorkTree = '';
@@ -520,6 +523,7 @@ export class OmniForgeApp {
   public vintfBusy = false;
   public kbQuery = '';
   public kbResult: KnowledgeSearchResult | null = null;
+  public kbCache: KnowledgeEntry[] = [];
   public kbOpen = false;
   public approvedRunCommandPairs = new Set<string>();
   public pendingCmdConfirmModal: {
@@ -1046,7 +1050,7 @@ export class OmniForgeApp {
       const pctBadge = row.querySelector<HTMLElement>('.of-badge');
       if (pctBadge) pctBadge.textContent = `${snap.percent.toFixed(0)}%`;
       const stageSpan = cancelBtn.previousElementSibling as HTMLElement | null;
-      if (stageSpan) stageSpan.textContent = `${snap.stageText} · ${snap.elapsedMs} ms`;
+      if (stageSpan) stageSpan.textContent = formatTaskProgressMeta(snap);
       const fill = row.querySelector<HTMLElement>('.md3-progress-fill');
       if (fill) fill.style.width = `${Math.min(100, Math.max(0, snap.percent)).toFixed(1)}%`;
       patchedBanner = true;
@@ -1078,6 +1082,7 @@ export class OmniForgeApp {
       dictSettled,
       portingBoardsSettled,
       forceADBPresetsSettled,
+      kbSettled,
     ] = await Promise.allSettled([
       Backend.listWorkspaceStorage(),
       Backend.listPlugins(),
@@ -1088,7 +1093,11 @@ export class OmniForgeApp {
       Backend.getLogDictionary(),
       Backend.listPortingBoards(),
       Backend.listForceADBPresets(),
+      Backend.searchKnowledgeBase(''),
     ]);
+    if (kbSettled.status === 'fulfilled' && kbSettled.value.ok && kbSettled.value.data?.items) {
+      this.kbCache = kbSettled.value.data.items;
+    }
     await this.reloadDebloatPresets(false);
     await this.reloadExternalTools(false);
 
@@ -1241,7 +1250,14 @@ export class OmniForgeApp {
         }
         this.render();
       } else if (ev.key === 'Escape') {
-        if (this.feedbackDraft.open && !this.feedbackDraft.submitting) {
+        if (this.pendingCmdConfirmModal) {
+          this.pendingCmdConfirmModal = null;
+          this.showNotice('已取消执行包含外部命令（run_command）的方案。');
+          this.render();
+        } else if (this.portingPresetsOpen) {
+          this.portingPresetsOpen = false;
+          this.render();
+        } else if (this.feedbackDraft.open && !this.feedbackDraft.submitting) {
           this.closeFeedbackModal();
         } else if (this.onboardingState.open && !this.onboardingState.saving) {
           void this.completeOnboarding(true);
@@ -2290,8 +2306,31 @@ export class OmniForgeApp {
     this.portingImportPreviewRawText = '';
     this.portingPropLimit = 100;
     this.portingFeatureLimit = 100;
+    this.resetPortingBoardProState();
     this.render();
     return true;
+  }
+
+  public resetSELinuxEnforcingState(): void {
+    this.seEnfCandidates = [];
+    this.seEnfSelectedIds.clear();
+    this.seEnfActionOverrides = {};
+    this.seEnfPatchPlan = null;
+    this.seEnfSession = null;
+    this.seEnfSwitchDiff = null;
+  }
+
+  public resetPortingBoardProState(): void {
+    this.compatPreflightReport = null;
+    this.compatPreflightDonor = '';
+    this.compatPreflightBase = '';
+    this.vintfAlignReport = null;
+    this.vintfSelections = {};
+    this.vintfPatchPlan = null;
+    this.vintfDonorRoot = '';
+    this.vintfBaseRoot = '';
+    this.releaseNotesDraft = null;
+    this.releaseNotesBundle = null;
   }
 
   public async createBlankPortingBoard(): Promise<void> {
@@ -2324,6 +2363,7 @@ export class OmniForgeApp {
       this.portingImportPreviewRawText = '';
       this.portingPropLimit = 100;
       this.portingFeatureLimit = 100;
+      this.resetPortingBoardProState();
       this.render();
     });
   }
@@ -2636,6 +2676,10 @@ export class OmniForgeApp {
       this.semanticScan = null;
       this.semanticOdexSelected.clear();
     }
+    if (this.propChainRoot && this.propChainRoot !== val) {
+      this.propChainAlignPreview = null;
+    }
+    this.fstabConsistencyReport = null;
   }
 
   public render(): void {
@@ -2947,6 +2991,27 @@ export class OmniForgeApp {
         results.push({ id: f.id, title: f.title, groupLabel: f.groupLabel });
       }
     }
+    // REQ-06: Live symptom-fix knowledge base matches directly inside Ctrl+K quick search.
+    const kbTokens = q.split(/\s+/).filter(Boolean);
+    for (const entry of this.kbCache) {
+      const hay = [
+        entry.id,
+        entry.symptom,
+        entry.area,
+        ...(entry.keywords ?? []),
+        ...(entry.checks ?? []).map((c) => `${c.kind} ${c.value}`),
+        ...(entry.fixes ?? []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (kbTokens.every((t) => hay.includes(t))) {
+        results.push({
+          id: `dyn:kb:${entry.id}`,
+          title: `${entry.symptom} (${entry.area})`,
+          groupLabel: '症状-修法库',
+        });
+      }
+    }
     return results.slice(0, 12);
   }
 
@@ -2974,12 +3039,48 @@ export class OmniForgeApp {
     }
     if (featureId === 'vintf-align-diff') {
       this.vintfPanelOpen = true;
+      const b = this.getActivePortingBoard();
+      if (b) {
+        if (!this.vintfDonorRoot) {
+          const donorCard = b.cards.find((c) => c.enabled && c.type === 'input_donor');
+          const d = String(donorCard?.config?.unpackedRoot || donorCard?.config?.sourcePath || '').trim();
+          if (d) this.vintfDonorRoot = d;
+        }
+        if (!this.vintfBaseRoot) {
+          const baseCard = b.cards.find((c) => c.enabled && c.type === 'input_base');
+          const br = String(baseCard?.config?.unpackedRoot || baseCard?.config?.sourcePath || '').trim();
+          if (br) this.vintfBaseRoot = br;
+        }
+      }
     } else if (featureId === 'knowledge-index') {
       this.kbOpen = true;
+      if (!this.kbResult) {
+        const res = await Backend.searchKnowledgeBase(this.kbQuery);
+        if (res.ok && res.data) {
+          this.kbResult = res.data;
+          if (!this.kbQuery && res.data.items?.length) this.kbCache = res.data.items;
+        }
+      }
     } else if (featureId === 'structured-release-notes') {
       this.releaseNotesProOpen = true;
     } else if (featureId === 'flash-templates') {
       this.flashTemplatesOpen = true;
+    }
+    if (featureId.startsWith('dyn:kb:')) {
+      const kbId = featureId.slice('dyn:kb:'.length);
+      this.featureSearchQuery = '';
+      this.featureSearchActiveIdx = 0;
+      this.kbOpen = true;
+      this.kbQuery = kbId;
+      const res = await Backend.searchKnowledgeBase(kbId);
+      if (res.ok && res.data) this.kbResult = res.data;
+      if (this.activeZone !== 'porting' && !(await this.switchZone('porting'))) return false;
+      this.highlightedAnchor = 'mod-knowledge-base';
+      this.render();
+      requestAnimationFrame(() => {
+        document.getElementById('mod-knowledge-base')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      return true;
     }
     if (featureId.startsWith('dyn:')) {
       this.featureSearchQuery = '';
@@ -3056,6 +3157,8 @@ export class OmniForgeApp {
       const toolMap: Record<string, string> = {
         'mod-preflight': 'mod-avb',
         'mod-avb-batch': 'mod-avb',
+        'mod-compat-preflight': 'mod-compat',
+        'mod-prop-override-chain': 'mod-prop',
       };
       this.activeToolByTab[target.tab] = toolMap[target.anchor] || target.anchor;
     }
@@ -3957,6 +4060,19 @@ export class OmniForgeApp {
     this.vendorBootConfig = found?.bootconfig ?? '';
     this.vendorBootUseConfig = false;
     this.vendorBootRamdiskFmt = 'keep';
+    this.vendorBootBudget = null;
+    if (workDir) {
+      void this.refreshVendorBootBudget(workDir);
+    }
+  }
+
+  public async refreshVendorBootBudget(workDir: string): Promise<void> {
+    if (!workDir) return;
+    const res = await Backend.inspectVendorBootBudget(workDir, this.vendorBootMaxBytes || 0);
+    if (res.ok && res.data && (this.selectedVendorBootWorkDir === workDir || !this.selectedVendorBootWorkDir)) {
+      this.vendorBootBudget = res.data;
+      this.render();
+    }
   }
 
   public async reloadExternalTools(reRender = true): Promise<void> {
@@ -6761,7 +6877,14 @@ export class OmniForgeApp {
     root.querySelectorAll<HTMLElement>('.md3-dialog-backdrop').forEach((backdrop) => {
       backdrop.addEventListener('mousedown', (ev) => {
         if (ev.target !== backdrop) return;
-        if (this.feedbackDraft.open && !this.feedbackDraft.submitting) {
+        if (this.pendingCmdConfirmModal) {
+          this.pendingCmdConfirmModal = null;
+          this.showNotice('已取消执行包含外部命令（run_command）的方案。');
+          this.render();
+        } else if (this.portingPresetsOpen) {
+          this.portingPresetsOpen = false;
+          this.render();
+        } else if (this.feedbackDraft.open && !this.feedbackDraft.submitting) {
           this.closeFeedbackModal();
         } else if (this.onboardingState.open && !this.onboardingState.saving) {
           void this.completeOnboarding(true);
@@ -7369,6 +7492,19 @@ export class OmniForgeApp {
         this.forceADBResult = null;
         this.devSELinuxExtract = null;
         this.devForceADBDiag = null;
+        this.resetSELinuxEnforcingState();
+        this.resetPortingBoardProState();
+        this.propChainRoot = '';
+        this.propChainReport = null;
+        this.propChainAlignPreview = null;
+        this.propChainManualText = '';
+        this.sharedBlocksRepairResult = null;
+        this.erofsAlgoReport = null;
+        this.fstabConsistencyReport = null;
+        this.vendorBootBudget = null;
+        this.flashTemplateBundle = null;
+        this.approvedRunCommandPairs.clear();
+        this.pendingCmdConfirmModal = null;
         this.propEditor = new PropEditor();
         this.reapplyTheme();
         this.showNotice('已恢复出厂设置。');

@@ -64,6 +64,7 @@ type PropAlignRequest struct {
 	ManualValues map[string]string `json:"manualValues,omitempty"`
 	Keys         []string          `json:"keys,omitempty"` // empty = all inconsistent model keys
 	DryRun       bool              `json:"dryRun"`
+	SnapshotRoot string            `json:"-"` // External snapshot root outside TargetRoot (never pollutes worktree)
 }
 
 // PropAlignLineChange records a single line value change inside one prop file.
@@ -120,34 +121,44 @@ type scannedPropFile struct {
 
 func classifyPropFile(relSlash string) (partition string, rank int) {
 	lower := strings.ToLower(relSlash)
-	switch {
-	case lower == "default.prop" || lower == "prop.default":
-		return "default", 1
-	case strings.HasPrefix(lower, "vendor/"):
-		return "vendor", 2
-	case strings.HasPrefix(lower, "system/system/"):
-		return "system", 3
-	case strings.HasPrefix(lower, "system/"):
-		return "system", 3
-	case strings.HasPrefix(lower, "product/"):
-		return "product", 4
-	case strings.HasPrefix(lower, "system_ext/"):
-		return "system_ext", 5
-	case strings.HasPrefix(lower, "odm/"):
-		return "odm", 6
-	case strings.HasSuffix(lower, "/build.prop") || lower == "build.prop":
-		parts := strings.Split(lower, "/")
-		if len(parts) > 1 {
-			return parts[0], 7
-		}
-		return "root", 3
-	default:
-		parts := strings.Split(lower, "/")
-		if len(parts) > 1 {
-			return parts[0], 8
-		}
-		return "other", 8
+	base := filepath.Base(lower)
+	isDefaultFile := base == "default.prop" || base == "prop.default"
+	isBuildProp := base == "build.prop"
+	subRank := 1
+	if isDefaultFile {
+		subRank = 0
+	} else if isBuildProp {
+		subRank = 2
 	}
+
+	var partRank int
+	switch {
+	case lower == "default.prop" || lower == "prop.default" || strings.HasPrefix(lower, "ramdisk/") || strings.HasPrefix(lower, "first_stage_ramdisk/"):
+		return "default", 10 + subRank
+	case strings.HasPrefix(lower, "vendor/"):
+		partition, partRank = "vendor", 20
+	case strings.HasPrefix(lower, "system/"):
+		partition, partRank = "system", 30
+	case strings.HasPrefix(lower, "product/"):
+		partition, partRank = "product", 40
+	case strings.HasPrefix(lower, "system_ext/"):
+		partition, partRank = "system_ext", 50
+	case strings.HasPrefix(lower, "odm/"):
+		partition, partRank = "odm", 60
+	case isBuildProp && !strings.Contains(lower, "/"):
+		partition, partRank = "root", 30
+	default:
+		if isDefaultFile {
+			return "default", 10
+		}
+		parts := strings.Split(lower, "/")
+		if len(parts) > 1 {
+			partition, partRank = parts[0], 70
+		} else {
+			partition, partRank = "other", 70
+		}
+	}
+	return partition, partRank + subRank
 }
 
 func discoverPropFilesInLoadOrder(rootDir string) ([]scannedPropFile, error) {
@@ -184,7 +195,10 @@ func discoverPropFilesInLoadOrder(rootDir string) ([]scannedPropFile, error) {
 		if !strings.HasSuffix(baseLower, ".prop") && baseLower != "prop.default" {
 			return nil
 		}
-		if safepath.CheckNoLinks(p) != nil {
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if safepath.EnsureSafeTarget(cleanRoot, p) != nil {
 			return nil
 		}
 		part, rank := classifyPropFile(slash)
@@ -344,6 +358,11 @@ func PlanOrApplyConsistencyAlign(req PropAlignRequest) (PropAlignResult, error) 
 		}
 		refMap = effectiveMapFromChain(refRep)
 	case "manual":
+		for k, v := range req.ManualValues {
+			if strings.ContainsAny(k, "\r\n\x00=") || strings.ContainsAny(v, "\r\n\x00") {
+				return PropAlignResult{}, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("手动 Prop 对齐参数包含非法换行或空字符（key=%q）。", k), k)
+			}
+		}
 		refMap = req.ManualValues
 	}
 
@@ -399,20 +418,55 @@ func PlanOrApplyConsistencyAlign(req PropAlignRequest) (PropAlignResult, error) 
 
 	var snapshotDir string
 	if !req.DryRun && len(relFiles) > 0 {
-		snapshotDir = filepath.Join(filepath.Clean(req.TargetRoot), ".omniforge-prop-align-snap-"+time.Now().Format("20060102-150405"))
+		snapBase := strings.TrimSpace(req.SnapshotRoot)
+		if snapBase == "" {
+			// Store snapshot outside TargetRoot so partition worktree is never polluted!
+			snapBase = filepath.Join(os.TempDir(), "omniforge-prop-align-snapshots")
+		}
+		if err := os.MkdirAll(snapBase, 0o755); err != nil {
+			return PropAlignResult{}, err
+		}
+		createdSnap, err := os.MkdirTemp(snapBase, "prop-align-"+time.Now().Format("20060102-150405")+"-*")
+		if err != nil {
+			return PropAlignResult{}, err
+		}
+		snapshotDir = createdSnap
+	}
+
+	type writtenBackup struct {
+		absPath string
+		orig    []byte
+	}
+	var written []writtenBackup
+	rollbackWritten := func() {
+		for i := len(written) - 1; i >= 0; i-- {
+			_ = safepath.WriteFileInRoot(req.TargetRoot, written[i].absPath, written[i].orig, 0o644)
+		}
 	}
 
 	for _, rel := range relFiles {
 		absPath := filepath.Join(filepath.Clean(req.TargetRoot), filepath.FromSlash(rel))
 		if err := safepath.EnsureSafeTarget(req.TargetRoot, absPath); err != nil {
+			rollbackWritten()
 			return PropAlignResult{}, err
 		}
 		rawBytes, err := os.ReadFile(absPath)
 		if err != nil {
+			rollbackWritten()
 			return PropAlignResult{}, apperr.Wrap(apperr.CodeFileNotFound, "读取待对齐 prop 文件失败。", rel, err)
+		}
+		if err := validateDocument(string(rawBytes)); err != nil {
+			rollbackWritten()
+			return PropAlignResult{}, err
 		}
 
 		changes := fileEdits[rel]
+		for _, ch := range changes {
+			if strings.ContainsAny(ch.NewValue, "\r\n\x00") {
+				rollbackWritten()
+				return PropAlignResult{}, apperr.New(apperr.CodeInvalidPath, fmt.Sprintf("属性 %s 的对齐值不能包含换行符或空字节。", ch.Key), ch.Key)
+			}
+		}
 		sort.Slice(changes, func(i, j int) bool { return changes[i].Line < changes[j].Line })
 		byLine := map[int]PropAlignLineChange{}
 		for _, ch := range changes {
@@ -454,14 +508,18 @@ func PlanOrApplyConsistencyAlign(req PropAlignRequest) (PropAlignResult, error) 
 		if !req.DryRun {
 			snapFile := filepath.Join(snapshotDir, filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(snapFile), 0o755); err != nil {
+				rollbackWritten()
 				return PropAlignResult{}, err
 			}
 			if err := os.WriteFile(snapFile, rawBytes, 0o644); err != nil {
+				rollbackWritten()
 				return PropAlignResult{}, err
 			}
-			if err := os.WriteFile(absPath, []byte(strings.Join(newLines, "")), 0o644); err != nil {
-				return PropAlignResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入对齐后的 prop 文件失败。", rel, err)
+			if err := safepath.WriteFileInRoot(req.TargetRoot, absPath, []byte(strings.Join(newLines, "")), 0o644); err != nil {
+				rollbackWritten()
+				return PropAlignResult{}, apperr.Wrap(apperr.CodeStateSaveFailed, "写入对齐后的 prop 文件失败，已自动回滚本批更改。", rel, err)
 			}
+			written = append(written, writtenBackup{absPath: absPath, orig: rawBytes})
 		}
 	}
 

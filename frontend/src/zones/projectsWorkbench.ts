@@ -1344,12 +1344,59 @@ export function bindProjectsWorkbenchEvents(app: OmniForgeApp, root: HTMLElement
   root.querySelectorAll<HTMLButtonElement>('[data-cp-resume]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.cpResume!;
+      const cp = app.taskCheckpoints.find((c) => c.id === id);
+      const refreshCheckpoints = async () => {
+        const list = await Backend.listTaskCheckpoints();
+        if (list.ok && list.data) app.taskCheckpoints = list.data;
+        app.render();
+      };
+
+      // REQ-08: For scheme_run checkpoints containing run_command steps, show structured command
+      // confirmation modal and call ResumeTaskWithCommandConfirmation so legacy/stale checkpoints recover cleanly.
+      if (cp?.kind === 'scheme_run' && typeof Backend.inspectSchemeRunCommandsDetailed === 'function') {
+        const schemeId = typeof cp.params?.schemeId === 'string' ? cp.params.schemeId : '';
+        const rawYaml = typeof cp.params?.rawYaml === 'string' ? cp.params.rawYaml : '';
+        if (schemeId || rawYaml) {
+          const det = await Backend.inspectSchemeRunCommandsDetailed(schemeId, rawYaml);
+          if (det.ok && det.data && det.data.commands.length > 0) {
+            const hashes = det.data.commands.map((c) => c.hash);
+            const existingRaw = Array.isArray(cp.params?.approvedCommandHashes)
+              ? (cp.params?.approvedCommandHashes as unknown[]).map((v) => String(v))
+              : [];
+            const alreadyMatchedOnCP =
+              cp.params?.confirmRunCommand === true && hashes.every((h) => existingRaw.includes(h));
+            const allApprovedInSession = det.data.commands.every((c) =>
+              app.approvedRunCommandPairs.has(`${det.data!.schemeHash}:${c.hash}`),
+            );
+            if (!alreadyMatchedOnCP) {
+              if (allApprovedInSession) {
+                const res = await Backend.resumeTaskWithCommandConfirmation(id, hashes);
+                if (res.error) return app.showError(res.error);
+                app.showNotice('已确认命令并提交方案断点续做任务');
+                await refreshCheckpoints();
+                return;
+              }
+              app.pendingCmdConfirmModal = {
+                title: `断点续做前核对外部命令（${det.data.commands.length} 条）`,
+                inspection: det.data,
+                onConfirm: async (approved) => {
+                  const res = await Backend.resumeTaskWithCommandConfirmation(id, approved);
+                  if (res.error) return app.showError(res.error);
+                  app.showNotice('已确认命令并提交方案断点续做任务');
+                  await refreshCheckpoints();
+                },
+              };
+              app.render();
+              return;
+            }
+          }
+        }
+      }
+
       const res = await Backend.resumeTaskCheckpoint(id);
       if (res.error) return app.showError(res.error);
       app.showNotice('已提交断点续做任务（将自动跳过已校验完成的步骤）');
-      const list = await Backend.listTaskCheckpoints();
-      if (list.ok && list.data) app.taskCheckpoints = list.data;
-      app.render();
+      await refreshCheckpoints();
     });
   });
   root.querySelectorAll<HTMLButtonElement>('[data-cp-delete]').forEach((btn) => {

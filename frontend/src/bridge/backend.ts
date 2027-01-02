@@ -702,6 +702,7 @@ interface WailsServiceBinding {
     inputPaths: string[],
     outputRoot: string,
     confirmRunCommand: boolean,
+    approvedCommandHashes: string[],
   ): Promise<ApiResponse<string>>;
   ArchiveWorkspaceWorkTrees(targetPaths: string[]): Promise<ApiResponse<WorkspaceArchiveResult>>;
   ListRecentFiles(): Promise<ApiResponse<RecentFileItem[]>>;
@@ -1462,7 +1463,15 @@ export const Backend = {
     inputPaths: string[],
     outputRoot: string,
     confirmRunCommand: boolean,
-  ) => getService().RunSchemeBatchFoldersConfirmed(schemeID, inputPaths, outputRoot, confirmRunCommand),
+    approvedCommandHashes: string[] = [],
+  ) =>
+    getService().RunSchemeBatchFoldersConfirmed(
+      schemeID,
+      inputPaths,
+      outputRoot,
+      confirmRunCommand,
+      approvedCommandHashes,
+    ),
   archiveWorkspaceWorkTrees: (targetPaths: string[]) => getService().ArchiveWorkspaceWorkTrees(targetPaths),
   listRecentFiles: () => getService().ListRecentFiles(),
   recordRecentFile: (kind: string, filePath: string) => getService().RecordRecentFile(kind, filePath),

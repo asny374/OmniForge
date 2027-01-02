@@ -112,7 +112,7 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     groupLabel: '整包与 OTA',
     zone: 'projects',
     tab: 'packages',
-    anchor: 'mod-compat',
+    anchor: 'mod-compat-preflight',
     keywords: 'compat preflight donor base ab super group erofs gki 兼容性 预检 底包 供体',
   },
   {
@@ -121,7 +121,7 @@ export const FEATURE_DIRECTORY: FeatureShortcut[] = [
     groupLabel: '改包与注入',
     zone: 'projects',
     tab: 'edit',
-    anchor: 'mod-prop',
+    anchor: 'mod-prop-override-chain',
     keywords: 'prop override chain consistency model mod_device sdk 覆盖链 一致性 冲突 对齐',
   },
   {

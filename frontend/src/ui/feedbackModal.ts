@@ -104,7 +104,7 @@ export function renderFeedbackModalHtml(draft: FeedbackDraftState, appVersion: s
   const behaviorLines = [
     `目标：${targetDisplay}`,
     `日志：${draft.includeAllLogs ? `打包本地日志 zip（${p ? `${p.appLogFileCount} 日志 / ${p.userActionCount} 操作 / ${formatBytes(totalLogBytes)}` : '统计中'}）` : '不附带日志'}`,
-    redactionHitSummary,
+    ...(draft.includeAllLogs ? [redactionHitSummary] : []),
     `凭据：Token / SMTP 密码仅本次内存使用，关闭或提交后清空，不落盘`,
     `公开性：${isGitHub ? (draft.channel === 'github_api' && draft.uploadGist ? 'Issue 与 Gist 链接在公开仓库中可见' : 'Issue 正文在公开仓库中可见') : '仅发送至指定收件邮箱'}`,
   ];

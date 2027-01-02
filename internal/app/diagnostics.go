@@ -160,14 +160,16 @@ func (r *diagnosticRedactor) relativeDirDisplay(target, externalTag string) stri
 		}
 		if rel, err := filepath.Rel(sysinfo.ExpandLongPath(r.dataRoot), sysinfo.ExpandLongPath(cleanTarget)); err == nil &&
 			rel != "" && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return applog.RedactCredentials(filepath.ToSlash(filepath.Join("<OmniForge_Data>", rel)))
+			red, _ := applog.RedactPrivacyData(filepath.ToSlash(filepath.Join("<OmniForge_Data>", rel)))
+			return red
 		}
 	}
 	base := filepath.Base(cleanTarget)
 	if base == "" || base == "." || base == string(filepath.Separator) {
 		return externalTag
 	}
-	return externalTag + "/" + applog.RedactCredentials(base)
+	redBase, _ := applog.RedactPrivacyData(base)
+	return externalTag + "/" + redBase
 }
 
 func (r *diagnosticRedactor) redactText(input string) string {
@@ -219,22 +221,86 @@ func (s *Service) diagnosticLogFilePaths() []string {
 	return selected
 }
 
+func accumulateEntryRedactionHits(hits *applog.RedactionCounts, entries []applog.Entry) {
+	for _, e := range entries {
+		for _, field := range []string{e.Tag, e.ErrorCode, e.Source, e.TaskID, e.Translation, e.Caller, e.Message, e.Detail} {
+			if field != "" {
+				_, c := applog.RedactPrivacyData(field)
+				hits.Add(c)
+			}
+		}
+	}
+}
+
+func accumulateTaskRedactionHits(hits *applog.RedactionCounts, tasks []taskqueue.TaskSnapshot) {
+	for _, t := range tasks {
+		for _, field := range []string{t.ID, t.Kind, t.Title, t.StageText} {
+			if field != "" {
+				_, c := applog.RedactPrivacyData(field)
+				hits.Add(c)
+			}
+		}
+		if t.PublicError != nil {
+			for _, field := range []string{t.PublicError.Code, t.PublicError.RuleID, t.PublicError.UserMessage} {
+				if field != "" {
+					_, c := applog.RedactPrivacyData(field)
+					hits.Add(c)
+				}
+			}
+		}
+	}
+}
+
+func accumulateFileRedactionHits(hits *applog.RedactionCounts, filePath string, maxBytes int64) {
+	if safepath.CheckNoLinks(filePath) != nil {
+		return
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return
+	}
+	var r io.Reader = f
+	if maxBytes > 0 && st.Size() > maxBytes {
+		if _, sErr := f.Seek(st.Size()-maxBytes, io.SeekStart); sErr == nil {
+			r = io.LimitReader(f, maxBytes)
+		}
+	}
+	raw, err := io.ReadAll(r)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	text := string(raw)
+	if maxBytes > 0 && st.Size() > maxBytes {
+		if nl := strings.IndexByte(text, '\n'); nl >= 0 && nl+1 < len(text) {
+			text = text[nl+1:]
+		}
+	}
+	_, c := applog.RedactPrivacyData(text)
+	hits.Add(c)
+}
+
 // PreviewDiagnosticBundle returns the exact file manifest and redaction notice shown to the user before export.
 func (s *Service) PreviewDiagnosticBundle(filter applog.Filter) Response[DiagnosticBundlePreview] {
 	entries, err := s.logger.Query(filter)
 	if err != nil {
 		return errResp[DiagnosticBundlePreview](s.logger, "diagnostics", err)
 	}
-	taskCount := 0
+	var tasks []taskqueue.TaskSnapshot
 	if s.queue != nil {
-		taskCount = len(s.queue.List())
+		tasks = s.queue.List()
 	}
 	files := []string{
 		"ring-entries.json",
 		"tasks-snapshot.json",
 		"runtime-env.json",
 	}
-	for _, logPath := range s.diagnosticLogFilePaths() {
+	logPaths := s.diagnosticLogFilePaths()
+	for _, logPath := range logPaths {
 		files = append(files, "logs/"+filepath.Base(logPath))
 	}
 	homePlaceholder := "~"
@@ -242,18 +308,15 @@ func (s *Service) PreviewDiagnosticBundle(filter applog.Filter) Response[Diagnos
 		homePlaceholder = "%USERPROFILE%"
 	}
 	var hits applog.RedactionCounts
-	for _, e := range entries {
-		_, c1 := applog.RedactPrivacyData(e.Message)
-		hits.Add(c1)
-		if e.Detail != "" {
-			_, c2 := applog.RedactPrivacyData(e.Detail)
-			hits.Add(c2)
-		}
+	accumulateEntryRedactionHits(&hits, entries)
+	accumulateTaskRedactionHits(&hits, tasks)
+	for _, logPath := range logPaths {
+		accumulateFileRedactionHits(&hits, logPath, diagMaxLogFileBytes)
 	}
 	return okResp(DiagnosticBundlePreview{
 		Files:      files,
 		EntryCount: len(entries),
-		TaskCount:  taskCount,
+		TaskCount:  len(tasks),
 		RedactionNote: fmt.Sprintf(
 			"导出前自动脱敏主目录（%s）、凭据、设备序列号（ro.serialno）、IMEI/MEID、IP、Wi-Fi SSID 与邮箱。",
 			homePlaceholder,

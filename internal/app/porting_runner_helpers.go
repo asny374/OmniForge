@@ -301,6 +301,56 @@ func collectExportImagePaths(board *porting.Board, card *porting.Card) []string 
 	return list
 }
 
+// collectBoardRepackWorkTrees discovers candidate unpacked partition worktrees that CardOutputSuper
+// may repack so runPortingCardWithLock can acquire all project locks in one canonical sorted batch.
+func collectBoardRepackWorkTrees(board *porting.Board, donorRoot, baseRoot string) []string {
+	if board == nil {
+		return nil
+	}
+	roots := []string{}
+	if donorRoot != "" {
+		roots = append(roots, donorRoot)
+	}
+	if baseRoot != "" && !strings.EqualFold(filepath.Clean(baseRoot), filepath.Clean(donorRoot)) {
+		roots = append(roots, baseRoot)
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, root := range roots {
+		partRoots := []string{
+			filepath.Join(root, wsDirPartitions),
+			filepath.Join(root, "partitions"),
+			root,
+		}
+		for _, pr := range partRoots {
+			entries, err := os.ReadDir(pr)
+			if err != nil {
+				continue
+			}
+			for _, de := range entries {
+				if !de.IsDir() {
+					continue
+				}
+				candDir := filepath.Join(pr, de.Name())
+				wtDir := filepath.Join(candDir, "work")
+				ctxDir := filepath.Join(candDir, "context")
+				if st, sErr := os.Stat(wtDir); sErr != nil || !st.IsDir() {
+					continue
+				}
+				if _, bErr := fsctx.Load(ctxDir); bErr != nil {
+					continue
+				}
+				k := projectLockKey(wtDir)
+				if k != "" && !seen[k] {
+					seen[k] = true
+					out = append(out, wtDir)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // repackModifiedBoardWorkTrees finds unpacked OmniForge partition worktrees (with context/meta.json)
 // that were modified by upstream porting cards (prop merge, file patch, fstab, selinux, debloat, etc.)
 // and repacks them into fresh ext4/EROFS .img files so CardOutputSuper packs the modified trees.
@@ -313,6 +363,7 @@ func (s *Service) repackModifiedBoardWorkTrees(
 	erofsCompressor string,
 	existingImgByPart map[string]string,
 	rep taskqueue.Reporter,
+	alreadyLocked map[string]bool,
 ) (map[string]string, []string, []string, error) {
 	out := make(map[string]string)
 	var comps []string
@@ -426,9 +477,13 @@ func (s *Service) repackModifiedBoardWorkTrees(
 					WorkTree:   wtDir,
 					ContextDir: ctxDir,
 				}
-				unlock, lErr := s.lockProjectContext(ctx, wtDir)
-				if lErr != nil {
-					return nil, nil, nil, lErr
+				unlock := func() {}
+				if !alreadyLocked[projectLockKey(wtDir)] {
+					var lErr error
+					unlock, lErr = s.lockProjectContext(ctx, wtDir)
+					if lErr != nil {
+						return nil, nil, nil, lErr
+					}
 				}
 				switch strings.ToLower(bundle.Meta.FilesystemType) {
 				case "erofs":

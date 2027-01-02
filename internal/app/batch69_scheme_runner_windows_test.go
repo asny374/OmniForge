@@ -91,12 +91,13 @@ pipeline:
 
 	// 3. Run the imported user scheme with explicit confirmation against a real Android Sparse ext4 image.
 	runTask := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
-		SchemeID:          imported.Data.ID,
-		PackagePath:       sparseImg,
-		Model:             "polaris",
-		Version:           "V12.5.1.0",
-		OutputRoot:        outputRoot,
-		ConfirmRunCommand: true,
+		SchemeID:              imported.Data.ID,
+		PackagePath:           sparseImg,
+		Model:                 "polaris",
+		Version:               "V12.5.1.0",
+		OutputRoot:            outputRoot,
+		ConfirmRunCommand:     true,
+		ApprovedCommandHashes: inspectApprovedCmdHashes(t, svc, imported.Data.ID, ""),
 	}))
 	if runTask.Status != taskqueue.StatusSucceeded {
 		t.Fatalf("RunSchemePipeline failed: %+v", runTask.PublicError)

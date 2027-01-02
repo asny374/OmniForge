@@ -258,8 +258,14 @@ func (s *Service) BuildBoardAutoReleaseAudit(boardID string) Response[string] {
 			if cfgBool(c.Config, "permissive", false) {
 				risks = append(risks, "⚠️ 已开启 SELinux Permissive（建议稳定后收紧）")
 			}
-			if strings.TrimSpace(cfgStr(c.Config, "inlineRules")) != "" {
-				lines = append(lines, "- SELinux 策略：已合并内联 AVC allow 规则")
+			if selIDs, ok := c.Config["avcSelectedIds"].([]any); ok && len(selIDs) > 0 {
+				lines = append(lines, fmt.Sprintf("- SELinux 策略：已勾选 %d 条 avc: denied 候选规则写入策略文件", len(selIDs)))
+			}
+			if pp := strings.TrimSpace(cfgStr(c.Config, "policyPatchPath")); pp != "" {
+				lines = append(lines, fmt.Sprintf("- SELinux 策略：已导入策略补丁 %s", filepath.Base(pp)))
+			}
+			if cfgBool(c.Config, "verifySecilc", false) {
+				lines = append(lines, "- SELinux 策略：已启用 secilc 编译验证")
 			}
 		case porting.CardModifyForceADB:
 			risks = append(risks, "⚠️ 看板启用了强开 ADB 调试卡片（公开发布前请务必关闭或清理 ro.adb.secure=0）")
@@ -432,10 +438,10 @@ func (s *Service) PickMultipleSchemeInputs() Response[[]string] {
 }
 
 func (s *Service) RunSchemeBatchFolders(schemeID string, inputPaths []string, outputRoot string) Response[string] {
-	return s.RunSchemeBatchFoldersConfirmed(schemeID, inputPaths, outputRoot, false)
+	return s.RunSchemeBatchFoldersConfirmed(schemeID, inputPaths, outputRoot, false, nil)
 }
 
-func (s *Service) RunSchemeBatchFoldersConfirmed(schemeID string, inputPaths []string, outputRoot string, confirmRunCommand bool) Response[string] {
+func (s *Service) RunSchemeBatchFoldersConfirmed(schemeID string, inputPaths []string, outputRoot string, confirmRunCommand bool, approvedCommandHashes []string) Response[string] {
 	s.workspaceMu.RLock()
 	defer s.workspaceMu.RUnlock()
 	if s.schemeStore == nil {
@@ -444,17 +450,31 @@ func (s *Service) RunSchemeBatchFoldersConfirmed(schemeID string, inputPaths []s
 	if strings.TrimSpace(schemeID) == "" || len(inputPaths) == 0 {
 		return errResp[string](s.logger, "scheme", apperr.New(apperr.CodeInvalidPath, "批量方案执行需要指定方案 ID 与至少 1 个固件输入。", ""))
 	}
-	if !confirmRunCommand {
-		if entry, gErr := s.schemeStore.Get(schemeID); gErr == nil {
-			if runCmds := collectPipelineRunCommands(entry.Document.Pipeline); len(runCmds) > 0 {
-				return errResp[string](s.logger, "scheme", apperr.New(
-					apperr.CodeBlocked,
-					fmt.Sprintf("批量方案包含 %d 条外部命令（run_command）：%s。请先确认命令后再执行。", len(runCmds), strings.Join(runCmds, " ; ")),
-					schemeID,
-				))
+	// Pin the exact scheme YAML and verify REQ-08 command hashes ONCE upfront so mutating the scheme
+	// on disk mid-batch can never inject unapproved run_command steps.
+	pinnedEntry, gErr := s.schemeStore.Get(schemeID)
+	if gErr != nil {
+		return errResp[string](s.logger, "scheme", gErr)
+	}
+	if runCmds := collectStructuredRunCommands(pinnedEntry.Document.Pipeline, pinnedEntry.Source); len(runCmds) > 0 {
+		if !confirmRunCommand {
+			previews := make([]string, 0, len(runCmds))
+			for _, ci := range runCmds {
+				previews = append(previews, ci.ExpandedExample)
 			}
+			return errResp[string](s.logger, "scheme", apperr.New(
+				apperr.CodeBlocked,
+				fmt.Sprintf("批量方案包含 %d 条外部命令（run_command）：%s。请先确认命令后再执行。", len(runCmds), strings.Join(previews, " ; ")),
+				schemeID,
+			))
+		}
+		if vErr := verifyApprovedCommandHashes(runCmds, approvedCommandHashes); vErr != nil {
+			return errResp[string](s.logger, "scheme", vErr)
 		}
 	}
+	pinnedRawYAML := pinnedEntry.RawYAML
+	pinnedDoc := pinnedEntry.Document
+	hashesCopy := append([]string(nil), approvedCommandHashes...)
 	if strings.TrimSpace(outputRoot) == "" {
 		outputRoot = s.settingsMgr.Get().Paths.ProjectsDir
 	}
@@ -499,29 +519,19 @@ func (s *Service) RunSchemeBatchFoldersConfirmed(schemeID string, inputPaths []s
 			nextPct := float64(i+1) / float64(len(inputsCopy)) * 95
 			rep.Report(basePct, fmt.Sprintf("正在批量执行 (%d/%d)：%s", i+1, len(inputsCopy), filepath.Base(inp)))
 
-			// Execute each child scheme pipeline INLINE on this worker goroutine rather than
-			// enqueueing onto the same bounded 2-worker queue, eliminating all worker-starvation
-			// deadlocks across concurrent batch, slim-repack, and AVB-batch runs.
+			// Execute each child scheme pipeline INLINE using the pinned YAML & approved hashes.
 			s.workspaceMu.RLock()
-			entry, getErr := s.schemeStore.Get(schemeID)
-			var prep preparedSchemeRun
-			var prepErr error
-			if getErr == nil {
-				prep, prepErr = s.prepareSchemePipelineLocked(SchemeRunRequest{
-					SchemeID:          schemeID,
-					PackagePath:       inp,
-					OutputRoot:        outputRoot,
-					ConfirmRunCommand: confirmRunCommand,
-				}, "")
-			}
+			prep, prepErr := s.prepareSchemePipelineLocked(SchemeRunRequest{
+				SchemeID:              schemeID,
+				RawYAML:               pinnedRawYAML,
+				PackagePath:           inp,
+				OutputRoot:            outputRoot,
+				ConfirmRunCommand:     confirmRunCommand,
+				ApprovedCommandHashes: hashesCopy,
+			}, "")
 			s.workspaceMu.RUnlock()
 
-			if getErr != nil {
-				batch.Failed++
-				batch.Items = append(batch.Items, SchemeBatchItemResult{InputPath: inp, Status: "failed", Message: getErr.Error(), ElapsedMs: time.Since(t0).Milliseconds()})
-				continue
-			}
-			dry := scheme.DryRun(entry.Document, scheme.DryRunInput{
+			dry := scheme.DryRun(pinnedDoc, scheme.DryRunInput{
 				PackagePath: inp,
 				OutputDir:   outputRoot,
 			})

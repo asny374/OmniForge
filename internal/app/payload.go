@@ -158,10 +158,12 @@ func (s *Service) ExtractPayloadPartitionsAllowIncremental(inputPath string, par
 						Status: checkpoint.StepPending,
 					})
 				}
-				cpID = fmt.Sprintf("cp-payload-%d", time.Now().UnixNano())
+				cpID = s.nextCheckpointID("cp-payload")
 				if tok, ok := s.claimCheckpoint(cpID); ok {
 					cpTok = tok
 					s.markCheckpointStarted(cpID, cpTok)
+				} else {
+					cpID = ""
 				}
 				if sErr := s.checkpoints.Save(&checkpoint.TaskCheckpoint{
 					SchemaVersion: checkpoint.SchemaVersion,
@@ -188,6 +190,11 @@ func (s *Service) ExtractPayloadPartitionsAllowIncremental(inputPath string, par
 		res, err := payload.ExtractPartitions(ctx, inputPath, partitions, outDir, payload.ExtractOptions{
 			XZToolPath:       strings.TrimSpace(xzToolPath),
 			AllowIncremental: allowIncremental,
+			OnByteProgress: func(done, total int64) {
+				if br, ok := rep.(taskqueue.ByteProgressReporter); ok {
+					br.ReportBytes(done, total, "")
+				}
+			},
 			OnPartitionDone: func(p payload.ExtractedPartition) {
 				if cpID != "" && s.checkpoints != nil {
 					if _, mErr := s.checkpoints.MarkStep(cpID, p.Name, func(st *checkpoint.StepRecord) {

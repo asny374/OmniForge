@@ -199,17 +199,28 @@ func SanitizeCardForRecipe(c Card) Card {
 		}
 	}
 
-	// REQ-09: Strip any local absolute paths embedded in release-notes fields on recipe export/re-import.
+	// REQ-09: Strip any local absolute paths embedded in release-notes fields (both string and []any, including legacy keys).
 	if out.Type == CardOutputReleaseNotes {
-		for _, k := range []string{"donorVersion", "targetVersion", "baseVersion", "requiredBaseVersion", "generatedText", "extraNotes"} {
+		for _, k := range []string{
+			"donorVersion", "donorModel", "targetVersion", "targetModel",
+			"baseVersion", "requiredBaseVersion", "generatedText", "extraNotes",
+		} {
 			if s, ok := out.Config[k].(string); ok && strings.TrimSpace(s) != "" {
 				out.Config[k] = StripLocalPaths(s)
 			}
 		}
-		for _, k := range []string{"flashCommands", "knownIssues", "wontFix", "rollbackSteps", "changelog"} {
-			if list, ok := out.Config[k].([]any); ok {
-				cleaned := make([]any, 0, len(list))
-				for _, item := range list {
+		for _, k := range []string{
+			"flashCommands", "flashSteps", "knownIssues", "wontFix",
+			"rollbackSteps", "rollbackNote", "changelog",
+		} {
+			switch rawVal := out.Config[k].(type) {
+			case string:
+				if strings.TrimSpace(rawVal) != "" {
+					out.Config[k] = StripLocalPaths(rawVal)
+				}
+			case []any:
+				cleaned := make([]any, 0, len(rawVal))
+				for _, item := range rawVal {
 					if s, ok := item.(string); ok {
 						cleaned = append(cleaned, StripLocalPaths(s))
 					} else {
@@ -533,13 +544,11 @@ func PreviewRecipeImport(current *Board, incoming PortingRecipe) RecipeDiffPrevi
 	for _, c := range incomingCards {
 		if c.Type == CardModifyScript {
 			cmd := strings.TrimSpace(stringFromMap(c.Config, "command"))
-			wd := strings.TrimSpace(stringFromMap(c.Config, "workDir"))
 			preview.ScriptWarnings = append(preview.ScriptWarnings, RecipeScriptWarning{
 				CardTitle: c.Title,
 				Column:    string(c.Column),
 				Enabled:   c.Enabled,
 				Command:   cmd,
-				WorkDir:   wd,
 			})
 			cmdDisplay := cmd
 			if cmdDisplay == "" {

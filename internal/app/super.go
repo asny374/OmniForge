@@ -108,7 +108,11 @@ func (s *Service) ExtractSuperPartition(previewID, name string) Response[string]
 			if total > 0 {
 				pct = 8 + 92*float64(done)/float64(total)
 			}
-			rep.Report(pct, fmt.Sprintf("正在提取 %s（%d / %d MiB）", name, done/(1<<20), total/(1<<20)))
+			stage := fmt.Sprintf("正在提取 %s（%d / %d MiB）", name, done/(1<<20), total/(1<<20))
+			if br, ok := rep.(taskqueue.ByteProgressReporter); ok {
+				br.ReportBytes(done, total, stage)
+			}
+			rep.Report(pct, stage)
 		})
 		if err != nil {
 			_ = os.RemoveAll(dir)
@@ -226,7 +230,11 @@ func (s *Service) ExtractSuperPartitionsBatch(previewID string, names []string, 
 			baseDone := doneBytes
 			res, err := image.Extract(ctx, n, filepath.Join(dir, n+".img"), func(cur, _ int64) {
 				pct := 8 + 90*float64(baseDone+cur)/float64(totalBytes)
-				rep.Report(pct, fmt.Sprintf("[%d/%d] 正在提取 %s", idx+1, len(cleanNames), n))
+				stage := fmt.Sprintf("[%d/%d] 正在提取 %s", idx+1, len(cleanNames), n)
+				if br, ok := rep.(taskqueue.ByteProgressReporter); ok {
+					br.ReportBytes(baseDone+cur, totalBytes, stage)
+				}
+				rep.Report(pct, stage)
 			})
 			if err != nil {
 				return nil, err

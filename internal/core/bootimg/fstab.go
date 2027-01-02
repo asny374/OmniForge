@@ -277,6 +277,25 @@ func isIncompatibleWithErofs(flag string) bool {
 		strings.HasPrefix(low, "data=") ||
 		low == "journal_checksum" ||
 		low == "noauto_da_alloc" ||
+		low == "auto_da_alloc" ||
+		low == "inlinecrypt" ||
+		low == "nodelalloc" ||
+		low == "delalloc" ||
+		low == "block_validity" ||
+		low == "dioread_nolock" ||
+		low == "quota" ||
+		low == "usrquota" ||
+		low == "grpquota" ||
+		low == "prjquota" ||
+		strings.HasPrefix(low, "commit=") ||
+		strings.HasPrefix(low, "resgid=") ||
+		strings.HasPrefix(low, "resuid=") ||
+		strings.HasPrefix(low, "inode_readahead_blks=") ||
+		strings.HasPrefix(low, "stripe=") ||
+		strings.HasPrefix(low, "max_batch_time=") ||
+		strings.HasPrefix(low, "min_batch_time=") ||
+		strings.HasPrefix(low, "journal_ioprio=") ||
+		strings.HasPrefix(low, "jqfmt=") ||
 		low == "rw"
 }
 
@@ -352,14 +371,19 @@ func PatchFstabFile(rootDir, relPath string, opts FstabPatchOptions) (FstabPatch
 	outLines := make([]string, 0, len(lines)+4)
 
 	ext4CountByMount := map[string]int{}
+	erofsCountByMount := map[string]int{}
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 		f := strings.Fields(trimmed)
-		if len(f) >= 3 && strings.EqualFold(f[2], "ext4") {
-			ext4CountByMount[f[1]]++
+		if len(f) >= 3 {
+			if strings.EqualFold(f[2], "ext4") {
+				ext4CountByMount[f[1]]++
+			} else if strings.EqualFold(f[2], "erofs") {
+				erofsCountByMount[f[1]]++
+			}
 		}
 	}
 
@@ -423,12 +447,15 @@ func PatchFstabFile(rootDir, relPath string, opts FstabPatchOptions) (FstabPatch
 		}
 
 		// 2. Convert filesystem type erofs <-> ext4
-		if convertFrom != "" && convertTo != "" && convertFrom != convertTo && strings.EqualFold(fsType, convertFrom) {
+		// Skip converting an ext4 fallback line to erofs if an erofs entry already exists for the same mountpoint.
+		skipDupErofs := convertFrom == "ext4" && convertTo == "erofs" && erofsCountByMount[mntPoint] > 0
+		if !skipDupErofs && convertFrom != "" && convertTo != "" && convertFrom != convertTo && strings.EqualFold(fsType, convertFrom) {
 			fsType = convertTo
 			mntFlags = adjustMountFlagsForFs(mntFlags, convertTo)
 			lineChanged = true
 			if convertTo == "erofs" {
 				convertedToErofs = true
+				erofsCountByMount[mntPoint]++
 				if strings.EqualFold(origFsType, "ext4") {
 					ext4CountByMount[mntPoint]--
 				}
@@ -539,14 +566,26 @@ func ValidateFstabAgainstPartitionFS(rootDir, relPath string, actualPartitionFS 
 
 	mountTypes := map[string]map[string]bool{}
 	mountFirstLine := map[string]int{}
+	mountOrigPath := map[string]string{}
 	for _, e := range entries {
-		mp := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(e.MountPoint)), "/")
+		rawMP := strings.ToLower(strings.TrimSpace(e.MountPoint))
+		mp := strings.TrimPrefix(rawMP, "/")
+		// Android 10+ System-as-Root mounts `system` at `/`.
+		if rawMP == "/" {
+			srcName := strings.ToLower(strings.TrimSpace(e.Src))
+			if srcName == "system" || strings.HasSuffix(srcName, "/system") || strings.Contains(srcName, "system") {
+				mp = "system"
+			} else if srcName != "" {
+				mp = filepath.Base(strings.ReplaceAll(srcName, `\`, "/"))
+			}
+		}
 		if mp == "" {
 			continue
 		}
 		if mountTypes[mp] == nil {
 			mountTypes[mp] = map[string]bool{}
 			mountFirstLine[mp] = e.Line
+			mountOrigPath[mp] = e.MountPoint
 		}
 		mountTypes[mp][strings.ToLower(strings.TrimSpace(e.FsType))] = true
 	}
@@ -556,7 +595,13 @@ func ValidateFstabAgainstPartitionFS(rootDir, relPath string, actualPartitionFS 
 		Consistent: true,
 		Issues:     []FstabConsistencyIssue{},
 	}
-	for part, actualFS := range normActual {
+	parts := make([]string, 0, len(normActual))
+	for part := range normActual {
+		parts = append(parts, part)
+	}
+	sort.Strings(parts)
+	for _, part := range parts {
+		actualFS := normActual[part]
 		types, ok := mountTypes[part]
 		if !ok {
 			continue
@@ -567,10 +612,15 @@ func ValidateFstabAgainstPartitionFS(rootDir, relPath string, actualPartitionFS 
 			for t := range types {
 				listed = append(listed, t)
 			}
+			sort.Strings(listed)
+			mpLabel := mountOrigPath[part]
+			if mpLabel == "" {
+				mpLabel = "/" + part
+			}
 			rep.Consistent = false
 			rep.Issues = append(rep.Issues, FstabConsistencyIssue{
 				Line:       mountFirstLine[part],
-				MountPoint: "/" + part,
+				MountPoint: mpLabel,
 				FstabType:  strings.Join(listed, "/"),
 				ActualType: actualFS,
 			})

@@ -282,6 +282,7 @@ func splitLines(s string) []string {
 	return out
 }
 
+// SearchWorkTreeFilesByName searches rootDir for regular files matching targetBaseName (case-insensitive)
 // and returns slash-normalized relative paths without following symlinks outside rootDir.
 func SearchWorkTreeFilesByName(rootDir, targetBaseName string) []string {
 	cleanRoot := filepath.Clean(strings.TrimSpace(rootDir))
@@ -313,5 +314,3 @@ func SearchWorkTreeFilesByName(rootDir, targetBaseName string) []string {
 	sort.Strings(hits)
 	return hits
 }
-
-// InspectVintfHals compares donor and base VINTF HAL entries for all HALs matching any substring in filters

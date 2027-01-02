@@ -109,46 +109,63 @@ func collectBoardAllowedWorkRoots(board *porting.Board) []string {
 // so rollback can never race with concurrent card writes on the same worktree.
 func (s *Service) RollbackPortingSnapshot(boardID, snapshotID string) Response[porting.Board] {
 	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
 	if s.portingSnaps == nil || s.portingStore == nil {
+		s.workspaceMu.RUnlock()
 		return errResp[porting.Board](s.logger, "porting", apperr.New(apperr.CodeInternalError, "移植快照服务未初始化。", ""))
 	}
 	s.portingRunMu.Lock()
 	_, boardRunning := s.portingActiveBoards[boardID]
 	s.portingRunMu.Unlock()
 	if boardRunning {
+		s.workspaceMu.RUnlock()
 		return errResp[porting.Board](s.logger, "porting", apperr.New(apperr.CodeBlocked, "当前移植看板正在运行中，请先等待完成或停止运行后再回滚快照。", boardID))
 	}
 	board, err := s.portingStore.Get(boardID)
 	if err != nil {
+		s.workspaceMu.RUnlock()
 		return errResp[porting.Board](s.logger, "porting", err)
 	}
 	allowedRoots := collectBoardAllowedWorkRoots(&board)
-	unlockRoots, lErr := s.lockProjectContexts(context.Background(), allowedRoots)
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	unlockRoots, lErr := s.lockProjectContexts(lockCtx, allowedRoots)
+	lockCancel()
 	if lErr != nil {
+		s.workspaceMu.RUnlock()
 		return errResp[porting.Board](s.logger, "porting", lErr)
 	}
-	defer unlockRoots()
 
 	// Re-check active board status after acquiring project locks.
 	s.portingRunMu.Lock()
 	_, boardRunning = s.portingActiveBoards[boardID]
 	s.portingRunMu.Unlock()
 	if boardRunning {
+		unlockRoots()
+		s.workspaceMu.RUnlock()
 		return errResp[porting.Board](s.logger, "porting", apperr.New(apperr.CodeBlocked, "当前移植看板正在运行中，请先等待完成或停止运行后再回滚快照。", boardID))
 	}
 
 	manifest, err := s.portingSnaps.Restore(boardID, snapshotID, allowedRoots)
+	unlockRoots()
+	s.workspaceMu.RUnlock()
 	if err != nil {
 		return errResp[porting.Board](s.logger, "porting", err)
 	}
-	for i := range board.Cards {
-		if board.Cards[i].SnapshotID == snapshotID {
-			board.Cards[i].Status = porting.StatusConfigured
-			board.Cards[i].Subtitle = fmt.Sprintf("已回滚到执行前状态（%s）", manifest.RestoredAt)
+
+	// Re-fetch latest board under write lock so concurrent edits to other cards are preserved cleanly.
+	s.workspaceMu.Lock()
+	latest, gErr := s.portingStore.Get(boardID)
+	if gErr != nil {
+		s.workspaceMu.Unlock()
+		return errResp[porting.Board](s.logger, "porting", gErr)
+	}
+	for i := range latest.Cards {
+		if latest.Cards[i].SnapshotID == snapshotID {
+			latest.Cards[i].Status = porting.StatusConfigured
+			latest.Cards[i].Subtitle = fmt.Sprintf("已回滚到执行前状态（%s）", manifest.RestoredAt)
 		}
 	}
-	saved, err := s.portingStore.Save(board)
+	saved, err := s.portingStore.Save(latest)
+	s.workspaceMu.Unlock()
 	if err != nil {
 		return errResp[porting.Board](s.logger, "porting", err)
 	}
@@ -175,7 +192,9 @@ func (s *Service) RollbackPortingSingleFile(boardID, snapshotID, targetPath stri
 		return errResp[bool](s.logger, "porting", err)
 	}
 	allowedRoots := collectBoardAllowedWorkRoots(&board)
-	unlockRoots, lErr := s.lockProjectContexts(context.Background(), allowedRoots)
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	unlockRoots, lErr := s.lockProjectContexts(lockCtx, allowedRoots)
+	lockCancel()
 	if lErr != nil {
 		return errResp[bool](s.logger, "porting", lErr)
 	}
@@ -631,15 +650,30 @@ func (s *Service) runPortingCardWithLock(ctx context.Context, board *porting.Boa
 			keyPath, keySHA = keys.Data[0].Path, keys.Data[0].SHA256
 		}
 	}
+	var lockTargets []string
 	if target := derivePortingCardWriteLockTarget(board, card, projects); target != "" {
-		unlock, err := s.lockProjectContext(ctx, target)
+		lockTargets = append(lockTargets, target)
+	}
+	if card.Type == porting.CardOutputSuper {
+		donorRoot, baseRoot := resolveBoardRoots(board)
+		lockTargets = append(lockTargets, collectBoardRepackWorkTrees(board, donorRoot, baseRoot)...)
+	}
+	alreadyLocked := make(map[string]bool, len(lockTargets))
+	if len(lockTargets) > 0 {
+		// Acquire ALL targets in ONE canonical sorted multi-lock call so CardOutputSuper never nests locks out of order.
+		unlock, err := s.lockProjectContexts(ctx, lockTargets)
 		if err != nil {
 			return porting.CardRunSummary{}, "", err
 		}
 		defer unlock()
+		for _, lt := range lockTargets {
+			if k := projectLockKey(lt); k != "" {
+				alreadyLocked[k] = true
+			}
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return porting.CardRunSummary{}, "", err
 	}
-	return s.executeSinglePortingCard(ctx, board, card, rep, keyPath, keySHA, approved)
+	return s.executeSinglePortingCard(ctx, board, card, rep, keyPath, keySHA, approved, alreadyLocked)
 }

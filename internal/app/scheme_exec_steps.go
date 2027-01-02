@@ -670,7 +670,7 @@ func (s *Service) execSchemeVerifyByReunpack(ctx context.Context, cfg settings.G
 				return "", nil, apperr.New(apperr.CodeVerifyUnpackFailed, fmt.Sprintf("整包 .tgz 解回校验未覆盖全部替换分区（预期 %d 个，实际核验 %d 个）。", len(wantMembers), verifiedParts), pkgPath)
 			}
 			return fmt.Sprintf("整包 .tgz 解回校验通过（共 %d 镜像，已解回核验 %d 个替换分区，SHA-256 %s…）",
-				len(inspected.Images), verifiedParts, inspected.SHA256[:12]), nil, nil
+				len(inspected.Images), verifiedParts, shortHash(inspected.SHA256, 12)), nil, nil
 
 		case "fastboot_script":
 			tmpVerify, err := os.MkdirTemp(runOutDir, ".verify-reunpack-")
@@ -757,7 +757,7 @@ func (s *Service) execSchemeVerifyByReunpack(ctx context.Context, cfg settings.G
 		lastSHA = res.SourceSHA256
 	}
 	if len(targets) == 1 {
-		return fmt.Sprintf("成品解回校验通过（%s · %d 个普通文件 · SHA-256 %s…）", lastFS, totalFiles, lastSHA[:12]), nil, nil
+		return fmt.Sprintf("成品解回校验通过（%s · %d 个普通文件 · SHA-256 %s…）", lastFS, totalFiles, shortHash(lastSHA, 12)), nil, nil
 	}
 	return fmt.Sprintf("多分区成品解回校验全部通过（%d 个分区 · 共 %d 个普通文件）", len(targets), totalFiles), nil, nil
 }
@@ -803,7 +803,7 @@ func (s *Service) execSchemeExport(ctx context.Context, cfg settings.GlobalSetti
 				return "", nil, apperr.Wrap(apperr.CodeStateSaveFailed, "导出整包线刷包失败。", destDir, err)
 			}
 			sctx.State.ExportedArtifacts = append(sctx.State.ExportedArtifacts, destPath)
-			return fmt.Sprintf("已按命名模板导出整包 %s（%d 字节，SHA-256 %s…）", filepath.Base(destPath), n, sha[:12]), []string{destPath}, nil
+			return fmt.Sprintf("已按命名模板导出整包 %s（%d 字节，SHA-256 %s…）", filepath.Base(destPath), n, shortHash(sha, 12)), []string{destPath}, nil
 		}
 		destPath, err := allocateUniqueDir(destDir, stem)
 		if err != nil {
@@ -862,7 +862,7 @@ func (s *Service) execSchemeExport(ctx context.Context, cfg settings.GlobalSetti
 		}
 		sctx.State.ExportedArtifacts = append(sctx.State.ExportedArtifacts, destFile)
 		exported = append(exported, destFile)
-		lastSummary = fmt.Sprintf("已按命名模板导出 %s（%d 字节，SHA-256 %s…）", filepath.Base(destFile), n, sha[:12])
+		lastSummary = fmt.Sprintf("已按命名模板导出 %s（%d 字节，SHA-256 %s…）", filepath.Base(destFile), n, shortHash(sha, 12))
 	}
 	if len(exported) == 1 {
 		return lastSummary, exported, nil
@@ -1277,7 +1277,7 @@ func (s *Service) execSchemeSignAVB(ctx context.Context, sctx *scheme.StepContex
 			sctx.State.LastPartition = slot.Partition
 			artifacts = append(artifacts, outImg)
 		}
-		return fmt.Sprintf("已完成 %d 个分区的 AVB Footer 离线签名（公钥 %s…）", len(artifacts), keySHA[:12]), artifacts, nil
+		return fmt.Sprintf("已完成 %d 个分区的 AVB Footer 离线签名（公钥 %s…）", len(artifacts), shortHash(keySHA, 12)), artifacts, nil
 
 	case "vbmeta", "flags":
 		flagsVal, hasFlags, fErr := parseFlags(mode == "flags")
@@ -1366,9 +1366,16 @@ func (s *Service) execSchemeSignAVB(ctx context.Context, sctx *scheme.StepContex
 		sctx.State.LastRepackedImage = outImg
 
 		return fmt.Sprintf("已完成 vbmeta 离线签名（mode=%s · flags=%d · 公钥 %s…）",
-			mode, signRes.After.Flags, keySHA[:12]), []string{outImg}, nil
+			mode, signRes.After.Flags, shortHash(keySHA, 12)), []string{outImg}, nil
 
 	default:
 		return "", nil, apperr.New(apperr.CodeUnsupportedFormat, fmt.Sprintf("sign_avb 不支持的签名模式 %q（仅支持 footer / vbmeta / flags）。", mode), mode)
 	}
+}
+
+func shortHash(s string, n int) string {
+	if n <= 0 || len(s) <= n {
+		return s
+	}
+	return s[:n]
 }

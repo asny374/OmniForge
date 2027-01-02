@@ -101,11 +101,37 @@ func TestReq01SELinuxEnforcingTwoRoundsNoDuplicatesNeverallowAndRollback(t *test
 	}
 
 	// 5. Enforcing switch diff preview
-	if err := os.WriteFile(filepath.Join(root, "bootconfig.txt"), []byte("androidboot.selinux=permissive\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "bootconfig.txt"), []byte("# androidboot.selinux=permissive\nandroidboot.selinux=permissive\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	sw, err := BuildEnforcingModeSwitchDiff(root)
 	if err != nil || len(sw.Files) != 1 || !strings.Contains(sw.CombinedDiff, "+androidboot.selinux=enforcing") {
 		t.Fatalf("unexpected Enforcing switch diff: %+v err=%v", sw, err)
+	}
+	if sw.Files[0].Line != 2 {
+		t.Fatalf("expected commented line 1 skipped and line 2 matched, got %+v", sw.Files[0])
+	}
+
+	// 6. Verify snapshot was stored OUTSIDE WorkTreeRoot (worktree must NEVER contain .omniforge-selinux-snap-*!)
+	if sessOK.SnapshotPath == "" {
+		t.Fatal("expected non-empty SnapshotPath")
+	}
+	if rel, rErr := filepath.Rel(root, sessOK.SnapshotPath); rErr == nil && filepath.IsLocal(rel) {
+		t.Fatalf("SELinux snapshot must NEVER be written inside WorkTreeRoot: %s", sessOK.SnapshotPath)
+	}
+	if sessOK.TotalAVCCount < 10 {
+		t.Fatalf("expected TotalAVCCount >= 10 populated from rawAVCText, got %d", sessOK.TotalAVCCount)
+	}
+
+	// 7. Attribute-based CIL typeattributeset neverallow check
+	attrRoot := t.TempDir()
+	attrCil := filepath.Join(attrRoot, "etc", "selinux", "plat_sepolicy.cil")
+	_ = os.MkdirAll(filepath.Dir(attrCil), 0o755)
+	_ = os.WriteFile(attrCil, []byte("(typeattributeset appdomain (untrusted_app isolated_app))\n(neverallow appdomain system_data_file (file (write)))\n"), 0o644)
+	attrCands, err := EvaluateSELinuxCandidates(attrRoot, "etc/selinux/plat_sepolicy.cil", "cil", []SELinuxAllowRule{
+		{ID: "r-attr", SourceContext: "isolated_app", TargetContext: "system_data_file", TClass: "file", Permissions: []string{"write"}},
+	}, nil)
+	if err != nil || len(attrCands) != 1 || attrCands[0].Status != SELinuxCandidateNeverallowConflict {
+		t.Fatalf("expected CIL typeattributeset neverallow conflict for isolated_app, got %+v err=%v", attrCands, err)
 	}
 }

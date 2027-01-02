@@ -5,11 +5,14 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/diskfs/go-diskfs/backend/file"
 	"github.com/diskfs/go-diskfs/filesystem/ext4"
+
+	"omniforge/internal/core/executil"
 )
 
 func TestReq03UnshareExt4SharedBlocksAndExplicitErofsCompressor(t *testing.T) {
@@ -59,41 +62,63 @@ func TestReq03UnshareExt4SharedBlocksAndExplicitErofsCompressor(t *testing.T) {
 		t.Fatalf("expected HasSharedBlocks=true before repair, got %+v err=%v", beforeSum, err)
 	}
 
+	// 1. Fail-closed when e2fsprogs runner/toolsDir is absent (MUST NOT blindly clear 0x4000!)
 	outImg := filepath.Join(dir, "system_unshared.img")
-	rep, err := UnshareExt4SharedBlocks(context.Background(), imgPath, outImg, "", nil)
-	if err != nil {
-		t.Fatalf("UnshareExt4SharedBlocks failed: %v", err)
+	if _, err := UnshareExt4SharedBlocks(context.Background(), imgPath, outImg, "", nil); err == nil {
+		t.Fatal("expected fail-closed error when e2fsprogs runner/toolsDir is missing")
 	}
-	if !rep.BeforeHasSharedBlocks || rep.AfterHasSharedBlocks || !rep.Verified {
-		t.Fatalf("unexpected shared_blocks repair result: %+v", rep)
-	}
-	if rep.BeforeDigest == "" || rep.BeforeDigest != rep.AfterDigest || rep.BeforeFileCount != rep.AfterFileCount {
-		t.Fatalf("file inventory digest mismatch after unshare: %+v", rep)
+	// Reject srcImg == outImg
+	if _, err := UnshareExt4SharedBlocks(context.Background(), imgPath, imgPath, dir, executil.NewRunner(nil)); err == nil {
+		t.Fatal("expected error when srcImg == outImg")
 	}
 
-	afterSum, err := InspectImage(outImg)
-	if err != nil || afterSum.HasSharedBlocks {
-		t.Fatalf("expected HasSharedBlocks=false on output image, got %+v err=%v", afterSum, err)
-	}
-
-	// REQ-03: EROFS compressor explicit validation & kernel config provenance detection
-	kdir := filepath.Join(dir, "kernel")
-	_ = os.MkdirAll(kdir, 0o755)
-	_ = os.WriteFile(filepath.Join(kdir, "config"), []byte("CONFIG_EROFS_FS_ZIP=y\nCONFIG_EROFS_FS_ZIP_LZMA=y\n"), 0o644)
-	algoRep := DetectErofsCompressionSupport(kdir, "")
-	foundLZMA := false
-	for _, o := range algoRep.Options {
-		if o.Algo == "lzma" && o.Source == "内核 config" {
-			foundLZMA = true
+	// 2. End-to-end real e2fsck -E unshare_blocks + e2fsck -fn on Windows using embedded e2fsprogs
+	if runtime.GOOS == "windows" {
+		toolsDir := filepath.Join(dir, "tools")
+		res, err := UnshareExt4SharedBlocks(context.Background(), imgPath, outImg, toolsDir, executil.NewRunner(nil))
+		if err != nil {
+			t.Fatalf("UnshareExt4SharedBlocks with bundled e2fsprogs failed: %v", err)
+		}
+		if !res.BeforeHasSharedBlocks || res.AfterHasSharedBlocks || !res.Verified {
+			t.Fatalf("unexpected repair result: %+v", res)
+		}
+		if res.BeforeFileCount != res.AfterFileCount || res.BeforeDigest != res.AfterDigest {
+			t.Fatalf("file inventory digest mismatch: %+v", res)
+		}
+		afterSum, err := InspectImage(outImg)
+		if err != nil || afterSum.HasSharedBlocks {
+			t.Fatalf("expected HasSharedBlocks=false after repair, got %+v err=%v", afterSum, err)
 		}
 	}
-	if !foundLZMA {
-		t.Fatalf("expected lzma from kernel config, got %+v", algoRep.Options)
+
+	// 3. REQ-03: EROFS explicit compressor enforcement + anchored kernel config provenance
+	kdir := t.TempDir()
+	// Commented-out ZSTD MUST NOT match; active LZMA=y MUST match!
+	_ = os.WriteFile(filepath.Join(kdir, "config"), []byte("# CONFIG_EROFS_FS_ZIP_ZSTD=y\nCONFIG_EROFS_FS_ZIP_LZMA=y\n"), 0o644)
+	algos := DetectErofsCompressionSupport(kdir, "")
+	foundLzma := false
+	foundZstd := false
+	for _, o := range algos.Options {
+		if o.Algo == "lzma" && o.Source == "内核 config" {
+			foundLzma = true
+		}
+		if o.Algo == "zstd" {
+			foundZstd = true
+		}
 	}
-	if _, err := ValidateExplicitErofsCompressor("", algoRep); err == nil {
-		t.Fatal("expected error when EROFS compressor is empty")
+	if !foundLzma {
+		t.Fatalf("expected lzma detected from kernel config, got %+v", algos.Options)
 	}
-	if c, err := ValidateExplicitErofsCompressor("lz4hc,9", algoRep); err != nil || !strings.HasPrefix(c, "lz4hc") {
-		t.Fatalf("expected explicit lz4hc,9 to pass, got %q err=%v", c, err)
+	if foundZstd {
+		t.Fatalf("commented # CONFIG_EROFS_FS_ZIP_ZSTD=y must NOT be detected, got %+v", algos.Options)
+	}
+	if _, err := ValidateExplicitErofsCompressor("", algos); err == nil || !strings.Contains(err.Error(), "lz4hc,9") {
+		t.Fatalf("expected explicit compressor error listing options, got %v", err)
+	}
+	if _, err := ValidateExplicitErofsCompressor("lz4hc --evil-flag", algos); err == nil {
+		t.Fatal("expected CLI flag injection compressor string to be rejected")
+	}
+	if got, err := ValidateExplicitErofsCompressor("lz4hc,9", algos); err != nil || got != "lz4hc,9" {
+		t.Fatalf("expected valid lz4hc,9, got %q err=%v", got, err)
 	}
 }

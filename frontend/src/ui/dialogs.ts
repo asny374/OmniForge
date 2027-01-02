@@ -6,7 +6,7 @@ import type {
   TaskSnapshot,
   UpdateCheckResult,
 } from '../types/models';
-import { esc, formatBytes, taskStatusLabel } from './format';
+import { esc, formatBytes, formatTaskProgressMeta, taskStatusLabel } from './format';
 
 export function renderAlertsHtml(
   bannerError: PublicError | null,
@@ -48,7 +48,7 @@ export function buildFooterInnerHtml(tasks: TaskSnapshot[], appVersion: string, 
         <span class="of-badge of-badge-project">${esc(taskStatusLabel(running.status))}</span>
         <strong style="white-space:nowrap;">${esc(running.title)}</strong>
         <span style="color:var(--md-sys-color-on-surface-variant); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-          ${esc(running.stageText)} (${running.percent.toFixed(0)}%)
+          ${esc(formatTaskProgressMeta(running))} (${running.percent.toFixed(0)}%)
         </span>
         <div class="md3-progress-track" style="max-width:180px;">
           <div class="md3-progress-fill" style="width:${running.percent.toFixed(0)}%;"></div>
@@ -112,11 +112,16 @@ export function renderFactoryDialogHtml(factoryError: string, factoryResetting: 
 
 export function renderDiagnosticExportDialogHtml(preview: DiagnosticBundlePreview, exporting: boolean): string {
   const fileItems = preview.files.map((name) => `<li class="md3-mono">${esc(name)}</li>`).join('');
+  const rh = preview.redactionHits;
+  const hitSummary = rh
+    ? `<p class="of-setting-sub md3-mono" style="margin:4px 0 8px;">脱敏预检命中：共 ${rh.total} 项（序列号 ${rh.serials} / IMEI ${rh.imeis} / IP ${rh.ips} / SSID ${rh.wifiSsids} / 邮箱 ${rh.emails} / 凭据 ${rh.credentials}）</p>`
+    : '';
   return `
     <div class="md3-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="diag-export-dlg-title">
       <div class="md3-dialog">
         <h3 id="diag-export-dlg-title">确认导出诊断包 (.zip)</h3>
         <p>${esc(preview.redactionNote)}</p>
+        ${hitSummary}
         <p style="margin:6px 0 4px; font-weight:600;">将包含以下文件（日志 ${preview.entryCount} 条，任务 ${preview.taskCount} 项）：</p>
         <ul style="margin:0 0 12px; padding-left:18px; max-height:180px; overflow:auto;">${fileItems}</ul>
         <div class="md3-dialog-actions">

@@ -760,8 +760,9 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
 
       ${(() => {
         const se = app.devSELinuxExtract || analysis?.selinuxExtract;
-        if (!se || !se.uniqueRules) return '';
-        return `
+        const extractBlock =
+          se && se.uniqueRules
+            ? `
           <div class="md3-card-filled" style="margin-top:10px; padding:10px 14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <div>
@@ -797,8 +798,9 @@ export function renderDeviceLogZone(app: OmniForgeApp): string {
                 : ''
             }
             <textarea class="md3-input md3-mono" style="width:100%; height:110px; padding:8px; margin-top:8px; font-size:11.5px;" readonly>${esc(se.policyText)}</textarea>
-          </div>
-          ${renderSELinuxEnforcingCard(app)}`;
+          </div>`
+            : '';
+        return `${extractBlock}${renderSELinuxEnforcingCard(app)}`;
       })()}
     </div>
 
@@ -1202,6 +1204,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
       app.deviceLogViewer.setEntries([]);
       app.devAnalysis = null;
       app.devSELinuxExtract = null;
+      app.resetSELinuxEnforcingState();
       if (res.data) app.devLogStatus = res.data;
       app.render();
     });
@@ -1214,6 +1217,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     const ana = await Backend.analyzeCurrentDeviceLogs();
     if (capSeq !== app.devCaptureSeq) return;
     if (ana.ok && ana.data) app.devAnalysis = ana.data;
+    app.resetSELinuxEnforcingState();
     app.render();
   });
   root.querySelector('[data-action="dev-load-replay"]')?.addEventListener('click', async () => {
@@ -1227,6 +1231,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     app.deviceLogViewer.setEntries(res.data.entries ?? []);
     app.devAnalysis = res.data.analysis ?? null;
     app.devSELinuxExtract = res.data.analysis?.selinuxExtract?.uniqueRules ? res.data.analysis.selinuxExtract : null;
+    app.resetSELinuxEnforcingState();
     app.devLogStatus = res.data.status;
     app.showNotice(`已载入回放日志：${res.data.sourceFile}（${res.data.entries.length} 行）`);
     app.render();
@@ -1238,6 +1243,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     if (res.data?.selinuxExtract?.uniqueRules) {
       app.devSELinuxExtract = res.data.selinuxExtract;
     }
+    app.resetSELinuxEnforcingState();
     app.render();
   });
   root.querySelector('[data-action="dev-forceadb-diagnose"]')?.addEventListener('click', async () => {
@@ -1264,6 +1270,7 @@ export function bindDeviceLogEvents(app: OmniForgeApp, root: HTMLElement): void 
     const res = await Backend.extractSELinuxRulesFromDeviceLogs();
     if (res.error) return app.showError(res.error);
     app.devSELinuxExtract = res.data ?? null;
+    app.resetSELinuxEnforcingState();
     if (!res.data?.uniqueRules) {
       app.showNotice('当前日志中未发现可解析的 avc: denied 拦截记录。');
     } else {

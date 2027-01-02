@@ -158,9 +158,10 @@ pipeline:
       args: ["/c", "echo", "omniforge-ok"]
 `
 	resTask := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
-		RawYAML:           goodYAML,
-		OutputRoot:        outRoot,
-		ConfirmRunCommand: true,
+		RawYAML:               goodYAML,
+		OutputRoot:            outRoot,
+		ConfirmRunCommand:     true,
+		ApprovedCommandHashes: inspectApprovedCmdHashes(t, svc, "", goodYAML),
 	}))
 	if resTask.Status != taskqueue.StatusSucceeded {
 		t.Fatalf("scheme pipeline failed: %+v", resTask.PublicError)
@@ -186,9 +187,10 @@ pipeline:
       args: ["/c", "exit", "7"]
 `
 	failTask := waitImageTestTask(t, svc, svc.RunSchemePipeline(SchemeRunRequest{
-		RawYAML:           badYAML,
-		OutputRoot:        outRoot,
-		ConfirmRunCommand: true,
+		RawYAML:               badYAML,
+		OutputRoot:            outRoot,
+		ConfirmRunCommand:     true,
+		ApprovedCommandHashes: inspectApprovedCmdHashes(t, svc, "", badYAML),
 	}))
 	if failTask.Status != taskqueue.StatusFailed {
 		t.Fatalf("expected failed scheme pipeline, got %+v", failTask.Status)

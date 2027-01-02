@@ -120,6 +120,11 @@ func RelocateMovedDataPaths(s *GlobalSettings, currentBaseDataDir string, onlyIf
 	tryRelocate(&s.Paths.ProjectsDir, "工程目录")
 	tryRelocate(&s.Logging.LogDir, "日志目录")
 	tryRelocate(&s.Paths.ToolsWorkDir, "工具目录")
+	tryRelocate(&s.Paths.MagiskbootPath, "magiskboot 路径")
+	tryRelocate(&s.Paths.Aapt2Path, "aapt2 路径")
+	tryRelocate(&s.Paths.ApksignerPath, "apksigner 路径")
+	tryRelocate(&s.Paths.ZipalignPath, "zipalign 路径")
+	tryRelocate(&s.Paths.SecilcPath, "secilc 路径")
 	return relocated
 }
 

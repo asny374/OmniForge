@@ -923,10 +923,12 @@ export function bindSettingsEvents(app: OmniForgeApp, root: HTMLElement): void {
     app.render();
   });
 
-  root.querySelector('[data-action="open-release-url"]')?.addEventListener('click', async () => {
-    const url = app.updateCheck?.releaseUrl || GITHUB_RELEASES_URL;
-    const res = await Backend.openExternalURL(url);
-    if (!res.ok && res.error) app.showError(res.error);
+  root.querySelectorAll('[data-action="open-release-url"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const url = app.updateCheck?.releaseUrl || GITHUB_RELEASES_URL;
+      const res = await Backend.openExternalURL(url);
+      if (!res.ok && res.error) app.showError(res.error);
+    });
   });
 
   root.querySelector('[data-action="open-releases-page"]')?.addEventListener('click', async () => {

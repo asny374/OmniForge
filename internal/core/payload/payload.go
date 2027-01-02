@@ -70,9 +70,10 @@ type PayloadInspection struct {
 type ExtractOptions struct {
 	Workers          int                        `json:"workers,omitempty"`
 	XZToolPath       string                     `json:"xzToolPath,omitempty"`       // Optional external native xz.exe accelerator
-	AllowIncremental bool                       `json:"allowIncremental,omitempty"` // Allow continuing after explicit user confirmation on delta payloads
-	BaseImagesDir    string                     `json:"baseImagesDir,omitempty"`    // Optional directory of baseline <part>.img files for SOURCE_COPY delta merge (N5)
-	OnPartitionDone  func(p ExtractedPartition) `json:"-"`                          // Optional per-partition completion hook for resumable checkpoints
+	AllowIncremental bool                               `json:"allowIncremental,omitempty"` // Allow continuing after explicit user confirmation on delta payloads
+	BaseImagesDir    string                             `json:"baseImagesDir,omitempty"`    // Optional directory of baseline <part>.img files for SOURCE_COPY delta merge (N5)
+	OnPartitionDone  func(p ExtractedPartition)         `json:"-"`                          // Optional per-partition completion hook for resumable checkpoints
+	OnByteProgress   func(processed, total int64)       `json:"-"`                          // Optional cumulative byte progress hook (REQ-12 MB/s & ETA)
 }
 
 // ExtractedPartition summarizes one extracted and SHA-256 verified partition image.
@@ -495,6 +496,12 @@ func ExtractPartitions(ctx context.Context, inputPath string, partitionNames []s
 		progress(5, fmt.Sprintf("开始提取 %d 个分区（并发 %d，XZ 解码器：%s）", len(selected), workers, xzMode))
 	}
 
+	var totalExpectedBytes int64
+	for _, pu := range selected {
+		totalExpectedBytes += int64(pu.NewPartitionInfo.Size)
+	}
+	var extractedBytes atomic.Int64
+
 	results := make([]ExtractedPartition, len(selected))
 	var completedCount atomic.Int32
 	var callbackMu sync.Mutex
@@ -529,8 +536,12 @@ func ExtractPartitions(ctx context.Context, inputPath string, partitionNames []s
 				}
 				results[idx] = res
 				done := completedCount.Add(1)
-				if opts.OnPartitionDone != nil || progress != nil {
+				doneBytes := extractedBytes.Add(res.SizeBytes)
+				if opts.OnPartitionDone != nil || opts.OnByteProgress != nil || progress != nil {
 					callbackMu.Lock()
+					if opts.OnByteProgress != nil {
+						opts.OnByteProgress(doneBytes, totalExpectedBytes)
+					}
 					if opts.OnPartitionDone != nil {
 						opts.OnPartitionDone(res)
 					}

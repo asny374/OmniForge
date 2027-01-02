@@ -251,14 +251,20 @@ func (s *Service) prepareSchemePipelineLocked(req SchemeRunRequest, resumeCPID s
 	if err := validatePipelineLiteralPartitions(doc.Pipeline); err != nil {
 		return preparedSchemeRun{}, err
 	}
-	if !req.ConfirmRunCommand {
-		if runCmds := collectPipelineRunCommands(doc.Pipeline); len(runCmds) > 0 {
-			preview := strings.Join(runCmds, " ; ")
+	if runCmds := collectStructuredRunCommands(doc.Pipeline, "user"); len(runCmds) > 0 {
+		if !req.ConfirmRunCommand {
+			previews := make([]string, 0, len(runCmds))
+			for _, ci := range runCmds {
+				previews = append(previews, ci.ExpandedExample)
+			}
 			return preparedSchemeRun{}, apperr.New(
 				apperr.CodeBlocked,
-				fmt.Sprintf("该方案包含 %d 条外部命令（run_command）：%s。为防止不受信任的方案执行任意命令，请先核对命令并在确认后执行。", len(runCmds), preview),
+				fmt.Sprintf("该方案包含 %d 条外部命令（run_command）：%s。为防止不受信任的方案执行任意命令，请先核对命令并在确认后执行。", len(runCmds), strings.Join(previews, " ; ")),
 				schemeID,
 			)
+		}
+		if err := verifyApprovedCommandHashes(runCmds, req.ApprovedCommandHashes); err != nil {
+			return preparedSchemeRun{}, err
 		}
 	}
 
@@ -413,41 +419,36 @@ func (s *Service) executeSchemePipelineInline(ctx context.Context, rep taskqueue
 
 		if s.checkpoints != nil {
 			initSteps := initialSchemeCheckpointSteps(doc.Pipeline, partitions)
-			cpID = fmt.Sprintf("cp-scheme-%d", time.Now().UnixNano())
+			cpID = s.nextCheckpointID("cp-scheme")
 			if tok, ok := s.claimCheckpoint(cpID); ok {
 				ownedCPTok = tok
 				s.markCheckpointStarted(cpID, ownedCPTok)
+			} else {
+				cpID = ""
 			}
-			if prep.req.ConfirmRunCommand {
-				approvedHashes := append([]string(nil), prep.req.ApprovedCommandHashes...)
-				if len(approvedHashes) == 0 {
-					for _, ci := range collectStructuredRunCommands(doc.Pipeline, "user") {
-						approvedHashes = append(approvedHashes, ci.Hash)
-					}
+			if cpID != "" {
+				cp := &checkpoint.TaskCheckpoint{
+					SchemaVersion: checkpoint.SchemaVersion,
+					ID:            cpID,
+					Kind:          checkpoint.KindSchemeRun,
+					Title:         fmt.Sprintf("方案管线 · %s", doc.Meta.Name),
+					InputPath:     pkgPath,
+					OutputDir:     runOutDir,
+					Params: map[string]any{
+						"schemeId":              schemeID,
+						"rawYaml":               prep.req.RawYAML,
+						"model":                 model,
+						"version":               version,
+						"partitions":            partitions,
+						"confirmRunCommand":     prep.req.ConfirmRunCommand,
+						"approvedCommandHashes": append([]string(nil), prep.req.ApprovedCommandHashes...),
+					},
+					Status: checkpoint.StatusInProgress,
+					Steps:  initSteps,
 				}
-				prep.req.ApprovedCommandHashes = approvedHashes
-			}
-			cp := &checkpoint.TaskCheckpoint{
-				SchemaVersion: checkpoint.SchemaVersion,
-				ID:            cpID,
-				Kind:          checkpoint.KindSchemeRun,
-				Title:         fmt.Sprintf("方案管线 · %s", doc.Meta.Name),
-				InputPath:     pkgPath,
-				OutputDir:     runOutDir,
-				Params: map[string]any{
-					"schemeId":              schemeID,
-					"rawYaml":               prep.req.RawYAML,
-					"model":                 model,
-					"version":               version,
-					"partitions":            partitions,
-					"confirmRunCommand":     prep.req.ConfirmRunCommand,
-					"approvedCommandHashes": prep.req.ApprovedCommandHashes,
-				},
-				Status: checkpoint.StatusInProgress,
-				Steps:  initSteps,
-			}
-			if sErr := s.checkpoints.Save(cp); sErr != nil {
-				s.logger.Warn("checkpoint", apperr.CodeStateSaveFailed, "保存方案管线检查点失败", sErr.Error())
+				if sErr := s.checkpoints.Save(cp); sErr != nil {
+					s.logger.Warn("checkpoint", apperr.CodeStateSaveFailed, "保存方案管线检查点失败", sErr.Error())
+				}
 			}
 		}
 	}

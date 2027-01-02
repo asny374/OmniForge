@@ -1,7 +1,33 @@
 import type { PartitionWorkTreeSummary, ROMInfo, SourcedValue, TaskSnapshot } from '../types/models';
 
 export function esc(s: string): string {
-  return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return (s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function formatTaskProgressMeta(t: TaskSnapshot): string {
+  const parts: string[] = [];
+  if (t.stageText) parts.push(t.stageText);
+  if (t.totalBytes && t.totalBytes > 0) {
+    parts.push(`${formatBytes(t.processedBytes ?? 0)} / ${formatBytes(t.totalBytes)}`);
+  } else if (t.processedBytes && t.processedBytes > 0) {
+    parts.push(formatBytes(t.processedBytes));
+  }
+  if (t.bytesPerSec && t.bytesPerSec > 0) {
+    parts.push(`${formatBytes(t.bytesPerSec)}/s`);
+  }
+  if (t.etaSeconds && t.etaSeconds > 0) {
+    parts.push(`ETA ${Math.ceil(t.etaSeconds)}s`);
+  }
+  if (t.peakRssBytes && t.peakRssBytes > 0) {
+    parts.push(`RSS ${formatBytes(t.peakRssBytes)}`);
+  }
+  parts.push(`${t.elapsedMs} ms`);
+  return parts.join(' · ');
 }
 
 export function formatBytes(bytes: number): string {
@@ -130,13 +156,7 @@ export function renderLiveTaskBanner(tasks: TaskSnapshot[], kinds?: ReadonlySet<
               <span class="of-badge of-badge-global md3-mono">${t.percent.toFixed(0)}%</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px;">
-              <span style="font-size:12px; opacity:0.9;">${esc(t.stageText)}${
-                t.totalBytes && t.totalBytes > 0
-                  ? ` · ${formatBytes(t.processedBytes ?? 0)} / ${formatBytes(t.totalBytes)}${
-                      t.bytesPerSec && t.bytesPerSec > 0 ? ` · ${formatBytes(t.bytesPerSec)}/s` : ''
-                    }${t.etaSeconds && t.etaSeconds > 0 ? ` · ETA ${Math.ceil(t.etaSeconds)}s` : ''}`
-                  : ''
-              } · ${t.elapsedMs} ms</span>
+              <span style="font-size:12px; opacity:0.9;">${esc(formatTaskProgressMeta(t))}</span>
               <button type="button" class="md3-btn md3-btn-danger md3-btn-sm" data-cancel-task="${esc(t.id)}">取消</button>
             </div>
           </div>

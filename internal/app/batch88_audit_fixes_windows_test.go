@@ -413,11 +413,13 @@ pipeline:
       cmd: "cmd.exe"
       args: ["/c", "echo", "ok"]
 `
+	validHashes := inspectApprovedCmdHashes(t, svc, "", validYAML)
 	for _, badPart := range []string{"../evil", `..\evil`, "a/b", `a\b`, "CON", "NUL", "part:1"} {
 		res := svc.RunSchemePipeline(SchemeRunRequest{
-			RawYAML:           validYAML,
-			Partitions:        []string{badPart},
-			ConfirmRunCommand: true,
+			RawYAML:               validYAML,
+			Partitions:            []string{badPart},
+			ConfirmRunCommand:     true,
+			ApprovedCommandHashes: validHashes,
 		})
 		if res.OK || res.Error == nil || res.Error.Code != apperr.CodeInvalidPath {
 			t.Fatalf("expected CodeInvalidPath for req.Partitions=%q, got %+v", badPart, res)

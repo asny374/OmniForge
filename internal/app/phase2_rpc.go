@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"omniforge/internal/core/bootimg"
@@ -39,12 +40,27 @@ func (s *Service) PreviewSELinuxEnforcingPatch(req SELinuxEnforcingRequest) Resp
 	return okResp(plan)
 }
 
-// ApplySELinuxEnforcingPatch writes the patch with snapshot, runs policy validator, and rolls back on failure (REQ-01).
+// ApplySELinuxEnforcingPatch writes the patch with external snapshot, runs policy validator, and rolls back on failure (REQ-01).
 func (s *Service) ApplySELinuxEnforcingPatch(req SELinuxEnforcingRequest) Response[devicelog.SELinuxEnforcingSession] {
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	unlock, lErr := s.lockProjectContext(ctx, req.WorkTreeRoot)
+	if lErr != nil {
+		return errResp[devicelog.SELinuxEnforcingSession](s.logger, "selinux", lErr)
+	}
+	defer unlock()
+
 	plan, err := devicelog.BuildEnforcingPatchPlan(req.WorkTreeRoot, req.TargetRelPath, req.Format, req.Rules, req.SelectedIDs, req.ActionOverrides)
 	if err != nil {
 		return errResp[devicelog.SELinuxEnforcingSession](s.logger, "selinux", err)
 	}
+	// Store pre-write snapshots strictly outside WorkTreeRoot so unpacked partition images are never polluted.
+	plan.SnapshotRoot = filepath.Join(s.dataRoot, ".internal", "snapshots", "selinux")
+
 	unresolved := 0
 	for _, c := range plan.Candidates {
 		if c.Status == devicelog.SELinuxCandidateNew || c.Status == devicelog.SELinuxCandidateNeverallowConflict || c.Status == devicelog.SELinuxCandidateIndeterminate {
@@ -56,8 +72,6 @@ func (s *Service) ApplySELinuxEnforcingPatch(req SELinuxEnforcingRequest) Respon
 		unresolvedAfter = 0
 	}
 	cfg := s.settingsMgr.Get()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 
 	sess, err := devicelog.ApplyEnforcingPatchWithVerify(ctx, plan, req.RawAVCText, unresolvedAfter, cfg.Paths.ToolsWorkDir, cfg.Paths.SecilcPath, nil)
 	if err != nil {
@@ -82,9 +96,18 @@ func (s *Service) PreviewSELinuxEnforcingSwitch(workTreeRoot string) Response[de
 
 // UnshareExt4SharedBlocks removes shared_blocks feature from srcImg into outImg and verifies file inventory digest (REQ-03).
 func (s *Service) UnshareExt4SharedBlocks(srcImg, outImg string) Response[imgengine.SharedBlocksRepairResult] {
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+
 	cfg := s.settingsMgr.Get()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+
+	unlock, lErr := s.lockProjectContexts(ctx, []string{srcImg, outImg})
+	if lErr != nil {
+		return errResp[imgengine.SharedBlocksRepairResult](s.logger, "imgengine", lErr)
+	}
+	defer unlock()
 
 	res, err := imgengine.UnshareExt4SharedBlocks(ctx, srcImg, outImg, cfg.Paths.ToolsWorkDir, s.runner)
 	if err != nil {

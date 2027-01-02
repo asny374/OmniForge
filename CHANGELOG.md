@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **源码深度审计 28 项缺陷全量修复**：
+  - **Core 安全与正确性（P0/P1）**：
+    - `ext4 shared_blocks`（REQ-03）：移除无 `e2fsprogs` 时盲清超级块 `0x4000` 标志位的危险回退，改为 fail-closed；支持 Sparse ext4 源镜像自动解稀疏、修正 Windows Cygwin `e2fsck` 退出码位移（`256 -> 1`）并增加解除后 `e2fsck -fn` 只读校验、同路径防覆盖、唯一临时文件与安全 swap 替换；修复 `ComputeExt4InventoryDigest` 吞错并纳入符号链接与 mode/uid/gid。
+    - EROFS 压缩算法与跨 FS（REQ-03）：行首锚定匹配内核 `CONFIG_EROFS_FS_ZIP_*=[ym]`、移除 `.ko` 文件名误判、严格正则校验显式 `-z` 参数，并让跨文件系统转 EROFS 走显式算法校验而非静默默认 `lz4hc,9`。
+    - `fstab` 修补与一致性（REQ-03）：扩充 EROFS 不兼容挂载标志表（含 `inlinecrypt`/`nodelalloc`/`quota`/`commit=` 等）、避免双行 `ext4+erofs` 转换重复写入 `erofs`、支持 Android 10+ System-as-Root `/` 挂载点映射至 `system`。
+    - `vendor_boot` 预算与回打包（REQ-07）：统一 `RepackVendorBootFromDir` 与 `InspectVendorBootBudget` 复用同一实盘 CPIO/DTB/bootconfig 组装路径与页对齐容量计算，增加 `resolveWorkSubpath` 防路径穿越。
+    - Prop 覆盖链与一致性（REQ-04）：修正 `default.prop < build.prop` 及 ramdisk 加载优先级、`EnsureSafeTarget` 符号链接防护、阻断 `\r\n\x00` Prop 注入，将快照迁至工作树外（`.internal/snapshots/propedit`）并支持多文件写失败自动回滚。
+    - VINTF / HAL 对齐（REQ-05）：剥离 XML 注释、支持单双引号与历史 FCM 矩阵过滤、支持 `<regex-instance>` 与版本范围匹配、多 `<interface>` 块精确只改目标接口、写入失败经 `RevertPending` 回滚，统一使用真实 LCS Unified Diff。
+    - SELinux Enforcing 闭环（REQ-01）：支持 CIL `typeattributeset` 与 `.te` 集合/排除式 `neverallow` 静态检测、合并去重同三元组多行并兼容 `self`、将快照迁至工作树外（`.internal/snapshots/selinux`）、Treble 多 `.cil` 协同传参给 `secilc`（禁止将 `.cil`/`.te` 误喂 `checkpolicy`/`sepolicy-analyze`）、`BuildEnforcingModeSwitchDiff` 跳过注释行并覆盖 `system/system/build.prop` 等路径。
+    - 兼容性预检（REQ-02）：基于实证判定 `DynamicPartitions`、修正 Virtual A/B `super` 预算双倍计费、排除 `LP_PARTITION_ATTR_DISABLED`、读取真实 `avb.Footer` 偏移并跳过符号链接。
+    - 大任务可观测性（REQ-12）：`taskqueue` 节流 `ReadMemStats`、去重抖动采样、断流续读时同步 seek 输出句柄、所有终态统一记录 `PeakRSSBytes`，并将 `ReportBytes` 接入真实 `super` / `payload` 大流提取路径。
+    - 隐私脱敏（REQ-11）：新增压缩 IPv6（`netip.ParseAddr` 严格校验）、保留 ROM 四段版本号（如 `14.0.8.0.TMNCNXM` / `OS2.0.102.0`）与 OID、支持 `getprop` 方括号/JSON 引号/下划线键/全行 SSID；修复诊断包与反馈包预览遗漏磁盘日志与设备日志计数、脱敏用户粘贴在反馈正文中的敏感信息，并修复大日志尾部 seek 切半行漏脱敏。
+    - 发布说明、刷法模板、快照与配置迁移：增强 `StripLocalPaths`（支持正斜杠/UNC/带空格引号/macOS `/Volumes`）、跳过禁用卡片与符号链接、限制交互哈希体积；修正 A/B `dtbo_a`/`lk_a`/`preloader_a`、分离 `super.img` 与 `fastbootd` 注释段、TWRP `update-binary` 赋予 `0755` 权限与原子写入；修复设置/迁移包 5 项外部工具路径归一化/重定位、失败回滚、同 stem `.yaml`/`.yml` 去重；`snapshot.go` 改为按允许根目录校验以兼容 OS 联接点工作区；`ApplyPropDecisions`/`ApplyVintfMerge`/`CardModifySELinux`/`CardModifyDebloat` 补齐 `safepath` 校验；`knowledge.All()` 深拷贝切片；修补 3 处断裂文档注释与 6 处 `[:12]` 越界隐患。
+  - **应用编排安全、并发锁与绑定守护（`internal/app/`）**：
+    - REQ-08 强制在 `prepareSchemePipelineLocked` 与 `RunSchemeBatchFoldersConfirmed` 校验 `ApprovedCommandHashes`（含 `when`/`filter` 上下文、固定批量 YAML 防止并发篡改、禁止 inline YAML 伪造 `meta.source: builtin`），`ResumeTaskWithCommandConfirmation` 改为先占锁校验再写盘并原子续做，`resumeSchemeCheckpoint` 检查失败时 fail-closed。
+    - 补齐 `ApplyPortingVintfPatch`/`ApplySELinuxEnforcingPatch`/`ApplyPropConsistencyAlign`/`UnshareExt4SharedBlocks`/`RunBoardCompatPreflight`/`AutofillStructuredReleaseNotes` 锁保护，`porting_presets.go` 写操作升级为 `workspaceMu.Lock()`，`RollbackPortingSnapshot` 加 30s 锁超时并重取最新看板 Revision，`CardOutputSuper` 按规范有序批量加锁消除嵌套锁死锁隐患，检查点 ID 增加单调原子序号。
+    - `bindings_parity_test.go` 清理过期 allowlist 并对未绑定导出 RPC 强制报错。
+  - **前端契约、交互与状态卫生（`frontend/src/`）**：
+    - 修正 `SELinuxEvaluatedCandidate` / `SELinuxEnforcingRequest` / `TaskCheckpoint` / `VendorBootRepackResult` / `ErofsRepackOptions` TS 类型与 Go JSON 对齐；统一 `formatTaskProgressMeta` 使进度条、底部栏与原位刷新不再抹掉字节速率/ETA/RSS。
+    - 接线 `ResumeTaskWithCommandConfirmation` 至断点续做按钮；批量方案传递 `approvedCommandHashes` 并在编辑器有未保存修改时阻断；`Escape` 与遮罩点击可关闭命令确认与预设弹窗；诊断包导出弹窗展示 `redactionHits`，反馈弹窗取消附带日志时隐藏日志脱敏预检行。
+    - `Ctrl+K` 快速搜索直搜知识库症状-修法条目；SELinux Enforcing 卡片常驻显示以便随时预览只读切换 Diff，并补齐输入变更失效、原始 AVC 样本透传与动作预览；修复 Prop 覆盖链过滤原位更新（不再丢失输入框焦点/IME）并补齐 `manual` 模式与准确锚点；修复 `vendor_boot` 自动预算检查与告警展示、fstab 空映射提示/计数/清空、EROFS 探测后保留预设选项、`shared_blocks` 防原位覆盖、`settings.ts` 全部「前往 Release」按钮绑定、切换看板/工作树/恢复出厂设置时清理全部 Phase 1–4 残留状态、`esc()` 转义单引号及剪贴板异常兜底。
+
 ## [2.1.0] - 2027-01-02
 
 ### Added

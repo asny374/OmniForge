@@ -52,17 +52,49 @@ type ReleaseNotesExportBundle struct {
 }
 
 var (
-	winAbsPathRe  = regexp.MustCompile(`[A-Za-z]:\\[^\s"'` + "`" + `]+`)
-	unixAbsPathRe = regexp.MustCompile(`/(?:Users|home|mnt|tmp|var|opt)/[^\s"'` + "`" + `]+`)
+	winQuotedPathRe  = regexp.MustCompile(`"([A-Za-z]:[\\/][^"\r\n]+)"`)
+	uncQuotedPathRe  = regexp.MustCompile(`"(\\\\[^\\"\r\n]+\\[^"\r\n]+)"`)
+	unixQuotedPathRe = regexp.MustCompile(`"(/(?:Users|home|Volumes|mnt|tmp|var|opt)/[^"\r\n]+)"`)
+	winAbsPathRe     = regexp.MustCompile(`[A-Za-z]:[\\/][^\s"'` + "`" + `]+`)
+	uncAbsPathRe     = regexp.MustCompile(`\\\\[^\\\s"'` + "`" + `]+\\[^\s"'` + "`" + `]+`)
+	unixAbsPathRe    = regexp.MustCompile(`/(?:Users|home|Volumes|mnt|tmp|var|opt)/[^\s"'` + "`" + `]+`)
 )
 
-// StripLocalPaths removes local filesystem paths from free-form lines so exported notes/recipes stay portable.
+func baseNameFromAnyPath(p string) string {
+	norm := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/"), "/")
+	if norm == "" {
+		return ""
+	}
+	if idx := strings.LastIndex(norm, "/"); idx >= 0 {
+		return norm[idx+1:]
+	}
+	return norm
+}
+
+// StripLocalPaths removes local filesystem paths (Windows C:\ / C:/, UNC \\host\share,
+// Unix/macOS /Users /home /Volumes /mnt /tmp /var /opt, including quoted paths with spaces)
+// from free-form lines so exported notes/recipes stay portable.
 func StripLocalPaths(s string) string {
-	out := winAbsPathRe.ReplaceAllStringFunc(s, func(m string) string {
-		return filepath.Base(strings.ReplaceAll(m, `\`, "/"))
+	out := winQuotedPathRe.ReplaceAllStringFunc(s, func(m string) string {
+		inner := strings.Trim(m, `"`)
+		return `"` + baseNameFromAnyPath(inner) + `"`
+	})
+	out = uncQuotedPathRe.ReplaceAllStringFunc(out, func(m string) string {
+		inner := strings.Trim(m, `"`)
+		return `"` + baseNameFromAnyPath(inner) + `"`
+	})
+	out = unixQuotedPathRe.ReplaceAllStringFunc(out, func(m string) string {
+		inner := strings.Trim(m, `"`)
+		return `"` + baseNameFromAnyPath(inner) + `"`
+	})
+	out = uncAbsPathRe.ReplaceAllStringFunc(out, func(m string) string {
+		return baseNameFromAnyPath(m)
+	})
+	out = winAbsPathRe.ReplaceAllStringFunc(out, func(m string) string {
+		return baseNameFromAnyPath(m)
 	})
 	out = unixAbsPathRe.ReplaceAllStringFunc(out, func(m string) string {
-		return filepath.Base(m)
+		return baseNameFromAnyPath(m)
 	})
 	return out
 }
@@ -101,7 +133,7 @@ func AutofillStructuredReleaseNotes(board Board, compat *CompatPreflightReport, 
 	}
 
 	for _, c := range board.Cards {
-		if c.Config == nil {
+		if !c.Enabled || c.Config == nil {
 			continue
 		}
 		switch c.Type {
@@ -124,8 +156,12 @@ func AutofillStructuredReleaseNotes(board Board, compat *CompatPreflightReport, 
 		case CardOutputReleaseNotes:
 			if v := strings.TrimSpace(stringFromMap(c.Config, "donorVersion")); v != "" {
 				notes.DonorVersion = v
+			} else if v := strings.TrimSpace(stringFromMap(c.Config, "donorModel")); v != "" {
+				notes.DonorVersion = v
 			}
 			if v := strings.TrimSpace(stringFromMap(c.Config, "targetVersion")); v != "" {
+				notes.TargetVersion = v
+			} else if v := strings.TrimSpace(stringFromMap(c.Config, "targetModel")); v != "" {
 				notes.TargetVersion = v
 			}
 			if v := strings.TrimSpace(stringFromMap(c.Config, "baseVersion")); v != "" {
@@ -136,10 +172,16 @@ func AutofillStructuredReleaseNotes(board Board, compat *CompatPreflightReport, 
 			if v := strings.TrimSpace(stringFromMap(c.Config, "wipeData")); v != "" {
 				notes.WipeData = v
 			}
-			if v := strings.ToLower(strings.TrimSpace(stringFromMap(c.Config, "selinuxStatus"))); v == "enforcing" || v == "permissive" || v == "unknown" {
-				notes.SELinuxStatus = v
+			selRaw := strings.ToLower(strings.TrimSpace(stringFromMap(c.Config, "selinuxStatus")))
+			if selRaw == "" {
+				selRaw = strings.ToLower(strings.TrimSpace(stringFromMap(c.Config, "selinuxMode")))
+			}
+			if selRaw == "enforcing" || selRaw == "permissive" || selRaw == "unknown" {
+				notes.SELinuxStatus = selRaw
 			}
 			if arr := extractStringSlice(c.Config["flashCommands"]); len(arr) > 0 {
+				notes.FlashCommands = arr
+			} else if arr := extractStringSlice(c.Config["flashSteps"]); len(arr) > 0 {
 				notes.FlashCommands = arr
 			}
 			if arr := extractStringSlice(c.Config["knownIssues"]); len(arr) > 0 {
@@ -150,6 +192,8 @@ func AutofillStructuredReleaseNotes(board Board, compat *CompatPreflightReport, 
 			}
 			if arr := extractStringSlice(c.Config["rollbackSteps"]); len(arr) > 0 {
 				notes.RollbackSteps = arr
+			} else if arr := extractStringSlice(c.Config["rollbackNote"]); len(arr) > 0 {
+				notes.RollbackSteps = arr
 			}
 			if arr := extractStringSlice(c.Config["changelog"]); len(arr) > 0 {
 				notes.Changelog = arr
@@ -159,8 +203,11 @@ func AutofillStructuredReleaseNotes(board Board, compat *CompatPreflightReport, 
 
 	if dir := strings.TrimSpace(outputDir); dir != "" {
 		if entries, err := os.ReadDir(dir); err == nil {
+			const maxArtifactHashBytes = 2 << 30 // 2 GiB per artifact cap in interactive autofill
+			const maxTotalHashBytes = 4 << 30    // 4 GiB total budget to keep UI responsive
+			var hashedTotal int64
 			for _, ent := range entries {
-				if ent.IsDir() {
+				if ent.IsDir() || ent.Type()&os.ModeSymlink != 0 {
 					continue
 				}
 				low := strings.ToLower(ent.Name())
@@ -168,10 +215,13 @@ func AutofillStructuredReleaseNotes(board Board, compat *CompatPreflightReport, 
 					continue
 				}
 				full := filepath.Join(dir, ent.Name())
-				if st, sErr := os.Stat(full); sErr == nil && st.Size() <= 8<<30 {
-					if sum, hErr := hashSingleArtifact(full); hErr == nil {
-						notes.ArtifactSHA256[ent.Name()] = sum
-					}
+				st, sErr := os.Lstat(full)
+				if sErr != nil || !st.Mode().IsRegular() || st.Size() > maxArtifactHashBytes || hashedTotal+st.Size() > maxTotalHashBytes {
+					continue
+				}
+				if sum, hErr := hashSingleArtifact(full); hErr == nil {
+					notes.ArtifactSHA256[ent.Name()] = sum
+					hashedTotal += st.Size()
 				}
 			}
 		}

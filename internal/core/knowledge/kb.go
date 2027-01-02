@@ -4,6 +4,7 @@ package knowledge
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -293,10 +294,13 @@ func RenderEntryMarkdown(e Entry) string {
 	return sb.String()
 }
 
-// All returns a copy of all read-only knowledge base entries with pre-rendered Markdown.
+// All returns a deep copy of all read-only knowledge base entries with pre-rendered Markdown.
 func All() []Entry {
 	out := make([]Entry, len(builtinEntries))
 	for i, e := range builtinEntries {
+		e.Checks = slices.Clone(e.Checks)
+		e.Fixes = slices.Clone(e.Fixes)
+		e.Keywords = slices.Clone(e.Keywords)
 		e.Markdown = RenderEntryMarkdown(e)
 		out[i] = e
 	}

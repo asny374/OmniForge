@@ -5,9 +5,14 @@ import { esc } from '../ui/format';
 function copyText(app: OmniForgeApp, text: string, label: string): void {
   if (!text) return;
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(text).then(() => {
-      app.showNotice(`已复制：${label}`);
-    });
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        app.showNotice(`已复制：${label}`);
+      })
+      .catch(() => {
+        app.showNotice(`复制失败，请手动复制：${label}`);
+      });
   }
 }
 
@@ -118,6 +123,7 @@ export function bindCompatPreflightEvents(app: OmniForgeApp, root: HTMLElement):
   root.querySelector('[data-compat-action="run-board"]')?.addEventListener('click', async () => {
     const board = app.getActivePortingBoard();
     if (!board || app.compatPreflightBusy) return;
+    if (!(await app.ensureActivePortingBoardSaved('执行兼容性预检'))) return;
     app.compatPreflightBusy = true;
     app.render();
     try {
@@ -165,24 +171,44 @@ export function bindCompatPreflightEvents(app: OmniForgeApp, root: HTMLElement):
   });
 }
 
+function renderPropOverrideRowsHtml(app: OmniForgeApp): { rowsHtml: string; totalMatched: number; shown: number } {
+  const rep = app.propChainReport;
+  const kw = (app.propChainFilter || '').trim().toLowerCase();
+  const filtered = (rep?.items ?? []).filter((it) => {
+    if (app.propChainConflictsOnly && !it.hasConflict && !it.ruleTag) return false;
+    if (!kw) return true;
+    return (
+      it.key.toLowerCase().includes(kw) ||
+      it.effectiveValue.toLowerCase().includes(kw) ||
+      it.effectiveFile.toLowerCase().includes(kw) ||
+      (it.ruleTag || '').toLowerCase().includes(kw)
+    );
+  });
+  const visibleItems = filtered.slice(0, 120);
+  const rowsHtml = visibleItems
+    .map(
+      (it) => `
+    <tr>
+      <td class="md3-mono">
+        <button type="button" class="of-link-btn md3-mono" data-propchain-copy="${esc(`${it.key}=${it.effectiveValue}`)}" title="点击复制 key=value">${esc(it.key)}</button>
+        ${it.hasConflict ? '<span class="of-badge of-badge-project">冲突</span>' : ''}
+        ${it.ruleTag ? `<span class="of-badge of-badge-scheme">${esc(it.ruleTag)}</span>` : ''}
+      </td>
+      <td class="md3-mono" style="word-break:break-all;"><strong>${esc(it.effectiveValue)}</strong> <span class="of-setting-sub">(${esc(it.effectivePartition)})</span></td>
+      <td class="md3-mono" style="font-size:11.5px; word-break:break-all;">
+        ${it.sources.map((s) => `${esc(s.partition)}:${esc(s.relFile)}:${s.line}=${esc(s.value)}`).join(' → ')}
+      </td>
+    </tr>`,
+    )
+    .join('');
+  return { rowsHtml, totalMatched: filtered.length, shown: visibleItems.length };
+}
+
 // REQ-04: Prop Override Chain & Cross-Partition Model Consistency Panel
 export function renderPropOverrideChainCard(app: OmniForgeApp): string {
   const rep = app.propChainReport;
   const activeTree = app.propChainRoot || app.getActiveEditWorkTree() || '';
-  const kw = (app.propChainFilter || '').trim().toLowerCase();
-
-  const visibleItems = (rep?.items ?? [])
-    .filter((it) => {
-      if (app.propChainConflictsOnly && !it.hasConflict && !it.ruleTag) return false;
-      if (!kw) return true;
-      return (
-        it.key.toLowerCase().includes(kw) ||
-        it.effectiveValue.toLowerCase().includes(kw) ||
-        it.effectiveFile.toLowerCase().includes(kw) ||
-        (it.ruleTag || '').toLowerCase().includes(kw)
-      );
-    })
-    .slice(0, 120);
+  const { rowsHtml, totalMatched, shown } = renderPropOverrideRowsHtml(app);
 
   const preview = app.propChainAlignPreview;
 
@@ -229,15 +255,24 @@ export function renderPropOverrideChainCard(app: OmniForgeApp): string {
                 <select class="md3-select" data-propchain-field="alignMode" style="height:28px; font-size:12px;">
                   <option value="base" ${app.propChainAlignMode === 'base' ? 'selected' : ''}>取当前最终生效/底包值</option>
                   <option value="donor" ${app.propChainAlignMode === 'donor' ? 'selected' : ''}>取供体目录值</option>
+                  <option value="manual" ${app.propChainAlignMode === 'manual' ? 'selected' : ''}>手动指定值 (key=val 每行一条)</option>
                 </select>
                 ${
                   app.propChainAlignMode === 'donor'
-                    ? `<input type="text" class="md3-input md3-mono" data-propchain-field="donorRoot" value="${esc(app.propChainDonorRoot)}" placeholder="供体工作树目录" style="width:180px; height:28px; font-size:12px;" />`
+                    ? `<input type="text" class="md3-input md3-mono" data-propchain-field="donorRoot" value="${esc(app.propChainDonorRoot)}" placeholder="供体工作树目录" style="width:180px; height:28px; font-size:12px;" />
+                       <button type="button" class="md3-btn md3-btn-outlined md3-btn-sm" data-propchain-action="pick-donor">选供体</button>`
                     : ''
                 }
                 <button type="button" class="md3-btn md3-btn-tonal md3-btn-sm" data-propchain-action="preview-align">预览对齐 Diff</button>
               </div>
             </div>
+            ${
+              app.propChainAlignMode === 'manual'
+                ? `<div style="margin-bottom:8px;">
+                    <textarea class="md3-input md3-mono" rows="2" style="width:100%; font-size:11.5px;" data-propchain-field="manualValues" placeholder="每行一条 key=value，例如：\nro.product.model=23116PN5BC\nro.product.device=houji">${esc(app.propChainManualText || '')}</textarea>
+                  </div>`
+                : ''
+            }
             <div style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
               ${rep.modelConsistency
                 .map(
@@ -290,26 +325,12 @@ export function renderPropOverrideChainCard(app: OmniForgeApp): string {
                 <th>加载链（分区 / 文件:行号 = 值）</th>
               </tr>
             </thead>
-            <tbody>
-              ${visibleItems
-                .map(
-                  (it) => `
-                <tr>
-                  <td class="md3-mono">
-                    <button type="button" class="of-link-btn md3-mono" data-propchain-copy="${esc(`${it.key}=${it.effectiveValue}`)}" title="点击复制 key=value">${esc(it.key)}</button>
-                    ${it.hasConflict ? '<span class="of-badge of-badge-project">冲突</span>' : ''}
-                    ${it.ruleTag ? `<span class="of-badge of-badge-scheme">${esc(it.ruleTag)}</span>` : ''}
-                  </td>
-                  <td class="md3-mono" style="word-break:break-all;"><strong>${esc(it.effectiveValue)}</strong> <span class="of-setting-sub">(${esc(it.effectivePartition)})</span></td>
-                  <td class="md3-mono" style="font-size:11.5px; word-break:break-all;">
-                    ${it.sources.map((s) => `${esc(s.partition)}:${esc(s.relFile)}:${s.line}=${esc(s.value)}`).join(' → ')}
-                  </td>
-                </tr>`,
-                )
-                .join('')}
+            <tbody data-propchain-tbody>
+              ${rowsHtml}
             </tbody>
           </table>
         </div>
+        <div class="of-setting-sub" data-propchain-trunc style="margin-top:4px; font-size:11.5px;">${totalMatched > shown ? `仅显示前 ${shown} / 共 ${totalMatched} 条匹配键（可输入关键字进一步过滤）` : ''}</div>
       `
           : `<div class="of-setting-sub">选择多分区工作树目录后点击「解析覆盖链」。</div>`
       }
@@ -318,36 +339,88 @@ export function renderPropOverrideChainCard(app: OmniForgeApp): string {
 }
 
 export function bindPropOverrideChainEvents(app: OmniForgeApp, root: HTMLElement): void {
-  root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-propchain-field]').forEach((el) => {
-    const k = el.dataset.propchainField!;
-    const evName =
-      el instanceof HTMLInputElement && el.type === 'checkbox'
-        ? 'change'
-        : el instanceof HTMLSelectElement
-          ? 'change'
-          : 'input';
-    el.addEventListener(evName, () => {
-      if (k === 'root') app.propChainRoot = el.value;
-      else if (k === 'filter') {
-        app.propChainFilter = el.value;
-        app.render();
-      } else if (k === 'conflictsOnly' && el instanceof HTMLInputElement) {
-        app.propChainConflictsOnly = el.checked;
-        app.render();
-      } else if (k === 'alignMode') {
-        app.propChainAlignMode = el.value as 'base' | 'donor' | 'manual';
-        app.propChainAlignPreview = null;
-        app.render();
-      } else if (k === 'donorRoot') {
-        app.propChainDonorRoot = el.value;
-      }
+  const bindPropCopyButtons = (scope: ParentNode) => {
+    scope.querySelectorAll<HTMLElement>('[data-propchain-copy]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const v = el.dataset.propchainCopy || '';
+        copyText(app, v, v);
+      });
     });
-  });
+  };
+  const parseManualOverrides = (): Record<string, string> | undefined => {
+    if (app.propChainAlignMode !== 'manual') return undefined;
+    const out: Record<string, string> = {};
+    for (const rawLine of (app.propChainManualText || '').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq > 0) {
+        const k = line.slice(0, eq).trim();
+        const v = line.slice(eq + 1).trim();
+        if (k) out[k] = v;
+      }
+    }
+    return out;
+  };
+
+  root
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[data-propchain-field]')
+    .forEach((el) => {
+      const k = el.dataset.propchainField!;
+      const evName =
+        el instanceof HTMLInputElement && el.type === 'checkbox'
+          ? 'change'
+          : el instanceof HTMLSelectElement
+            ? 'change'
+            : 'input';
+      el.addEventListener(evName, () => {
+        if (k === 'root') {
+          app.propChainRoot = el.value;
+          app.propChainAlignPreview = null;
+        } else if (k === 'filter') {
+          // Patch tbody in-place to avoid destroying input focus / IME composition on every keystroke.
+          app.propChainFilter = el.value;
+          const tbody = root.querySelector<HTMLElement>('[data-propchain-tbody]');
+          const truncEl = root.querySelector<HTMLElement>('[data-propchain-trunc]');
+          if (tbody) {
+            const { rowsHtml, totalMatched, shown } = renderPropOverrideRowsHtml(app);
+            tbody.innerHTML = rowsHtml;
+            bindPropCopyButtons(tbody);
+            if (truncEl) {
+              truncEl.textContent =
+                totalMatched > shown ? `仅显示前 ${shown} / 共 ${totalMatched} 条匹配键（可输入关键字进一步过滤）` : '';
+            }
+          }
+        } else if (k === 'conflictsOnly' && el instanceof HTMLInputElement) {
+          app.propChainConflictsOnly = el.checked;
+          app.render();
+        } else if (k === 'alignMode') {
+          app.propChainAlignMode = el.value as 'base' | 'donor' | 'manual';
+          app.propChainAlignPreview = null;
+          app.render();
+        } else if (k === 'donorRoot') {
+          app.propChainDonorRoot = el.value;
+          app.propChainAlignPreview = null;
+        } else if (k === 'manualValues') {
+          app.propChainManualText = el.value;
+          app.propChainAlignPreview = null;
+        }
+      });
+    });
 
   root.querySelector('[data-propchain-action="pick-root"]')?.addEventListener('click', async () => {
     const picked = await Backend.pickDirectoryDialog('选择多分区工作树根目录', app.propChainRoot || '');
     if (!picked.ok || !picked.data) return;
     app.propChainRoot = picked.data;
+    app.propChainAlignPreview = null;
+    app.render();
+  });
+
+  root.querySelector('[data-propchain-action="pick-donor"]')?.addEventListener('click', async () => {
+    const picked = await Backend.pickDirectoryDialog('选择供体工作树目录', app.propChainDonorRoot || '');
+    if (!picked.ok || !picked.data) return;
+    app.propChainDonorRoot = picked.data;
+    app.propChainAlignPreview = null;
     app.render();
   });
 
@@ -383,12 +456,7 @@ export function bindPropOverrideChainEvents(app: OmniForgeApp, root: HTMLElement
     }
   });
 
-  root.querySelectorAll<HTMLElement>('[data-propchain-copy]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const v = el.dataset.propchainCopy || '';
-      copyText(app, v, v);
-    });
-  });
+  bindPropCopyButtons(root);
 
   root.querySelector('[data-propchain-action="preview-align"]')?.addEventListener('click', async () => {
     const target = (app.propChainRoot || app.getActiveEditWorkTree() || '').trim();
@@ -398,6 +466,7 @@ export function bindPropOverrideChainEvents(app: OmniForgeApp, root: HTMLElement
       donorRoot: app.propChainDonorRoot.trim() || undefined,
       baseRoot: target,
       mode: app.propChainAlignMode,
+      manualValues: parseManualOverrides(),
       dryRun: true,
     });
     if (!res.ok) {
@@ -421,6 +490,7 @@ export function bindPropOverrideChainEvents(app: OmniForgeApp, root: HTMLElement
       donorRoot: app.propChainDonorRoot.trim() || undefined,
       baseRoot: target,
       mode: app.propChainAlignMode,
+      manualValues: parseManualOverrides(),
       dryRun: false,
     });
     if (!res.ok) {
@@ -501,6 +571,16 @@ export function renderSELinuxEnforcingCard(app: OmniForgeApp): string {
                   const disabled = c.status === 'neverallow_conflict' || c.status === 'existing';
                   const checked = !disabled && app.seEnfSelectedIds.has(c.id);
                   const act = app.seEnfActionOverrides[c.id] || c.action || 'allow';
+                  const rawStmt = c.statement || `${act} ${c.sourceContext} ${c.targetContext}:${c.tclass}`;
+                  const displayStmt =
+                    act === 'dontaudit'
+                      ? rawStmt.replace(/^\(allow /, '(dontaudit ').replace(/^allow /, 'dontaudit ')
+                      : rawStmt.replace(/^\(dontaudit /, '(allow ').replace(/^dontaudit /, 'allow ');
+                  const metaParts = [
+                    c.hitCount ? `${c.hitCount}次` : '',
+                    c.categoryLabel || '',
+                    c.riskLevel ? `risk:${c.riskLevel}` : '',
+                  ].filter(Boolean);
                   return `
                   <tr>
                     <td><input type="checkbox" data-seenf-select="${esc(c.id)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} /></td>
@@ -511,7 +591,10 @@ export function renderSELinuxEnforcingCard(app: OmniForgeApp): string {
                         <option value="dontaudit" ${act === 'dontaudit' ? 'selected' : ''}>dontaudit</option>
                       </select>
                     </td>
-                    <td class="md3-mono" style="font-size:11px;">${esc(c.statement || `${c.action} ${c.sourceContext} ${c.targetContext}:${c.tclass}`)}</td>
+                    <td class="md3-mono" style="font-size:11px;">
+                      <div>${esc(displayStmt)}</div>
+                      ${metaParts.length ? `<div class="of-setting-sub" style="font-size:10.5px;">${esc(metaParts.join(' · '))}</div>` : ''}
+                    </td>
                     <td class="of-setting-sub" style="font-size:11px;">
                       ${esc(c.statusReason || '')}
                       ${c.conflictFile ? ` · <code>${esc(c.conflictFile)}</code>` : ''}
@@ -596,14 +679,36 @@ export function renderSELinuxEnforcingCard(app: OmniForgeApp): string {
 
 export function bindSELinuxEnforcingEvents(app: OmniForgeApp, root: HTMLElement): void {
   const getRules = () => (app.devSELinuxExtract || app.devAnalysis?.selinuxExtract)?.rules ?? [];
-  const getRawAVC = () => (app.devSELinuxExtract || app.devAnalysis?.selinuxExtract)?.policyText ?? '';
+  const getRawAVC = () => {
+    const se = app.devSELinuxExtract || app.devAnalysis?.selinuxExtract;
+    const rawLines = (se?.rules ?? []).map((r) => r.sampleLine).filter((s): s is string => Boolean(s && s.trim()));
+    return rawLines.length > 0 ? rawLines.join('\n') : (se?.policyText ?? '');
+  };
 
   root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-seenf-field]').forEach((el) => {
     const handler = () => {
       const k = el.dataset.seenfField;
-      if (k === 'workTree') app.seEnfWorkTree = el.value;
-      else if (k === 'targetRelPath') app.seEnfTargetRelPath = el.value;
-      else if (k === 'format') app.seEnfFormat = el.value === 'te' ? 'te' : 'cil';
+      if (k === 'workTree') {
+        app.seEnfWorkTree = el.value;
+        app.seEnfSwitchDiff = null;
+      } else if (k === 'targetRelPath') {
+        app.seEnfTargetRelPath = el.value;
+      } else if (k === 'format') {
+        app.seEnfFormat = el.value === 'te' ? 'te' : 'cil';
+      }
+      // Invalidate stale evaluation/diff plan whenever target parameters change.
+      app.seEnfCandidates = [];
+      app.seEnfSelectedIds.clear();
+      app.seEnfPatchPlan = null;
+      app.seEnfSession = null;
+      if (el.tagName === 'SELECT') {
+        app.render();
+      } else {
+        const swBtn = root.querySelector<HTMLButtonElement>('[data-seenf-action="preview-switch"]');
+        if (swBtn) swBtn.disabled = app.seEnfBusy || !(app.seEnfWorkTree || app.getActiveEditWorkTree() || '').trim();
+        const applyBtn = root.querySelector<HTMLButtonElement>('[data-seenf-action="apply-patch"]');
+        if (applyBtn) applyBtn.disabled = true;
+      }
     };
     el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
   });
@@ -612,6 +717,7 @@ export function bindSELinuxEnforcingEvents(app: OmniForgeApp, root: HTMLElement)
     const picked = await Backend.pickDirectoryDialog('选择目标工作树目录', '');
     if (!picked.ok || !picked.data) return;
     app.seEnfWorkTree = picked.data;
+    app.resetSELinuxEnforcingState();
     app.render();
   });
 
@@ -835,6 +941,7 @@ export function renderVintfAlignCard(app: OmniForgeApp): string {
             </tbody>
           </table>
         </div>
+        ${rep.items.length > 150 ? `<div class="of-setting-sub" style="margin-top:4px; font-size:11.5px;">仅显示前 150 / 共 ${rep.items.length} 条 HAL，请使用上方文件名或 interface 过滤器缩小范围。</div>` : ''}
       `
           : `<div class="of-setting-sub">指定供体与底包工作树目录后点击「扫描对齐」。</div>`
       }
@@ -863,9 +970,15 @@ export function bindVintfAlignEvents(app: OmniForgeApp, root: HTMLElement): void
   root.querySelectorAll<HTMLInputElement>('[data-vintf-field]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const k = inp.dataset.vintfField;
-      if (k === 'donorRoot') app.vintfDonorRoot = inp.value;
-      else if (k === 'baseRoot') app.vintfBaseRoot = inp.value;
-      else if (k === 'fileFilter') app.vintfFileFilter = inp.value;
+      if (k === 'donorRoot') {
+        app.vintfDonorRoot = inp.value;
+        app.vintfSelections = {};
+        app.vintfPatchPlan = null;
+      } else if (k === 'baseRoot') {
+        app.vintfBaseRoot = inp.value;
+        app.vintfSelections = {};
+        app.vintfPatchPlan = null;
+      } else if (k === 'fileFilter') app.vintfFileFilter = inp.value;
       else if (k === 'ifaceFilter') app.vintfIfaceFilter = inp.value;
     });
   });
@@ -879,11 +992,14 @@ export function bindVintfAlignEvents(app: OmniForgeApp, root: HTMLElement): void
       if (!picked.ok || !picked.data) return;
       if (which === 'donor') app.vintfDonorRoot = picked.data;
       else app.vintfBaseRoot = picked.data;
+      app.vintfSelections = {};
+      app.vintfPatchPlan = null;
       app.render();
     });
   });
   root.querySelector('[data-vintf-action="scan"]')?.addEventListener('click', async () => {
     app.vintfBusy = true;
+    app.vintfSelections = {};
     app.vintfPatchPlan = null;
     app.render();
     try {
@@ -909,6 +1025,7 @@ export function bindVintfAlignEvents(app: OmniForgeApp, root: HTMLElement): void
       const v = sel.value === 'donor' || sel.value === 'base' ? sel.value : 'ignore';
       app.vintfSelections[key] = v;
       app.vintfPatchPlan = null;
+      app.render();
     });
   });
   const buildSelections = () =>
@@ -917,34 +1034,48 @@ export function bindVintfAlignEvents(app: OmniForgeApp, root: HTMLElement): void
       .map(([key, choice]) => ({ key, choice }));
 
   root.querySelector('[data-vintf-action="preview"]')?.addEventListener('click', async () => {
-    const res = await Backend.previewPortingVintfPatch(
-      app.vintfDonorRoot.trim(),
-      app.vintfBaseRoot.trim(),
-      buildSelections(),
-    );
-    if (!res.ok) {
-      if (res.error) app.showError(res.error);
-      return;
-    }
-    app.vintfPatchPlan = res.data;
+    if (app.vintfBusy) return;
+    app.vintfBusy = true;
     app.render();
+    try {
+      const res = await Backend.previewPortingVintfPatch(
+        app.vintfDonorRoot.trim(),
+        app.vintfBaseRoot.trim(),
+        buildSelections(),
+      );
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.vintfPatchPlan = res.data;
+    } finally {
+      app.vintfBusy = false;
+      app.render();
+    }
   });
   root.querySelector('[data-vintf-action="apply"]')?.addEventListener('click', async () => {
+    if (app.vintfBusy) return;
     const board = app.getActivePortingBoard();
-    const res = await Backend.applyPortingVintfPatch(
-      board?.id || 'manual',
-      'vintf_align',
-      app.vintfDonorRoot.trim(),
-      app.vintfBaseRoot.trim(),
-      buildSelections(),
-    );
-    if (!res.ok) {
-      if (res.error) app.showError(res.error);
-      return;
-    }
-    app.vintfPatchPlan = res.data;
-    app.showNotice(`VINTF 对齐已写入 ${res.data.files.length} 个文件（快照 ${res.data.snapshotId || '—'}）`);
+    app.vintfBusy = true;
     app.render();
+    try {
+      const res = await Backend.applyPortingVintfPatch(
+        board?.id || 'manual',
+        'vintf_align',
+        app.vintfDonorRoot.trim(),
+        app.vintfBaseRoot.trim(),
+        buildSelections(),
+      );
+      if (!res.ok) {
+        if (res.error) app.showError(res.error);
+        return;
+      }
+      app.vintfPatchPlan = res.data;
+      app.showNotice(`VINTF 对齐已写入 ${res.data.files.length} 个文件（快照 ${res.data.snapshotId || '—'}）`);
+    } finally {
+      app.vintfBusy = false;
+      app.render();
+    }
   });
   root.querySelector('[data-vintf-action="copy-diff"]')?.addEventListener('click', () => {
     if (app.vintfPatchPlan?.combinedDiff) copyText(app, app.vintfPatchPlan.combinedDiff, 'VINTF XML Diff');
@@ -1202,11 +1333,16 @@ export function bindStructuredReleaseNotesEvents(app: OmniForgeApp, root: HTMLEl
         else if (k === 'wontFix') d.wontFix = splitLines(el.value);
         else if (k === 'rollbackSteps') d.rollbackSteps = splitLines(el.value);
         else if (k === 'changelog') d.changelog = splitLines(el.value);
+        // Clear stale exported bundle whenever draft fields are edited.
+        if (app.releaseNotesBundle) {
+          app.releaseNotesBundle = null;
+        }
       };
       el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
     });
   root.querySelector('[data-rnpro-action="autofill"]')?.addEventListener('click', async () => {
     const board = app.getActivePortingBoard();
+    if (board && !(await app.ensureActivePortingBoardSaved('自动填充发布说明'))) return;
     const res = await Backend.autofillStructuredReleaseNotes(board?.id || '', app.unpackOutputRoot || '');
     if (!res.ok) {
       if (res.error) app.showError(res.error);
@@ -1240,6 +1376,12 @@ export function bindStructuredReleaseNotesEvents(app: OmniForgeApp, root: HTMLEl
       const found = board.cards.find((c) => c.type === cardType);
       if (found) {
         app.portingSelectedCardId = found.id;
+        app.ideRightCollapsed = false;
+        try {
+          window.localStorage.setItem('of_ide_right_collapsed', '0');
+        } catch {
+          // ignore
+        }
         app.render();
       }
     });
@@ -1410,6 +1552,8 @@ export function bindFlashTemplatesEvents(app: OmniForgeApp, root: HTMLElement): 
       else if (k === 'vendor') {
         app.flashTemplateOpts.vendor = el.value === 'mtk' || el.value === 'qualcomm' ? el.value : 'generic';
       }
+      app.flashTemplateBundle = null;
+      app.render();
     });
   });
   root.querySelector('[data-flashtpl-action="generate"]')?.addEventListener('click', async () => {
@@ -1424,7 +1568,8 @@ export function bindFlashTemplatesEvents(app: OmniForgeApp, root: HTMLElement): 
   root.querySelector('[data-flashtpl-action="export-twrp"]')?.addEventListener('click', async () => {
     const dir = await Backend.pickDirectoryDialog('选择 TWRP 骨架 ZIP 导出目录', app.unpackOutputRoot || '');
     if (!dir.ok || !dir.data) return;
-    const dest = `${dir.data.replace(/[\\/]+$/, '')}/omniforge-twrp-skeleton.zip`;
+    const ts = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const dest = `${dir.data.replace(/[\\/]+$/, '')}/omniforge-twrp-skeleton-${ts}.zip`;
     const res = await Backend.exportTwrpSkeletonZip(app.flashTemplateOpts, dest);
     if (!res.ok) {
       if (res.error) app.showError(res.error);

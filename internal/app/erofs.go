@@ -116,6 +116,13 @@ func (s *Service) executeErofsRepackLocked(ctx context.Context, rep taskqueue.Re
 	effectiveCtxDir := project.ContextDir
 	if bundle.Meta.FilesystemType != "erofs" && req.AllowCrossFS {
 		origFS := bundle.Meta.FilesystemType
+		// REQ-03: Never silently pick a default EROFS compressor when converting ext4/f2fs -> EROFS.
+		detected := imgengine.DetectErofsCompressionSupport(project.WorkTree, "")
+		explicitComp, cErr := imgengine.ValidateExplicitErofsCompressor(req.Compressor, detected)
+		if cErr != nil {
+			return erofsExport{}, cErr
+		}
+		req.Compressor = explicitComp
 		tmpCtxDir, tErr := os.MkdirTemp("", "omniforge-crossfs-erofs-*")
 		if tErr != nil {
 			return erofsExport{}, apperr.Wrap(apperr.CodeStateSaveFailed, "无法创建跨文件系统临时上下文目录。", project.ContextDir, tErr)
@@ -125,14 +132,12 @@ func (s *Service) executeErofsRepackLocked(ctx context.Context, rep taskqueue.Re
 		if bundle.Meta.BlockSize == 0 {
 			bundle.Meta.BlockSize = 4096
 		}
-		if strings.TrimSpace(req.Compressor) == "" && (strings.TrimSpace(bundle.Meta.Compressor) == "" || bundle.Meta.Compressor == "未读到") {
-			bundle.Meta.Compressor = "lz4hc,9"
-		}
+		bundle.Meta.Compressor = explicitComp
 		if sErr := bundle.Save(tmpCtxDir); sErr != nil {
 			return erofsExport{}, sErr
 		}
 		effectiveCtxDir = tmpCtxDir
-		s.logger.Warn("crossfs", "", fmt.Sprintf("跨文件系统转换（%s -> erofs）：已自动适配 EROFS 上下文，刷入前请务必同步修改 fstab 挂载类型为 erofs 并移除 ext4 专属挂载标志。", origFS), project.WorkTree)
+		s.logger.Warn("crossfs", "", fmt.Sprintf("跨文件系统转换（%s -> erofs，压缩算法=%s）：已适配 EROFS 上下文，刷入前请务必同步修改 fstab 挂载类型为 erofs 并移除 ext4 专属挂载标志。", origFS, explicitComp), project.WorkTree)
 	}
 	dir, reportDir, err := project.reserveRepackDirs("erofs")
 	if err != nil {

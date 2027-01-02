@@ -595,6 +595,9 @@ func (q *Queue) executeTask(mt *managedTask) {
 	}
 
 	if errors.Is(runErr, context.Canceled) {
+		if peakRSS := rep.tracker.PeakRSSBytes(); peakRSS > mt.snap.PeakRSSBytes {
+			mt.snap.PeakRSSBytes = peakRSS
+		}
 		ce := apperr.New(apperr.CodeTaskCancelled, "任务已取消。", fmt.Sprintf("taskID=%s", mt.snap.ID))
 		pub := ce.Public()
 		mt.snap.Status = StatusCancelled
@@ -614,7 +617,7 @@ func (q *Queue) executeTask(mt *managedTask) {
 				"taskqueue",
 				apperr.CodeTaskCancelled,
 				fmt.Sprintf("任务已取消: %s (%s, %d ms)", finalSnap.Title, finalSnap.ID, elapsed),
-				fmt.Sprintf("task_id=%s kind=%s last_stage=%q progress=%.1f%% elapsed_ms=%d", finalSnap.ID, finalSnap.Kind, lastStage, lastPct, elapsed),
+				fmt.Sprintf("task_id=%s kind=%s last_stage=%q progress=%.1f%% elapsed_ms=%d peak_rss_mb=%.1f", finalSnap.ID, finalSnap.Kind, lastStage, lastPct, elapsed, float64(finalSnap.PeakRSSBytes)/(1024*1024)),
 			)
 		}
 		mt.fireDone(finalSnap.Status)
@@ -622,6 +625,9 @@ func (q *Queue) executeTask(mt *managedTask) {
 		return
 	}
 
+	if peakRSS := rep.tracker.PeakRSSBytes(); peakRSS > mt.snap.PeakRSSBytes {
+		mt.snap.PeakRSSBytes = peakRSS
+	}
 	ae := apperr.AsError(runErr)
 	pub := ae.Public()
 	mt.snap.Status = StatusFailed
